@@ -1898,8 +1898,6 @@ class PVOptimierung extends IPSModule
             'prices' => $graphPrices,
             'marketError' => $market['error'] ?? ($rate !== null ? '' : $this->exchangeMessage($exchange, $currency)),
             'forecastError' => $forecast['error'] ?? '',
-            'quota' => $forecast['quota'],
-            'forecastSchedule' => $this->forecastDaylightStatus($state, (new DateTimeImmutable('@' . $now))->setTimezone($today->getTimezone())),
         ]);
     }
 
@@ -1989,7 +1987,6 @@ class PVOptimierung extends IPSModule
             $hourly[] = $slot + ['value' => $overlap ? null : $this->forecastTotal($areas, $index, 'hours')];
         }
         $selected = $sources[0] ?? null;
-        $quota = $state['quota'][$selected['account'] ?? ''] ?? [];
         return [
             'mixed' => $mixed, 'hourly' => $hourly, 'hasSources' => $sources !== [],
             'label' => match (true) {
@@ -2000,10 +1997,6 @@ class PVOptimierung extends IPSModule
                 default => 'Mittelwert der Prognosen',
             },
             'error' => implode(' · ', $errors),
-            'quota' => $selected === null ? null : [
-                'used' => ($quota['day'] ?? '') === gmdate('Y-m-d', $now) ? $quota['count'] : 0,
-                'limit' => $selected['limit'],
-            ],
         ];
     }
 

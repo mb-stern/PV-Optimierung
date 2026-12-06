@@ -66,7 +66,6 @@
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
     canvas { width: 100%; height: clamp(138px, 24vw, 176px); display: block; margin-top: 3px; }
     #dailyCanvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
-    #dailyReadout { margin: 2px 0 0; }
     .empty { padding: 18px 0 8px; margin: 0; }
     .readout { font-variant-numeric: tabular-nums; }
     .chart-notes { display: grid; gap: 3px; margin-top: 5px; }
@@ -130,21 +129,19 @@
     <div class="dashboard">
       <div class="dashboard-charts">
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
-            <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail" id="forecastUnit">Tagesertrag · kWh</span></div>
+            <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail readout" id="dailyReadout" aria-live="polite"></span></div>
+            <div class="control" role="group" aria-label="Ansicht der Solarprognose">
+                <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
+                <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
+            </div>
             <div id="forecastHourlyRanges" class="control" role="group" aria-label="Stundenprognose auswählen" hidden>
                 <button id="forecastHoursBoth" type="button" aria-pressed="true">Heute und morgen</button>
                 <button id="forecastHoursToday" type="button" aria-pressed="false">Heute</button>
                 <button id="forecastHoursTomorrow" type="button" aria-pressed="false">Morgen</button>
             </div>
+            <p id="forecastError" class="detail" hidden></p>
             <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
             <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
-            <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
-            <div class="chart-notes detail">
-                <p id="forecastHourlyNotice" hidden>Stundenwerte fehlen aktuell. Die Grafik zeigt Tageserträge.</p>
-                <p id="forecastSchedule" hidden></p>
-                <p id="quota" hidden></p>
-                <p id="forecastError" hidden></p>
-            </div>
         </section>
         <section class="panel" aria-labelledby="priceTitle">
             <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
@@ -235,6 +232,7 @@
 <script>
     let state = {};
     let priceView = 'tariff';
+    let showForecastHours = false;
     let forecastHourDay = -1;
     let forecastDay;
     let gridMinutes = 360;
@@ -346,10 +344,6 @@
         get('status').textContent = state.status || 'Daten werden vorbereitet';
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
         updateForecastControls();
-        get('quota').hidden = !state.quota;
-        get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC) · ' + state.quota.used + ' / ' + state.quota.limit : '';
-        get('forecastSchedule').textContent = (state.forecastSchedule || []).join(' · ');
-        get('forecastSchedule').hidden = !get('forecastSchedule').textContent;
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
             get(id).hidden = !state[id];
@@ -525,18 +519,13 @@
         return chart?.rows ? chart : chart?.mixed;
     }
 
-    function hasHourlyForecast(forecast) {
-        return forecast?.hours?.some(row => Number.isFinite(row.value)) ?? false;
-    }
-
     function updateForecastControls() {
         const forecast = totalForecast();
-        const hourly = hasHourlyForecast(forecast);
         get('dailyPanel').hidden = !forecast;
-        get('forecastHourlyRanges').hidden = !hourly;
-        get('forecastHourlyNotice').hidden = hourly || !forecast?.hours?.length;
-        get('forecastUnit').textContent = hourly ? 'Stundenleistung · kW' : 'Tagesertrag · kWh';
-        get('dailyCanvas').setAttribute('aria-label', hourly
+        get('forecastDayView').setAttribute('aria-pressed', String(!showForecastHours));
+        get('forecastHourView').setAttribute('aria-pressed', String(showForecastHours));
+        get('forecastHourlyRanges').hidden = !showForecastHours || !forecast?.hours?.some(row => Number.isFinite(row.value));
+        get('dailyCanvas').setAttribute('aria-label', showForecastHours
             ? 'Stündliche Solarleistung. Mit den Pfeiltasten zwischen Stunden wechseln.'
             : 'Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln.');
         forecastHourButtons.forEach((id, index) => get(id).setAttribute('aria-pressed', String(index === forecastHourDay + 1)));
@@ -545,16 +534,17 @@
     function drawForecast() {
         if (get('dailyPanel').hidden) return;
         const forecast = totalForecast();
-        const hourly = hasHourlyForecast(forecast);
+        const hourly = showForecastHours;
         const dayLines = forecast.rows.slice(0, hourly ? 2 : 3);
         const selectedDay = hourly && forecastHourDay >= 0 ? dayLines[forecastHourDay] : null;
         const from = selectedDay?.start ?? dayLines[0]?.start;
         const to = selectedDay?.end ?? dayLines.at(-1)?.end;
-        const intervals = (hourly ? forecast.hours : dayLines).filter(row => row.start >= from && row.end <= to);
+        const intervals = (hourly ? forecast.hours ?? [] : dayLines).filter(row => row.start >= from && row.end <= to);
         const points = intervals.filter(row => Number.isFinite(row.value));
         const daily = view('daily', points.length > 0);
         if (!daily) {
             get('dailyReadout').textContent = '';
+            get('dailyEmpty').textContent = hourly ? 'Keine Stundenprognose verfügbar.' : 'Keine Tagesprognose verfügbar.';
             return;
         }
         const {canvas, ctx, left, right} = daily;
@@ -663,10 +653,19 @@
         }
     }
 
+    for (const [id, hourly] of [['forecastDayView', false], ['forecastHourView', true]]) {
+        get(id).addEventListener('click', () => {
+            if (showForecastHours === hourly) return;
+            showForecastHours = hourly;
+            forecastDay = undefined;
+            updateForecastControls();
+            drawForecast();
+        });
+    }
     forecastHourButtons.forEach((id, index) => get(id).addEventListener('click', () => {
         forecastHourDay = index - 1;
         updateForecastControls();
-        draw();
+        drawForecast();
     }));
     for (const [id, mode] of [['manualPVReduce', 'reduce'], ['manualPVRelease', 'release'], ['manualPVAuto', 'auto']]) {
         get(id).addEventListener('click', () => requestAction('SetManualPV', mode));
