@@ -85,6 +85,7 @@
             <span id="controlLabel">Automatische Regelung für alle Anlagen</span> · <strong id="controlValue" aria-hidden="true">—</strong>
         </button>
         <span id="controlFeedback" class="detail" role="status"></span>
+        <span id="storageRule" class="detail" hidden></span>
     </div>
     <div class="metrics">
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
@@ -169,6 +170,13 @@
         }
         get('batteryPanel').hidden = !state.showBattery;
         get('batteryControls').hidden = typeof state.batteryControl !== 'boolean';
+        const storageRule = get('storageRule');
+        storageRule.hidden = !state.storageRule;
+        if (state.storageRule) {
+            const level = display(state.storageRule.level, '%', 1);
+            const threshold = display(state.storageRule.fullLevel, '%', 1);
+            storageRule.textContent = 'Speicher ' + level + ' · Vollgrenze ' + threshold;
+        }
         const unit = (state.currency || 'EUR') + '/kWh';
         get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
         const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;

@@ -393,6 +393,32 @@
             "caption": "Regelung",
             "items": [
                 {
+                    "type": "Select",
+                    "name": "CurtailmentMode",
+                    "caption": "Wann soll abgeregelt werden?",
+                    "onChange": "PVOPT_UpdateCurtailmentFields($id, $CurtailmentMode);",
+                    "options": [
+                        {"value": "price", "caption": "Nach Preisgrenze und optionaler Prognose"},
+                        {"value": "negative_full", "caption": "Bei vollem Speicher und negativer Vergütung"}
+                    ]
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "BatteryLevelVariable",
+                    "caption": "Vorhandene Ladezustandsvariable in Prozent",
+                    "visible": false
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "BatteryFullLevel",
+                    "caption": "Ab diesem Ladezustand gilt der Speicher als voll",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "digits": 1,
+                    "suffix": " %",
+                    "visible": false
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "MinimumPrice",
                     "caption": "Einspeisefreigabe ab (Vergütungswährung/kWh)",
@@ -493,6 +519,14 @@
             "caption": "Test: reduziertes Limit",
             "link": false,
             "onClick": "echo PVOPT_TestControl($id, 'restricted');"
+        },
+        {
+            "type": "Button",
+            "name": "TestBatteryNotFull",
+            "caption": "Test: negative Vergütung bei teilvollem Speicher",
+            "visible": false,
+            "link": false,
+            "onClick": "echo PVOPT_TestControl($id, 'not_full');"
         },
         {
             "type": "Button",

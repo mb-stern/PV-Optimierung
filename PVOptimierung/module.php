@@ -11,6 +11,8 @@ use PVOptimization\Providers;
 class PVOptimierung extends IPSModule
 {
     private const ENERGY_MANAGER = '{2E863560-5434-7166-C3F6-111D5D471A43}';
+    private const PRICE_RULE_FIELDS = ['MinimumPrice', 'UseForecast', 'MinimumForecast', 'OnMissingData'];
+    private const STORAGE_RULE_FIELDS = ['BatteryLevelVariable', 'BatteryFullLevel'];
 
     public function Create(): void
     {
@@ -44,6 +46,9 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyString('Plants', '[]');
         $this->RegisterPropertyInteger('PowerVariable', 0);
         $this->RegisterPropertyString('PowerUnit', 'w');
+        $this->RegisterPropertyString('CurtailmentMode', 'price');
+        $this->RegisterPropertyInteger('BatteryLevelVariable', 0);
+        $this->RegisterPropertyFloat('BatteryFullLevel', 100);
         $this->RegisterPropertyFloat('MinimumPrice', 0);
         $this->RegisterPropertyBoolean('UseForecast', false);
         $this->RegisterPropertyFloat('MinimumForecast', 0);
@@ -83,16 +88,28 @@ class PVOptimierung extends IPSModule
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
         $source = $this->ReadPropertyString('ForecastSource');
+        $storageRule = $this->usesStorageRule();
         foreach ($form['elements'] as &$element) {
             if (($element['name'] ?? '') === 'MeteoblueSettings') {
                 $element['visible'] = $source === 'meteoblue';
             } elseif (($element['name'] ?? '') === 'SolcastSettings') {
                 $element['visible'] = $source === 'solcast';
+            } elseif (($element['name'] ?? '') === 'ControlSettings') {
+                foreach ($element['items'] as &$item) {
+                    if (in_array($item['name'] ?? '', self::PRICE_RULE_FIELDS, true)) {
+                        $item['visible'] = !$storageRule;
+                    } elseif (in_array($item['name'] ?? '', self::STORAGE_RULE_FIELDS, true)) {
+                        $item['visible'] = $storageRule;
+                    }
+                }
+                unset($item);
             }
         }
         foreach ($form['actions'] as &$action) {
             if (($action['name'] ?? '') === 'AutomaticControlToggle') {
                 $action['value'] = $this->automaticControlEnabled();
+            } elseif (($action['name'] ?? '') === 'TestBatteryNotFull') {
+                $action['visible'] = $storageRule;
             }
         }
         return json_encode($form, JSON_THROW_ON_ERROR);
@@ -102,6 +119,18 @@ class PVOptimierung extends IPSModule
     {
         $this->UpdateFormField('MeteoblueSettings', 'visible', $source === 'meteoblue');
         $this->UpdateFormField('SolcastSettings', 'visible', $source === 'solcast');
+    }
+
+    public function UpdateCurtailmentFields(string $mode): void
+    {
+        $storageRule = $mode === 'negative_full';
+        foreach (self::PRICE_RULE_FIELDS as $field) {
+            $this->UpdateFormField($field, 'visible', !$storageRule);
+        }
+        foreach (self::STORAGE_RULE_FIELDS as $field) {
+            $this->UpdateFormField($field, 'visible', $storageRule);
+        }
+        $this->UpdateFormField('TestBatteryNotFull', 'visible', $storageRule);
     }
 
     public function GetVisualizationTile(): string
@@ -173,19 +202,35 @@ class PVOptimierung extends IPSModule
 
     public function TestControl(string $scenario): string
     {
-        $minPrice = $this->ReadPropertyFloat('MinimumPrice');
+        $storageRule = $this->usesStorageRule();
+        $minPrice = $storageRule ? 0.0 : $this->ReadPropertyFloat('MinimumPrice');
         $price = match ($scenario) {
             'normal' => $minPrice,
-            'restricted' => $minPrice - 0.01,
+            'restricted', 'not_full' => $minPrice - 0.01,
             'missing' => null,
             default => throw new InvalidArgumentException('Unbekanntes Testszenario.'),
         };
         $forecast = $this->ReadPropertyFloat('MinimumForecast');
-        $decision = $this->recommendation($price, $forecast);
+        $fullLevel = $this->batteryFullLevel();
+        $level = match ($scenario) {
+            'not_full' => max(0, $fullLevel - 1),
+            'missing' => null,
+            default => $fullLevel,
+        };
+        $decision = $this->recommendation($price, $forecast, $level);
         $plants = PlantBindings::resolve($this->ReadPropertyString('Plants'), $this->InstanceID);
         $state = [];
         [$status, $details] = $this->control($state, $plants, $decision, time(), true);
         $lines = ['Simulation mit gespeicherten Einstellungen · ' . $status];
+        if ($storageRule && $price !== null) {
+            $lines[] = sprintf(
+                'Vergütung %.2f %s/kWh · Speicher %.1f %% · Vollgrenze %.1f %%',
+                $price,
+                $this->ReadPropertyString('Currency'),
+                $level,
+                $fullLevel
+            );
+        }
         foreach ($plants as $index => $plant) {
             $lines[] = $plant['name'] . ' · ' . $details[$index];
         }
@@ -392,7 +437,9 @@ class PVOptimierung extends IPSModule
         $tomorrow = Providers::dayEnergy($forecastRows, $today->modify('+1 day'), $daily);
         $plants = PlantBindings::resolve($this->ReadPropertyString('Plants'), $this->InstanceID);
         $power = $this->measure($state, $plants, $now);
-        $decision = $this->recommendation($compensation, $tomorrow);
+        $storageRule = $this->usesStorageRule();
+        $batteryLevel = $storageRule ? $this->batteryLevel() : null;
+        $decision = $this->recommendation($compensation, $tomorrow, $batteryLevel);
         [$status, $plantStatuses] = $this->control($state, $plants, $decision, $now);
         $batteryTarget = $this->batteryControlTarget($plants);
         $plantReadings = [];
@@ -433,6 +480,7 @@ class PVOptimierung extends IPSModule
             'plants' => $plantReadings,
             'tomorrow' => $tomorrow,
             'status' => $status,
+            'storageRule' => $storageRule ? ['level' => $batteryLevel, 'fullLevel' => $this->batteryFullLevel()] : null,
             'automaticControl' => $this->automaticControlEnabled(),
             'batteryControl' => $batteryTarget === null ? null : GetValue($batteryTarget),
             'showBattery' => $purchaseEnabled || $this->ReadPropertyInteger('BatteryActionVariable') > 0,
@@ -572,8 +620,35 @@ class PVOptimierung extends IPSModule
         return $samples;
     }
 
-    private function recommendation(?float $compensation, ?float $tomorrow): ?bool
+    private function usesStorageRule(): bool
     {
+        return $this->ReadPropertyString('CurtailmentMode') === 'negative_full';
+    }
+
+    private function batteryFullLevel(): float
+    {
+        return max(1.0, min(100.0, $this->ReadPropertyFloat('BatteryFullLevel')));
+    }
+
+    private function batteryLevel(): ?float
+    {
+        $id = $this->ReadPropertyInteger('BatteryLevelVariable');
+        if ($id <= 0 || !IPS_VariableExists($id) || IPS_GetParent($id) === $this->InstanceID) {
+            return null;
+        }
+        $level = GetValue($id);
+        return (is_int($level) || is_float($level)) && is_finite($level) && $level >= 0 && $level <= 100 ? (float) $level : null;
+    }
+
+    private function recommendation(?float $compensation, ?float $tomorrow, ?float $batteryLevel): ?bool
+    {
+        if ($this->usesStorageRule()) {
+            if (($compensation !== null && $compensation >= 0)
+                || ($batteryLevel !== null && $batteryLevel < $this->batteryFullLevel())) {
+                return true;
+            }
+            return $compensation === null || $batteryLevel === null ? null : false;
+        }
         $usesForecast = $this->ReadPropertyBoolean('UseForecast');
         if ($compensation === null || ($usesForecast && $tomorrow === null)) {
             return null;
@@ -603,7 +678,7 @@ class PVOptimierung extends IPSModule
         $statuses = [];
         $targets = array_count_values(array_column($plants, 'target'));
         $allow = $decision;
-        if ($allow === null && $this->ReadPropertyString('OnMissingData') === 'block') {
+        if ($allow === null && !$this->usesStorageRule() && $this->ReadPropertyString('OnMissingData') === 'block') {
             $allow = false;
         }
         foreach ($plants as $index => $plant) {
