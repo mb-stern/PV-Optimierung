@@ -15,6 +15,10 @@
         --solar: #137452;
         --forecast: #ad5b08;
         --price: #4654ac;
+        --plant-green: #087453;
+        --plant-blue: #3e56af;
+        --plant-amber: #9e5509;
+        --plant-pink: #9c4677;
     }
     @media (prefers-color-scheme: dark) {
         :root {
@@ -26,6 +30,10 @@
             --solar: #69ddb2;
             --forecast: #ffbb64;
             --price: #adb8ff;
+            --plant-green: #6fddb4;
+            --plant-blue: #a9bbff;
+            --plant-amber: #ffc276;
+            --plant-pink: #f5abd8;
         }
     }
     * { box-sizing: border-box; }
@@ -48,9 +56,12 @@
     .detail { font-size: 12px; }
     .panel { margin-top: 10px; padding: clamp(10px, 2vw, 16px); }
     .plants { list-style: none; margin: 8px 0 0; padding: 0; }
-    .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+    .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .plants li:last-child { padding-bottom: 0; }
+    .plant-name { display: flex; align-items: baseline; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
+    .plant-name::before { content: ''; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--plant-color); }
     .plants li .detail { grid-column: 1 / -1; }
-    .plants output { font-variant-numeric: tabular-nums; }
+    .plants output { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
     .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
@@ -78,7 +89,9 @@
         <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
     </div>
     <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
-        <h2 id="plantsTitle">PV-Anlagen</h2>
+        <div class="heading"><h2 id="plantsTitle">PV-Anlagen</h2><span class="detail">Letzte 6 Stunden · kW</span></div>
+        <canvas id="plantHistoryCanvas" role="img" aria-label="Leistungsverlauf je PV-Anlage in Kilowatt"></canvas>
+        <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
         <ul id="plants" class="plants"></ul>
     </section>
     <section class="panel" aria-labelledby="solarTitle">
@@ -116,6 +129,8 @@
     const clock = (time, options) => new Intl.DateTimeFormat('de-CH', {timeZone: state.zone || 'UTC', ...options}).format(time * 1000);
     const hour = time => clock(time, {hour: '2-digit', minute: '2-digit'});
     const date = time => clock(time, {day: '2-digit', month: '2-digit'});
+    const plantColors = ['plant-green', 'plant-blue', 'plant-amber', 'plant-pink'];
+    const plantColor = index => plantColors[index % plantColors.length];
 
     function handleMessage(message) {
         let next;
@@ -137,11 +152,13 @@
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
             : Number.isFinite(state.power) ? 'Summe der PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
         get('plantsPanel').hidden = plants.length === 0;
-        get('plants').replaceChildren(...plants.map(plant => {
+        get('plants').replaceChildren(...plants.map((plant, index) => {
             const row = document.createElement('li');
             const name = document.createElement('span');
             const power = document.createElement('output');
             const status = document.createElement('span');
+            name.className = 'plant-name';
+            name.style.setProperty('--plant-color', 'var(--' + plantColor(index) + ')');
             name.textContent = plant.name;
             power.textContent = display(plant.power, 'kW', 2);
             status.className = 'detail';
@@ -263,6 +280,27 @@
         ctx.setLineDash([]);
     }
 
+    function measured(ctx, points, chart, color, gap, dash = []) {
+        ctx.strokeStyle = ctx.fillStyle = palette(color);
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        points.forEach((point, index) => {
+            const x = chart.x(point.time);
+            const y = chart.y(point.value);
+            if (index === 0 || point.time - points[index - 1].time > gap) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (const point of points) {
+            ctx.beginPath();
+            ctx.arc(chart.x(point.time), chart.y(point.value), 1.5, 0, 2 * Math.PI);
+            ctx.fill();
+        }
+    }
+
     function readout(viewport, rows, from, to, output, unit, fallback, digits, formatter = hour) {
         const {canvas, left, right} = viewport;
         get(output).textContent = fallback;
@@ -277,6 +315,21 @@
 
     function draw() {
         const now = state.now || Date.now() / 1000;
+        const plantFrom = now - 6 * 3600;
+        const plantHistory = (state.plants || []).map((plant, index) => ({
+            color: plantColor(index),
+            dash: index % 2 === 0 ? [] : [6, 3],
+            points: (plant.samples || []).filter(point => point.time >= plantFrom && point.time <= now),
+        }));
+        const plantValues = plantHistory.flatMap(series => series.points.map(point => point.value));
+        const plantChart = view('plantHistory', plantValues.length > 0);
+        if (plantChart) {
+            const chart = frame(plantChart, plantValues, plantFrom, now, 'kW', hour);
+            for (const series of plantHistory) {
+                measured(plantChart.ctx, series.points, chart, series.color, 300, series.dash);
+            }
+        }
+
         const solarFrom = Math.floor((now - 8 * 3600) / 3600) * 3600;
         const solarTo = solarFrom + (state.source === 'solcast' ? 26 : 9) * 3600;
         const actual = (state.actual || []).filter(point => point.time >= solarFrom && point.time < solarTo);
@@ -289,21 +342,7 @@
             const chart = frame(solar, [...actual, ...predicted].map(row => row.value), solarFrom, solarTo, 'kW', hour);
             marker(ctx, chart.x(now), top, bottom);
             steps(ctx, predicted, chart, now, solarTo, 'forecast', true);
-            ctx.strokeStyle = ctx.fillStyle = palette('solar');
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            actual.forEach((point, index) => {
-                const x = chart.x(point.time);
-                const y = chart.y(point.value);
-                if (index === 0 || point.time - actual[index - 1].time > 600) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
-            for (const point of actual) {
-                ctx.beginPath();
-                ctx.arc(chart.x(point.time), chart.y(point.value), 1.5, 0, 2 * Math.PI);
-                ctx.fill();
-            }
+            measured(ctx, actual, chart, 'solar', 600);
         }
 
         if (state.source === 'meteoblue') {

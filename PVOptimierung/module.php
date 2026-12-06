@@ -343,6 +343,7 @@ class PVOptimierung extends IPSModule
             $plantReadings[] = [
                 'name' => $plant['name'],
                 'power' => $plant['reading'],
+                'samples' => array_values($state['plantSamples'][$plant['measurementKey']] ?? []),
                 'mode' => $plant['mode'],
                 'status' => $plantStatuses[$index] ?? ($plant['mode'] === 'monitor' ? 'Nur Anzeige' : 'Automatik aus'),
             ];
@@ -407,12 +408,14 @@ class PVOptimierung extends IPSModule
 
     private function measure(array &$state, array &$plants, int $now): ?float
     {
+        $slot = intdiv($now, 300) * 300;
         if ($plants === []) {
             $id = $this->ReadPropertyInteger('PowerVariable');
             $unit = $this->ReadPropertyString('PowerUnit');
             $key = $id . ':' . $unit;
             $valid = $id > 0 && IPS_VariableExists($id) && IPS_GetParent($id) !== $this->InstanceID;
             $power = $valid ? PlantBindings::power(['power' => $id, 'unit' => $unit]) : null;
+            unset($state['plantSamples']);
         } else {
             $readings = [];
             $units = [];
@@ -421,6 +424,7 @@ class PVOptimierung extends IPSModule
                 $id = $plant['power'];
                 $unit = $plant['unit'];
                 $powerKey = $id . ':' . $unit;
+                $plant['measurementKey'] = $powerKey;
                 if (!array_key_exists($powerKey, $readings)) {
                     $readings[$powerKey] = PlantBindings::power($plant);
                 }
@@ -435,19 +439,32 @@ class PVOptimierung extends IPSModule
             sort($sources, SORT_STRING);
             $key = implode(',', $sources);
             $power = $complete ? array_sum($readings) : null;
+            $samplesBySource = [];
+            foreach ($readings as $source => $reading) {
+                $samplesBySource[$source] = $this->recordPower(
+                    $state['plantSamples'][$source] ?? [],
+                    $reading,
+                    $slot,
+                    $now - 6 * 3600
+                );
+            }
+            $state['plantSamples'] = $samplesBySource;
         }
         if (($state['measurement'] ?? null) !== $key) {
             $state['measurement'] = $key;
             $state['samples'] = [];
         }
-        $samples = &$state['samples'];
-        $cutoff = $now - 18 * 3600;
+        $state['samples'] = $this->recordPower($state['samples'], $power, $slot, $now - 18 * 3600);
+        return $power;
+    }
+
+    private function recordPower(array $samples, ?float $power, int $slot, int $cutoff): array
+    {
         $samples = array_filter($samples, static fn(array $row): bool => $row['time'] > $cutoff);
-        $slot = intdiv($now, 300) * 300;
         if ($power !== null && !isset($samples[$slot])) {
             $samples[$slot] = ['time' => $slot, 'value' => $power];
         }
-        return $power;
+        return $samples;
     }
 
     private function recommendation(?float $compensation, ?float $tomorrow): ?bool
