@@ -14,6 +14,7 @@
         --solar: var(--accent-color, #137452);
         --forecast: #ad5b08;
         --price: #4654ac;
+        --negative: #ad403c;
         --plant-green: #087453;
         --plant-blue: #3e56af;
         --plant-amber: #9e5509;
@@ -24,6 +25,7 @@
             --solar: var(--accent-color, #69ddb2);
             --forecast: #ffbb64;
             --price: #adb8ff;
+            --negative: #ff9289;
             --plant-green: #6fddb4;
             --plant-blue: #a9bbff;
             --plant-amber: #ffc276;
@@ -65,7 +67,7 @@
     .energy-status li { margin: 4px 0; }
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
     canvas { width: 100%; height: clamp(138px, 24vw, 176px); display: block; margin-top: 3px; }
-    #dailyCanvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
+    canvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
     .empty { padding: 18px 0 8px; margin: 0; }
     .readout { font-variant-numeric: tabular-nums; }
     .chart-notes { display: grid; gap: 3px; margin-top: 5px; }
@@ -150,7 +152,7 @@
                 <button id="spotView" type="button" aria-pressed="false">Börsenpreis · EUR/MWh</button>
             </div>
             <p id="peakHint" class="detail" hidden></p>
-            <canvas id="priceCanvas" role="img" aria-label="Preisverlauf nach Handelsintervall"></canvas>
+            <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Preis pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
             <p id="priceEmpty" class="empty" hidden>Für diese Ansicht liegen keine Preise vor.</p>
             <p id="marketError" class="detail" hidden></p>
         </section>
@@ -235,6 +237,7 @@
     let showForecastHours = false;
     let forecastHourDay = -1;
     let forecastDay;
+    let priceInterval;
     let gridMinutes = 360;
     const forecastHourButtons = ['forecastHoursBoth', 'forecastHoursToday', 'forecastHoursTomorrow'];
     const get = id => document.getElementById(id);
@@ -341,7 +344,8 @@
         get('compensation').textContent = display(state.compensation, (state.currency || 'EUR') + '/kWh', 5);
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2);
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
-        get('status').textContent = state.status || 'Daten werden vorbereitet';
+        get('status').textContent = state.status ?? 'Daten werden vorbereitet';
+        get('status').hidden = state.status === '';
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
@@ -422,7 +426,7 @@
     function frame(viewport, values, from, to, unit, label, ticks = []) {
         const {ctx, left, right, top, bottom} = viewport;
         const min = Math.min(0, ...values);
-        const max = Math.max(...values, min + (unit === 'kW' || unit === 'kWh' ? 1 : .001));
+        const max = Math.max(0, ...values, min + (unit === 'kW' || unit === 'kWh' ? 1 : .001));
         const x = time => left + (time - from) / (to - from) * (right - left);
         const y = value => bottom - (value - min) / (max - min) * (bottom - top);
         ctx.textAlign = 'right';
@@ -462,23 +466,49 @@
         ctx.setLineDash([]);
     }
 
-    function steps(ctx, rows, coordinates, from, to, color, dashed = false) {
-        ctx.strokeStyle = palette(color);
-        ctx.lineWidth = 2;
-        ctx.setLineDash(dashed ? [5, 4] : []);
-        ctx.beginPath();
-        let previousEnd;
+    function bars(viewport, rows, chart, from, to, color, activeAt) {
+        const {ctx, left, right, top, bottom} = viewport;
+        const zero = chart.y(0);
+        const selected = palette(color);
+        const negative = palette('negative');
+        const shade = (end, tint) => {
+            const gradient = ctx.createLinearGradient(0, zero, 0, end === zero ? zero + 1 : end);
+            gradient.addColorStop(0, 'transparent');
+            gradient.addColorStop(1, tint);
+            return gradient;
+        };
+        const positiveFill = shade(top, selected);
+        const negativeFill = shade(bottom, negative);
+        ctx.fillStyle = palette('muted');
+        ctx.fillRect(left, zero - 0.5, right - left, 1);
         for (const row of rows) {
-            const start = Math.max(row.start, from);
-            const end = Math.min(row.end, to);
-            const y = coordinates.y(row.value);
-            if (previousEnd === start) ctx.lineTo(coordinates.x(start), y);
-            else ctx.moveTo(coordinates.x(start), y);
-            ctx.lineTo(coordinates.x(end), y);
-            previousEnd = end;
+            const start = chart.x(Math.max(row.start, from));
+            const end = chart.x(Math.min(row.end, to));
+            const slot = end - start;
+            const width = Math.min(112, slot - Math.min(6, slot * 0.19));
+            const x = start + (slot - width) / 2;
+            const edge = chart.y(row.value);
+            const below = row.value < 0;
+            const tint = below ? negative : selected;
+            if (row.value === 0) {
+                ctx.globalAlpha = 0.55;
+                ctx.fillStyle = tint;
+                ctx.fillRect(x, zero - 1, width, 1);
+                continue;
+            }
+            const height = Math.abs(edge - zero);
+            const radius = Math.min(4, width / 2, height / 2);
+            const active = row.start <= activeAt && activeAt < row.end;
+            ctx.beginPath();
+            ctx.roundRect(x, Math.min(edge, zero), width, height, below ? [0, 0, radius, radius] : [radius, radius, 0, 0]);
+            ctx.globalAlpha = active ? 0.92 : 0.59;
+            ctx.fillStyle = tint;
+            ctx.fill();
+            ctx.globalAlpha = 0.92;
+            ctx.fillStyle = below ? negativeFill : positiveFill;
+            ctx.fill();
         }
-        ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
     }
 
     function measured(ctx, points, chart, color, gap, dash = []) {
@@ -502,16 +532,37 @@
         }
     }
 
-    function readout(viewport, rows, from, to, output, unit, fallback, digits, formatter = hour) {
+    function priceReadout(viewport, rows, from, to, unit, now) {
         const {canvas, left, right} = viewport;
-        get(output).textContent = fallback;
-        canvas.onpointermove = event => {
+        const output = get('priceReadout');
+        function show(index) {
+            const row = rows[index];
+            priceInterval = row?.start;
+            const text = row ? intervalLabel(row) + ' · ' + display(row.value, unit, 5) : unit;
+            if (output.textContent !== text) output.textContent = text;
+        }
+        const current = rows.findIndex(row => row.start <= now && now < row.end);
+        const selected = rows.findIndex(row => row.start === priceInterval);
+        show(selected >= 0 ? selected : current);
+        canvas.onpointermove = canvas.onpointerdown = event => {
             const position = event.clientX - canvas.getBoundingClientRect().left;
-            const time = from + (position - left) / (right - left) * (to - from);
-            const row = rows.find(item => item.start <= time && time < item.end);
-            get(output).textContent = row ? formatter(row.start) + ' · ' + display(row.value, unit, digits) : fallback;
+            const time = from + Math.min(0.999999, Math.max(0, (position - left) / (right - left))) * (to - from);
+            show(rows.findIndex(row => row.start <= time && time < row.end));
         };
-        canvas.onpointerleave = () => { get(output).textContent = fallback; };
+        canvas.onpointerleave = event => {
+            if (event.pointerType !== 'touch') show(current);
+        };
+        canvas.onkeydown = event => {
+            const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+            if (step === 0) return;
+            event.preventDefault();
+            const index = rows.findIndex(row => row.start === priceInterval);
+            show(Math.max(0, Math.min(rows.length - 1, index + step)));
+        };
+    }
+
+    function intervalLabel(row) {
+        return date(row.start) + ' ' + hour(row.start) + '–' + hour(row.end);
     }
 
     function totalForecast() {
@@ -553,14 +604,14 @@
         const stride = Math.max(hourly ? 2 : 1, Math.ceil((hourly ? 67 : 40) * ticks.length / Math.max(1, right - left)));
         const tickLabel = hourly ? time => hour(time) === '00:00' ? date(time) + ' ' + hour(time) : hour(time) : date;
         const chart = frame(daily, points.map(row => row.value), from, to, unit, tickLabel, ticks.filter((_, index) => index % stride === 0));
+        bars(daily, points, chart, from, to, 'forecast', state.now);
         if (hourly && state.now >= from && state.now < to) {
             marker(ctx, chart.x(state.now), daily.top, daily.bottom);
         }
-        steps(ctx, points, chart, from, to, 'forecast');
         function showInterval(index) {
             const row = intervals[index];
             forecastDay = row.start;
-            const time = hourly ? date(row.start) + ' ' + hour(row.start) + '–' + hour(row.end) : date(row.start);
+            const time = hourly ? intervalLabel(row) : date(row.start);
             const readout = time + ' · ' + display(row.value, unit, hourly ? 2 : 1);
             const output = get('dailyReadout');
             if (output.textContent !== readout) output.textContent = readout;
@@ -639,17 +690,27 @@
 
         drawForecast();
 
-        const from = Math.floor((now - 2 * 3600) / 3600) * 3600;
-        const to = from + 50 * 3600;
+        const earliest = now - 2 * 3600;
+        const latest = state.priceChartEnd ?? Infinity;
         const rows = (state.prices || []).map(row => ({...row, value: priceView === 'spot' ? row.spot : row.value}))
-            .filter(row => Number.isFinite(row.value) && row.end > from && row.start < to);
+            .filter(row => Number.isFinite(row.value) && row.end > row.start && row.end > earliest && row.start < latest)
+            .sort((a, b) => a.start - b.start);
         const price = view('price', rows.length > 0);
         if (price) {
+            const from = Math.max(earliest, rows[0].start);
+            const to = Math.min(latest, Math.max(...rows.map(row => row.end)));
             const unit = priceView === 'spot' ? 'EUR/MWh' : (state.currency || 'EUR') + '/kWh';
-            const chart = frame(price, rows.map(row => row.value), from, to, unit, time => date(time) + ' ' + hour(time));
-            marker(price.ctx, chart.x(now), price.top, price.bottom);
-            steps(price.ctx, rows, chart, from, to, 'price');
-            readout(price, rows, from, to, 'priceReadout', unit, unit, 5);
+            const spacing = (to - from) / Math.max(2, Math.floor((price.right - price.left) / 90));
+            const step = [900, 1800, 3600, 7200, 10800, 14400, 21600, 28800].find(seconds => seconds >= spacing) ?? 43200;
+            const ticks = [];
+            for (let time = Math.ceil(from / step) * step; time <= to; time += step) ticks.push(time);
+            const tickLabel = time => (time === ticks[0] || hour(time) === '00:00' ? date(time) + ' ' : '') + hour(time);
+            const chart = frame(price, rows.map(row => row.value), from, to, unit, tickLabel, ticks);
+            bars(price, rows, chart, from, to, 'price', now);
+            if (from <= now && now < to) marker(price.ctx, chart.x(now), price.top, price.bottom);
+            priceReadout(price, rows, from, to, unit, now);
+        } else {
+            get('priceReadout').textContent = '';
         }
     }
 

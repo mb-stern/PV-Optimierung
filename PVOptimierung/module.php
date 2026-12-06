@@ -1851,7 +1851,7 @@ class PVOptimierung extends IPSModule
         $this->SetValue('FeedInRecommended', $decision ?? false);
         $this->SetValue('RecommendationValid', $decision !== null);
         $details = array_map(static fn(array $plant): string => $plant['name'] . ' · ' . $plant['status'], $plantReadings);
-        $this->SetValue('ControlStatus', implode("\n", [$status, ...$details]));
+        $this->SetValue('ControlStatus', implode("\n", [$status !== '' ? $status : 'PV-Automatik aus', ...$details]));
         $this->SetValue('IntegrationStatus', implode("\n", [$integration['batteryStatus'], ...$integration['status']]));
         $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
         $marketData = json_encode($purchasePrices, JSON_THROW_ON_ERROR);
@@ -1896,6 +1896,7 @@ class PVOptimierung extends IPSModule
             'forecastLabel' => $forecastLabel,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
+            'priceChartEnd' => $today->modify('+2 days')->getTimestamp(),
             'marketError' => $market['error'] ?? ($rate !== null ? '' : $this->exchangeMessage($exchange, $currency)),
             'forecastError' => $forecast['error'] ?? '',
         ]);
@@ -2683,14 +2684,13 @@ class PVOptimierung extends IPSModule
     private function control(array &$state, array $plants, ?bool $decision, int $now, bool $simulate = false, bool $onlyGoodWe = false, ?array $manualTargets = null): array
     {
         $description = $manualTargets !== null ? ($decision ? 'Manueller PV-Test · Gerätegrenze' : 'Manueller PV-Test · Abregelungsgrenze') : match ($decision) {
-            true => 'Einspeisung empfohlen',
-            false => 'Einspeisung nicht empfohlen',
+            true => 'Keine preisbedingte PV-Abregelung',
+            false => 'Negative Einspeisevergütung',
             null => 'Regeldaten fehlen',
         };
         if (!$simulate && $manualTargets === null && !$this->automaticControlEnabled()) {
             unset($state['control']);
-            $release = $this->restorePVSetpoints($now);
-            return [$description . ($release !== '' ? ' · ' . $release : ($plants === [] ? ' · Automatik aus' : '')), []];
+            return [$this->restorePVSetpoints($now), []];
         }
         if ($decision !== false) {
             unset($state['control']);
