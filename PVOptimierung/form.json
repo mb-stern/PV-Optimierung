@@ -32,52 +32,751 @@
         },
         {
             "type": "ExpansionPanel",
-            "name": "PurchaseTariffSettings",
-            "caption": "Bezugstarif",
+            "name": "PlantSection",
+            "caption": "PV-Anlagen und Abregelung",
             "items": [
-                {
-                    "type": "Select",
-                    "name": "PurchaseTariffInput",
-                    "caption": "Preisangabe",
-                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);",
-                    "options": [
-                        {"value": "total", "caption": "Gesamtpreis je kWh"},
-                        {"value": "split", "caption": "Energie- und Netzpreis getrennt"}
-                    ]
-                },
-                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif, Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
-                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
-                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);"},
-                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif (Währung/kWh)", "digits": 5},
-                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif (Währung/kWh)", "digits": 5},
-                {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
-                {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
-                {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
-                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."}
+            {
+                "type": "List",
+                "name": "Plants",
+                "caption": "Anlagen",
+                "rowCount": 5,
+                "add": true,
+                "delete": true,
+                "columns": [
+                    {
+                        "name": "Instance",
+                        "caption": "Symcon-Instanz",
+                        "width": "220px",
+                        "add": 0,
+                        "save": true,
+                        "edit": {
+                            "type": "SelectInstance"
+                        }
+                    },
+                    {
+                        "name": "Mode",
+                        "caption": "Betriebsart",
+                        "width": "235px",
+                        "add": "monitor",
+                        "save": true,
+                        "edit": {
+                            "type": "Select",
+                            "options": [
+                                {
+                                    "value": "monitor",
+                                    "caption": "Nur anzeigen"
+                                },
+                                {
+                                    "value": "native",
+                                    "caption": "Geräteautomatik (GoodWe / Hoymiles OpenDTU)"
+                                },
+                                {
+                                    "value": "binary",
+                                    "caption": "Ein/Aus über Aktionsvariable"
+                                },
+                                {
+                                    "value": "limit",
+                                    "caption": "Leistungslimit über Aktionsvariable"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Power",
+                        "caption": "Leistungsvariable (optional bei GoodWe / OpenDTU)",
+                        "width": "265px",
+                        "add": 0,
+                        "save": true,
+                        "edit": {
+                            "type": "SelectVariable",
+                            "validVariableTypes": [1, 2]
+                        }
+                    },
+                    {"name": "PowerAuto", "visible": false, "add": false, "save": true},
+                    {
+                        "name": "Unit",
+                        "caption": "Messeinheit",
+                        "width": "90px",
+                        "add": "w",
+                        "save": true,
+                        "edit": {
+                            "type": "Select",
+                            "options": [
+                                {
+                                    "value": "w",
+                                    "caption": "W"
+                                },
+                                {
+                                    "value": "kw",
+                                    "caption": "kW"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Target",
+                        "caption": "Aktionsvariable (benutzerdefiniert)",
+                        "width": "230px",
+                        "add": 0,
+                        "save": true,
+                        "edit": {
+                            "type": "SelectVariable"
+                        }
+                    },
+                    {
+                        "name": "Normal",
+                        "caption": "Normales Limit",
+                        "width": "130px",
+                        "add": 0,
+                        "save": true,
+                        "edit": {
+                            "type": "NumberSpinner",
+                            "digits": 2,
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "Restricted",
+                        "caption": "Reduziertes Limit",
+                        "width": "130px",
+                        "add": 0,
+                        "save": true,
+                        "edit": {
+                            "type": "NumberSpinner",
+                            "digits": 2,
+                            "minimum": 0
+                        }
+                    }
+                ],
+                "values": []
+            },
+            {
+                "type": "ExpansionPanel",
+                "name": "ControlSettings",
+                "caption": "Gemeinsame Abregelungsregel",
+                "items": [
+                    {
+                        "type": "Select",
+                        "name": "CurtailmentMode",
+                        "caption": "Wann soll abgeregelt werden?",
+                        "onChange": "PVOPT_UpdateCurtailmentFields($id, $CurtailmentMode, (bool) ($UseForecast ?? false));",
+                        "options": [
+                            {"value": "price", "caption": "Nach Preisgrenze und optionaler Prognose"},
+                            {"value": "negative_full", "caption": "Bei vollem Speicher und negativer Vergütung"}
+                        ]
+                    },
+                    {
+                        "type": "SelectVariable",
+                        "name": "BatteryLevelVariable",
+                        "caption": "Vorhandene Ladezustandsvariable in Prozent",
+                        "visible": false
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "BatteryFullLevel",
+                        "caption": "Ab diesem Ladezustand gilt der Speicher als voll",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "digits": 1,
+                        "suffix": " %",
+                        "visible": false
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "MinimumPrice",
+                        "caption": "Einspeisefreigabe ab (Vergütungswährung/kWh)",
+                        "digits": 5
+                    },
+                    {
+                        "type": "CheckBox",
+                        "name": "UseForecast",
+                        "caption": "Zusätzlich Mindestprognose für morgen prüfen",
+                        "onChange": "PVOPT_UpdateCurtailmentFields($id, $CurtailmentMode ?? 'price', (bool) $UseForecast);"
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "MinimumForecast",
+                        "caption": "Mindestprognose für morgen",
+                        "digits": 2,
+                        "suffix": " kWh",
+                        "minimum": 0
+                    },
+                    {
+                        "type": "Select",
+                        "name": "OnMissingData",
+                        "caption": "Bei fehlenden Regeldaten",
+                        "options": [
+                            {
+                                "value": "hold",
+                                "caption": "Letzten Zustand belassen"
+                            },
+                            {
+                                "value": "block",
+                                "caption": "Reduziertes Limit bzw. Sperre anfordern"
+                            }
+                        ]
+                    }
+                ]
+            }
             ]
         },
         {
             "type": "ExpansionPanel",
-            "caption": "Push-Hinweise",
+            "name": "StorageSection",
+            "caption": "Batteriespeicher",
             "items": [
-                {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
-                {
-                    "type": "List",
-                    "name": "PeakPushVisualizations",
-                    "caption": "Kachel-Visualisierungen für Push-Hinweise",
-                    "rowCount": 4,
-                    "add": true,
-                    "delete": true,
-                    "multiAdd": true,
-                    "columns": [
-                        {"name": "Instance", "caption": "Kachel-Visualisierung", "width": "auto", "add": 0, "save": true, "edit": {"type": "SelectInstance", "validModules": ["{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}"]}},
-                        {"name": "Enabled", "caption": "Aktiv", "width": "90px", "add": true, "save": true, "edit": {"type": "CheckBox"}}
-                    ],
-                    "values": []
-                },
-                {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
+            {
+                "type": "List",
+                "name": "Batteries",
+                "caption": "Speicher",
+                "rowCount": 4,
+                "add": true,
+                "delete": true,
+                "columns": [
+                    {"name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "width": "auto", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
+                    {"name": "BatteryControlMode", "caption": "Betriebsart", "width": "265px", "add": "monitor", "save": true, "edit": {"type": "Select", "options": []}},
+                    {"name": "BatteryPowerAction", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryPowerInvert", "visible": false, "add": false, "save": true},
+                    {"name": "BatteryModeAction", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryIdleMode", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryChargeMode", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryDischargeMode", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryChargeLimitVariable", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryDischargeLimitVariable", "visible": false, "add": 0, "save": true}
+                ],
+                "form": [
+                    {
+                        "type": "Select", "name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "options": [],
+                        "onChange": "PVOPT_SelectBatterySource($id, (int) $BatterySource);"
+                    },
+                    {
+                        "type": "Select",
+                        "name": "BatteryControlMode",
+                        "caption": "Speichersteuerung",
+                        "onChange": "PVOPT_UpdateBatteryFields($id, $BatteryControlMode, (int) ($BatterySource ?? 0));",
+                        "options": [
+                            {"value": "monitor", "caption": "Nur Messwerte"},
+                            {"value": "auto", "caption": "Automatik (GoodWe)"},
+                            {"value": "signed", "caption": "Manuell · Leistung mit Vorzeichen"},
+                            {"value": "mode", "caption": "Manuell · Betriebsart und Leistung"}
+                        ]
+                    },
+                    {"type": "Label", "name": "GoodWeBatteryInfo", "caption": "GoodWe erkannt", "visible": false},
+                    {"type": "SelectVariable", "name": "BatteryPowerAction", "caption": "Aktionsvariable für Leistung in Watt", "validVariableTypes": [1, 2]},
+                    {
+                        "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Vorzeichen des Stellwerts",
+                        "items": [
+                            {"type": "Label", "caption": "Die Leistungsaktion muss mit 0 W den externen Sollwert freigeben. Standardmässig ist Laden positiv und Entladen negativ."},
+                            {"type": "CheckBox", "name": "BatteryPowerInvert", "caption": "Laden negativ, Entladen positiv"}
+                        ]
+                    },
+                    {
+                        "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts",
+                        "items": [
+                            {"type": "SelectVariable", "name": "BatteryModeAction", "caption": "Aktionsvariable für Betriebsart", "validVariableTypes": [1]},
+                            {"type": "NumberSpinner", "name": "BatteryIdleMode", "caption": "Wert für Normalbetrieb", "digits": 0},
+                            {"type": "NumberSpinner", "name": "BatteryChargeMode", "caption": "Wert für Laden", "digits": 0},
+                            {"type": "NumberSpinner", "name": "BatteryDischargeMode", "caption": "Wert für Entladen", "digits": 0}
+                        ]
+                    },
+                    {
+                        "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optionale Leistungsgrenzen aus dem Gerät",
+                        "items": [
+                            {"type": "SelectVariable", "name": "BatteryChargeLimitVariable", "caption": "Variable für maximal verfügbare Ladeleistung in Watt", "validVariableTypes": [1, 2]},
+                            {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]}
+                        ]
+                    }
+                ],
+                "values": []
+            },
+            {
+                "type": "Button",
+                "caption": "Speicher aus dem Energie Manager übernehmen",
+                "onClick": "$rows = []; foreach ($Batteries as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerBatteries($id, json_encode($rows));",
+                "link": false
+            },
+            {
+                "type": "ExpansionPanel",
+                "name": "BatterySettings",
+                "caption": "Preisregelung",
+                "items": [
+                    {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
+                    {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
+                    {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
+                    {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                    {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
+                    {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
+                    {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
+                    {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                    {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
+                    {"type": "Label", "caption": "Speicher im Energie Manager indirekt zuordnen. Von dort kommen Kapazität, Ladezustand in Prozent und Istleistung in Watt."}
+                ]
+            },
+            {
+                "type": "ExpansionPanel",
+                "caption": "Netzladung und Energie Manager",
+                "items": [
+                    {
+                        "type": "CheckBox",
+                        "name": "PurchasePriceEnabled",
+                        "caption": "Spotbasierten Bezugspreis berechnen"
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "PurchasePriceAdder",
+                        "caption": "Aufschlag für den Bezug (Währung/kWh)",
+                        "digits": 5
+                    },
+                    {
+                        "type": "Label",
+                        "caption": "Für einen dynamischen Bezugstarif die Kosten pro kWh zusätzlich zum Spotpreis eintragen. Die Berechnung verwendet die Marktdaten des oben gewählten Energie Managers."
+                    },
+                    {
+                        "type": "SelectVariable",
+                        "name": "BatteryActionVariable",
+                        "caption": "Energie Manager: Günstiges Laden (Aktiv)"
+                    },
+                    {
+                        "type": "SelectVariable",
+                        "name": "BatteryMaximumPriceVariable",
+                        "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"
+                    }
+                ]
+            }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "SolarSection",
+            "caption": "Solarprognose",
+            "items": [
+            {
+                "type": "List",
+                "name": "SolarForecasts",
+                "caption": "Prognosequellen",
+                "rowCount": 4,
+                "add": true,
+                "delete": true,
+                "columns": [
+                    {
+                        "name": "Enabled",
+                        "caption": "Aktiv",
+                        "width": "75px",
+                        "add": true,
+                        "save": true,
+                        "edit": {
+                            "type": "CheckBox"
+                        }
+                    },
+                    {
+                        "name": "Name",
+                        "caption": "Bezeichnung",
+                        "width": "auto",
+                        "add": "",
+                        "save": true
+                    },
+                    {
+                        "name": "Area",
+                        "caption": "Teilanlage",
+                        "width": "140px",
+                        "add": "",
+                        "save": true
+                    },
+                    {
+                        "name": "Provider",
+                        "caption": "Anbieter",
+                        "width": "190px",
+                        "add": "solcast",
+                        "save": true,
+                        "edit": {
+                            "type": "Select",
+                            "options": [
+                                {
+                                    "value": "solcast",
+                                    "caption": "Solcast Rooftop"
+                                },
+                                {
+                                    "value": "meteoblue",
+                                    "caption": "Meteoblue PV Pro Day"
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Weight",
+                        "caption": "Gewicht",
+                        "width": "100px",
+                        "add": 100,
+                        "save": true,
+                        "edit": {
+                            "type": "NumberSpinner",
+                            "digits": 0,
+                            "minimum": 0,
+                            "maximum": 100
+                        }
+                    },
+                    {
+                        "name": "ShowInForecastChart",
+                        "caption": "In Kachel",
+                        "width": "95px",
+                        "add": true,
+                        "save": true,
+                        "edit": {"type": "CheckBox"}
+                    },
+                    {
+                        "name": "Token",
+                        "visible": false,
+                        "add": "",
+                        "save": true,
+                        "edit": {
+                            "type": "PasswordTextBox"
+                        }
+                    },
+                    {
+                        "name": "Limit",
+                        "visible": false,
+                        "add": 4,
+                        "save": true
+                    },
+                    {"name": "FetchFrom", "visible": false, "add": "00:00", "save": true},
+                    {"name": "FetchUntil", "visible": false, "add": "00:00", "save": true},
+                    {"name": "FetchDaylight", "visible": false, "add": false, "save": true},
+                    {"name": "FetchInterval", "visible": false, "add": 0, "save": true},
+                    {"name": "MeteoblueResolution", "visible": false, "add": "day", "save": true},
+                    {
+                        "name": "Site",
+                        "visible": false,
+                        "add": "",
+                        "save": true
+                    },
+                    {
+                        "name": "Latitude",
+                        "visible": false,
+                        "add": 0,
+                        "save": true
+                    },
+                    {"name": "LocationSource", "visible": false, "add": "symcon", "save": true},
+                    {
+                        "name": "Longitude",
+                        "visible": false,
+                        "add": 0,
+                        "save": true
+                    },
+                    {
+                        "name": "Altitude",
+                        "visible": false,
+                        "add": 0,
+                        "save": true
+                    },
+                    {
+                        "name": "Capacity",
+                        "visible": false,
+                        "add": 10,
+                        "save": true
+                    },
+                    {
+                        "name": "Tilt",
+                        "visible": false,
+                        "add": 30,
+                        "save": true
+                    },
+                    {
+                        "name": "Facing",
+                        "visible": false,
+                        "add": 0,
+                        "save": true
+                    },
+                    {
+                        "name": "Efficiency",
+                        "visible": false,
+                        "add": 0.9,
+                        "save": true
+                    },
+                    {
+                        "name": "Tracker",
+                        "visible": false,
+                        "add": 0,
+                        "save": true
+                    },
+                    {
+                        "name": "Field",
+                        "visible": false,
+                        "add": "",
+                        "save": true
+                    },
+                    {
+                        "name": "Unit",
+                        "visible": false,
+                        "add": "auto",
+                        "save": true
+                    }
+                ],
+                "form": [
+                    {
+                        "type": "CheckBox",
+                        "name": "Enabled",
+                        "caption": "Quelle verwenden"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "Name",
+                        "caption": "Bezeichnung (optional)"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "Area",
+                        "caption": "Teilanlage (leer = Gesamtanlage)"
+                    },
+                    {
+                        "type": "Select",
+                        "name": "Provider",
+                        "caption": "Anbieter",
+                        "options": [
+                            {
+                                "value": "solcast",
+                                "caption": "Solcast Rooftop"
+                            },
+                            {
+                                "value": "meteoblue",
+                                "caption": "Meteoblue PV Pro Day"
+                            }
+                        ],
+                        "onChange": "PVOPT_UpdateForecastFields($id, $Provider, $LocationSource ?? 'symcon');"
+                    },
+                    {
+                        "type": "PasswordTextBox",
+                        "name": "Token",
+                        "caption": "API-Schlüssel"
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Limit",
+                        "caption": "Tageslimit je API-Schlüssel",
+                        "digits": 0,
+                        "minimum": 1,
+                        "maximum": 1440
+                    },
+                    {
+                        "type": "CheckBox",
+                        "name": "FetchDaylight",
+                        "caption": "Nur von Sonnenaufgang bis Sonnenuntergang",
+                        "onChange": "PVOPT_UpdateForecastScheduleFields($id, (bool) $FetchDaylight);"
+                    },
+                    {
+                        "type": "RowLayout",
+                        "name": "ForecastClockWindow",
+                        "items": [
+                            {"type": "ValidationTextBox", "name": "FetchFrom", "caption": "Abfragen von (HH:MM)", "width": "140px", "validate": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+                            {"type": "ValidationTextBox", "name": "FetchUntil", "caption": "Abfragen bis (gleich = ganztägig)", "width": "225px", "validate": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+                        ]
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "FetchInterval",
+                        "caption": "Abrufintervall (0 = nach Tageslimit verteilen)",
+                        "digits": 0,
+                        "minimum": 0,
+                        "maximum": 1440,
+                        "suffix": " min"
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Weight",
+                        "caption": "Gewicht innerhalb derselben Anlage (0 = nicht einrechnen)",
+                        "digits": 0,
+                        "minimum": 0,
+                        "maximum": 100
+                    },
+                    {
+                        "type": "CheckBox",
+                        "name": "ShowInForecastChart",
+                        "caption": "Prognosequelle in der Kachel anzeigen"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "Site",
+                        "caption": "Rooftop Resource ID"
+                    },
+                    {
+                        "type": "Label",
+                        "name": "SolcastResourceHelp",
+                        "caption": "Im Solcast Toolkit findest du die Resource ID in den Anlagendetails und den API-Schlüssel im Kontomenü.",
+                        "width": "100%"
+                    },
+                    {
+                        "type": "Select",
+                        "name": "MeteoblueResolution",
+                        "caption": "Auflösung der Meteoblue-Prognose",
+                        "options": [
+                            {"value": "day", "caption": "Tageswerte (PV Pro Day)"},
+                            {"value": "hour", "caption": "Stundenwerte (PV Pro 1h)"}
+                        ]
+                    },
+                    {
+                        "type": "Select",
+                        "name": "LocationSource",
+                        "caption": "Standort",
+                        "onChange": "PVOPT_UpdateForecastLocationFields($id, $LocationSource);",
+                        "options": [
+                            {"value": "symcon", "caption": "Standort aus Symcon"},
+                            {"value": "manual", "caption": "Manuell"}
+                        ]
+                    },
+                    {"type": "Label", "name": "SymconForecastLocation", "caption": "Standort aus Symcon"},
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Latitude",
+                        "caption": "Breitengrad",
+                        "digits": 6,
+                        "minimum": -90,
+                        "maximum": 90
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Longitude",
+                        "caption": "Längengrad",
+                        "digits": 6,
+                        "minimum": -180,
+                        "maximum": 180
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Altitude",
+                        "caption": "Höhe über Meer (0 = automatisch bei Symcon-Standort)",
+                        "digits": 0,
+                        "suffix": " m"
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Capacity",
+                        "caption": "Installierte PV-Leistung",
+                        "digits": 2,
+                        "suffix": " kWp",
+                        "minimum": 0
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Tilt",
+                        "caption": "Neigung gegenüber der Horizontalen",
+                        "digits": 1,
+                        "suffix": " °",
+                        "minimum": 0,
+                        "maximum": 90
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Facing",
+                        "caption": "Ausrichtung (−90° Ost, 0° Süd, +90° West)",
+                        "digits": 1,
+                        "suffix": " °",
+                        "minimum": -180,
+                        "maximum": 180
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "Efficiency",
+                        "caption": "Wirkungsgrad (0,90 = 90 %)",
+                        "digits": 3,
+                        "minimum": 0,
+                        "maximum": 1
+                    },
+                    {
+                        "type": "Select",
+                        "name": "Tracker",
+                        "caption": "Tracker",
+                        "options": [
+                            {
+                                "value": 0,
+                                "caption": "Keiner"
+                            },
+                            {
+                                "value": 1,
+                                "caption": "Vertikale Achse, täglich"
+                            },
+                            {
+                                "value": 2,
+                                "caption": "Zweiachsig, täglich"
+                            },
+                            {
+                                "value": 3,
+                                "caption": "Horizontale Achse, jahresabhängig"
+                            },
+                            {
+                                "value": 4,
+                                "caption": "DNI-Nachführung, täglich"
+                            },
+                            {
+                                "value": 5,
+                                "caption": "Horizontale Achse, täglich"
+                            }
+                        ]
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "Field",
+                        "caption": "Ertragsfeld für PV Pro Day (leer = automatisch)"
+                    },
+                    {
+                        "type": "Select",
+                        "name": "Unit",
+                        "caption": "Einheit für PV Pro Day",
+                        "options": [
+                            {
+                                "value": "auto",
+                                "caption": "Aus Antwort lesen"
+                            },
+                            {
+                                "value": "kwh",
+                                "caption": "kWh"
+                            },
+                            {
+                                "value": "wh",
+                                "caption": "Wh"
+                            },
+                            {
+                                "value": "mwh",
+                                "caption": "MWh"
+                            }
+                        ]
+                    }
+                ],
+                "values": []
+            },
+            {"type": "Label", "name": "ForecastScheduleStatus", "caption": "", "visible": false},
+            {
+                "type": "RowLayout",
+                "items": [
+                    {"type": "CheckBox", "name": "ShowForecastMix", "caption": "Solarprognose gesamt in der Kachel anzeigen"},
+                    {
+                        "type": "Select",
+                        "name": "ForecastChartDays",
+                        "caption": "Zeitraum der Solarprognose in der Kachel",
+                        "options": [
+                            {"value": 2, "caption": "Heute und morgen"},
+                            {"value": 3, "caption": "3 Tage"},
+                            {"value": 5, "caption": "5 Tage"},
+                            {"value": 7, "caption": "7 Tage"}
+                        ]
+                    }
+                ]
+            },
+            {
+                "type": "Button",
+                "caption": "Solarprognose und API-Schlüssel testen",
+                "onClick": "echo PVOPT_TestSolarForecasts($id);",
+                "link": false
+            },
+            {
+                "type": "ExpansionPanel",
+                "name": "ForecastCalibrationSettings",
+                "caption": "Solarprognose prüfen und korrigieren",
+                "items": [
+                    {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Korrekturfaktor 1,00"},
+                    {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
+                    {"type": "Button", "caption": "Vorgeschlagenen Faktor übernehmen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, true);"},
+                    {"type": "Button", "caption": "Korrekturfaktor zurücksetzen", "onClick": "PVOPT_ResetForecastCalibration($id);"}
+                ]
+            }
             ]
         },
         {
@@ -154,836 +853,85 @@
             ]
         },
         {
-            "type": "List",
-            "name": "SolarForecasts",
-            "caption": "Solarprognose",
-            "rowCount": 4,
-            "add": true,
-            "delete": true,
-            "columns": [
-                {
-                    "name": "Enabled",
-                    "caption": "Aktiv",
-                    "width": "75px",
-                    "add": true,
-                    "save": true,
-                    "edit": {
-                        "type": "CheckBox"
-                    }
-                },
-                {
-                    "name": "Name",
-                    "caption": "Bezeichnung",
-                    "width": "auto",
-                    "add": "",
-                    "save": true
-                },
-                {
-                    "name": "Area",
-                    "caption": "Teilanlage",
-                    "width": "140px",
-                    "add": "",
-                    "save": true
-                },
-                {
-                    "name": "Provider",
-                    "caption": "Anbieter",
-                    "width": "190px",
-                    "add": "solcast",
-                    "save": true,
-                    "edit": {
-                        "type": "Select",
-                        "options": [
-                            {
-                                "value": "solcast",
-                                "caption": "Solcast Rooftop"
-                            },
-                            {
-                                "value": "meteoblue",
-                                "caption": "Meteoblue PV Pro Day"
-                            }
-                        ]
-                    }
-                },
-                {
-                    "name": "Weight",
-                    "caption": "Gewicht",
-                    "width": "100px",
-                    "add": 100,
-                    "save": true,
-                    "edit": {
-                        "type": "NumberSpinner",
-                        "digits": 0,
-                        "minimum": 0,
-                        "maximum": 100
-                    }
-                },
-                {
-                    "name": "ShowInForecastChart",
-                    "caption": "In Kachel",
-                    "width": "95px",
-                    "add": true,
-                    "save": true,
-                    "edit": {"type": "CheckBox"}
-                },
-                {
-                    "name": "Token",
-                    "visible": false,
-                    "add": "",
-                    "save": true,
-                    "edit": {
-                        "type": "PasswordTextBox"
-                    }
-                },
-                {
-                    "name": "Limit",
-                    "visible": false,
-                    "add": 4,
-                    "save": true
-                },
-                {"name": "FetchFrom", "visible": false, "add": "00:00", "save": true},
-                {"name": "FetchUntil", "visible": false, "add": "00:00", "save": true},
-                {"name": "FetchDaylight", "visible": false, "add": false, "save": true},
-                {"name": "FetchInterval", "visible": false, "add": 0, "save": true},
-                {"name": "MeteoblueResolution", "visible": false, "add": "day", "save": true},
-                {
-                    "name": "Site",
-                    "visible": false,
-                    "add": "",
-                    "save": true
-                },
-                {
-                    "name": "Latitude",
-                    "visible": false,
-                    "add": 0,
-                    "save": true
-                },
-                {"name": "LocationSource", "visible": false, "add": "symcon", "save": true},
-                {
-                    "name": "Longitude",
-                    "visible": false,
-                    "add": 0,
-                    "save": true
-                },
-                {
-                    "name": "Altitude",
-                    "visible": false,
-                    "add": 0,
-                    "save": true
-                },
-                {
-                    "name": "Capacity",
-                    "visible": false,
-                    "add": 10,
-                    "save": true
-                },
-                {
-                    "name": "Tilt",
-                    "visible": false,
-                    "add": 30,
-                    "save": true
-                },
-                {
-                    "name": "Facing",
-                    "visible": false,
-                    "add": 0,
-                    "save": true
-                },
-                {
-                    "name": "Efficiency",
-                    "visible": false,
-                    "add": 0.9,
-                    "save": true
-                },
-                {
-                    "name": "Tracker",
-                    "visible": false,
-                    "add": 0,
-                    "save": true
-                },
-                {
-                    "name": "Field",
-                    "visible": false,
-                    "add": "",
-                    "save": true
-                },
-                {
-                    "name": "Unit",
-                    "visible": false,
-                    "add": "auto",
-                    "save": true
-                }
-            ],
-            "form": [
-                {
-                    "type": "CheckBox",
-                    "name": "Enabled",
-                    "caption": "Quelle verwenden"
-                },
-                {
-                    "type": "ValidationTextBox",
-                    "name": "Name",
-                    "caption": "Bezeichnung (optional)"
-                },
-                {
-                    "type": "ValidationTextBox",
-                    "name": "Area",
-                    "caption": "Teilanlage (leer = Gesamtanlage)"
-                },
+            "type": "ExpansionPanel",
+            "name": "PurchaseTariffSettings",
+            "caption": "Bezugstarif",
+            "items": [
                 {
                     "type": "Select",
-                    "name": "Provider",
-                    "caption": "Anbieter",
+                    "name": "PurchaseTariffInput",
+                    "caption": "Preisangabe",
+                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);",
                     "options": [
-                        {
-                            "value": "solcast",
-                            "caption": "Solcast Rooftop"
-                        },
-                        {
-                            "value": "meteoblue",
-                            "caption": "Meteoblue PV Pro Day"
-                        }
+                        {"value": "total", "caption": "Gesamtpreis je kWh"},
+                        {"value": "split", "caption": "Energie- und Netzpreis getrennt"}
+                    ]
+                },
+                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif, Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
+                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);"},
+                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
+                {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
+                {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
+                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."}
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Push-Hinweise",
+            "items": [
+                {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
+                {
+                    "type": "List",
+                    "name": "PeakPushVisualizations",
+                    "caption": "Kachel-Visualisierungen für Push-Hinweise",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "multiAdd": true,
+                    "columns": [
+                        {"name": "Instance", "caption": "Kachel-Visualisierung", "width": "auto", "add": 0, "save": true, "edit": {"type": "SelectInstance", "validModules": ["{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}"]}},
+                        {"name": "Enabled", "caption": "Aktiv", "width": "90px", "add": true, "save": true, "edit": {"type": "CheckBox"}}
                     ],
-                    "onChange": "PVOPT_UpdateForecastFields($id, $Provider, $LocationSource ?? 'symcon');"
+                    "values": []
                 },
-                {
-                    "type": "PasswordTextBox",
-                    "name": "Token",
-                    "caption": "API-Schlüssel"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Limit",
-                    "caption": "Tageslimit je API-Schlüssel",
-                    "digits": 0,
-                    "minimum": 1,
-                    "maximum": 1440
-                },
-                {
-                    "type": "CheckBox",
-                    "name": "FetchDaylight",
-                    "caption": "Nur von Sonnenaufgang bis Sonnenuntergang",
-                    "onChange": "PVOPT_UpdateForecastScheduleFields($id, (bool) $FetchDaylight);"
-                },
-                {
-                    "type": "RowLayout",
-                    "name": "ForecastClockWindow",
-                    "items": [
-                        {"type": "ValidationTextBox", "name": "FetchFrom", "caption": "Abfragen von (HH:MM)", "width": "140px", "validate": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
-                        {"type": "ValidationTextBox", "name": "FetchUntil", "caption": "Abfragen bis (gleich = ganztägig)", "width": "225px", "validate": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
-                    ]
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "FetchInterval",
-                    "caption": "Abrufintervall (0 = nach Tageslimit verteilen)",
-                    "digits": 0,
-                    "minimum": 0,
-                    "maximum": 1440,
-                    "suffix": " min"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Weight",
-                    "caption": "Gewicht innerhalb derselben Anlage (0 = nicht einrechnen)",
-                    "digits": 0,
-                    "minimum": 0,
-                    "maximum": 100
-                },
-                {
-                    "type": "CheckBox",
-                    "name": "ShowInForecastChart",
-                    "caption": "Prognosequelle in der Kachel anzeigen"
-                },
-                {
-                    "type": "ValidationTextBox",
-                    "name": "Site",
-                    "caption": "Rooftop Resource ID"
-                },
-                {
-                    "type": "Label",
-                    "name": "SolcastResourceHelp",
-                    "caption": "Im Solcast Toolkit findest du die Resource ID in den Anlagendetails und den API-Schlüssel im Kontomenü.",
-                    "width": "100%"
-                },
-                {
-                    "type": "Select",
-                    "name": "MeteoblueResolution",
-                    "caption": "Auflösung der Meteoblue-Prognose",
-                    "options": [
-                        {"value": "day", "caption": "Tageswerte (PV Pro Day)"},
-                        {"value": "hour", "caption": "Stundenwerte (PV Pro 1h)"}
-                    ]
-                },
-                {
-                    "type": "Select",
-                    "name": "LocationSource",
-                    "caption": "Standort",
-                    "onChange": "PVOPT_UpdateForecastLocationFields($id, $LocationSource);",
-                    "options": [
-                        {"value": "symcon", "caption": "Standort aus Symcon"},
-                        {"value": "manual", "caption": "Manuell"}
-                    ]
-                },
-                {"type": "Label", "name": "SymconForecastLocation", "caption": "Standort aus Symcon"},
-                {
-                    "type": "NumberSpinner",
-                    "name": "Latitude",
-                    "caption": "Breitengrad",
-                    "digits": 6,
-                    "minimum": -90,
-                    "maximum": 90
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Longitude",
-                    "caption": "Längengrad",
-                    "digits": 6,
-                    "minimum": -180,
-                    "maximum": 180
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Altitude",
-                    "caption": "Höhe über Meer (0 = automatisch bei Symcon-Standort)",
-                    "digits": 0,
-                    "suffix": " m"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Capacity",
-                    "caption": "Installierte PV-Leistung",
-                    "digits": 2,
-                    "suffix": " kWp",
-                    "minimum": 0
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Tilt",
-                    "caption": "Neigung gegenüber der Horizontalen",
-                    "digits": 1,
-                    "suffix": " °",
-                    "minimum": 0,
-                    "maximum": 90
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Facing",
-                    "caption": "Ausrichtung (−90° Ost, 0° Süd, +90° West)",
-                    "digits": 1,
-                    "suffix": " °",
-                    "minimum": -180,
-                    "maximum": 180
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Efficiency",
-                    "caption": "Wirkungsgrad (0,90 = 90 %)",
-                    "digits": 3,
-                    "minimum": 0,
-                    "maximum": 1
-                },
-                {
-                    "type": "Select",
-                    "name": "Tracker",
-                    "caption": "Tracker",
-                    "options": [
-                        {
-                            "value": 0,
-                            "caption": "Keiner"
-                        },
-                        {
-                            "value": 1,
-                            "caption": "Vertikale Achse, täglich"
-                        },
-                        {
-                            "value": 2,
-                            "caption": "Zweiachsig, täglich"
-                        },
-                        {
-                            "value": 3,
-                            "caption": "Horizontale Achse, jahresabhängig"
-                        },
-                        {
-                            "value": 4,
-                            "caption": "DNI-Nachführung, täglich"
-                        },
-                        {
-                            "value": 5,
-                            "caption": "Horizontale Achse, täglich"
-                        }
-                    ]
-                },
-                {
-                    "type": "ValidationTextBox",
-                    "name": "Field",
-                    "caption": "Ertragsfeld für PV Pro Day (leer = automatisch)"
-                },
-                {
-                    "type": "Select",
-                    "name": "Unit",
-                    "caption": "Einheit für PV Pro Day",
-                    "options": [
-                        {
-                            "value": "auto",
-                            "caption": "Aus Antwort lesen"
-                        },
-                        {
-                            "value": "kwh",
-                            "caption": "kWh"
-                        },
-                        {
-                            "value": "wh",
-                            "caption": "Wh"
-                        },
-                        {
-                            "value": "mwh",
-                            "caption": "MWh"
-                        }
-                    ]
-                }
-            ],
-            "values": []
-        },
-        {"type": "Label", "name": "ForecastScheduleStatus", "caption": "", "visible": false},
-        {
-            "type": "RowLayout",
-            "items": [
-                {"type": "CheckBox", "name": "ShowForecastMix", "caption": "Solarprognose gesamt in der Kachel anzeigen"},
-                {
-                    "type": "Select",
-                    "name": "ForecastChartDays",
-                    "caption": "Zeitraum der Solarprognose in der Kachel",
-                    "options": [
-                        {"value": 2, "caption": "Heute und morgen"},
-                        {"value": 3, "caption": "3 Tage"},
-                        {"value": 5, "caption": "5 Tage"},
-                        {"value": 7, "caption": "7 Tage"}
-                    ]
-                }
-            ]
-        },
-        {
-            "type": "Button",
-            "caption": "Solarprognose und API-Schlüssel testen",
-            "onClick": "echo PVOPT_TestSolarForecasts($id);",
-            "link": false
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "ForecastCalibrationSettings",
-            "caption": "Solarprognose prüfen und korrigieren",
-            "items": [
-                {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Korrekturfaktor 1,00"},
-                {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
-                {"type": "Button", "caption": "Vorgeschlagenen Faktor übernehmen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, true);"},
-                {"type": "Button", "caption": "Korrekturfaktor zurücksetzen", "onClick": "PVOPT_ResetForecastCalibration($id);"}
-            ]
-        },
-        {
-            "type": "List",
-            "name": "Plants",
-            "caption": "PV-Anlagen",
-            "rowCount": 5,
-            "add": true,
-            "delete": true,
-            "columns": [
-                {
-                    "name": "Instance",
-                    "caption": "Symcon-Instanz",
-                    "width": "220px",
-                    "add": 0,
-                    "save": true,
-                    "edit": {
-                        "type": "SelectInstance"
-                    }
-                },
-                {
-                    "name": "Mode",
-                    "caption": "Betriebsart",
-                    "width": "235px",
-                    "add": "monitor",
-                    "save": true,
-                    "edit": {
-                        "type": "Select",
-                        "options": [
-                            {
-                                "value": "monitor",
-                                "caption": "Nur anzeigen"
-                            },
-                            {
-                                "value": "native",
-                                "caption": "Geräteautomatik (GoodWe / Hoymiles OpenDTU)"
-                            },
-                            {
-                                "value": "binary",
-                                "caption": "Ein/Aus über Aktionsvariable"
-                            },
-                            {
-                                "value": "limit",
-                                "caption": "Leistungslimit über Aktionsvariable"
-                            }
-                        ]
-                    }
-                },
-                {
-                    "name": "Power",
-                    "caption": "Leistungsvariable (optional bei GoodWe / OpenDTU)",
-                    "width": "265px",
-                    "add": 0,
-                    "save": true,
-                    "edit": {
-                        "type": "SelectVariable",
-                        "validVariableTypes": [1, 2]
-                    }
-                },
-                {"name": "PowerAuto", "visible": false, "add": false, "save": true},
-                {
-                    "name": "Unit",
-                    "caption": "Messeinheit",
-                    "width": "90px",
-                    "add": "w",
-                    "save": true,
-                    "edit": {
-                        "type": "Select",
-                        "options": [
-                            {
-                                "value": "w",
-                                "caption": "W"
-                            },
-                            {
-                                "value": "kw",
-                                "caption": "kW"
-                            }
-                        ]
-                    }
-                },
-                {
-                    "name": "Target",
-                    "caption": "Aktionsvariable (benutzerdefiniert)",
-                    "width": "230px",
-                    "add": 0,
-                    "save": true,
-                    "edit": {
-                        "type": "SelectVariable"
-                    }
-                },
-                {
-                    "name": "Normal",
-                    "caption": "Normales Limit",
-                    "width": "130px",
-                    "add": 0,
-                    "save": true,
-                    "edit": {
-                        "type": "NumberSpinner",
-                        "digits": 2,
-                        "minimum": 0
-                    }
-                },
-                {
-                    "name": "Restricted",
-                    "caption": "Reduziertes Limit",
-                    "width": "130px",
-                    "add": 0,
-                    "save": true,
-                    "edit": {
-                        "type": "NumberSpinner",
-                        "digits": 2,
-                        "minimum": 0
-                    }
-                }
-            ],
-            "values": []
-        },
-        {
-            "type": "List",
-            "name": "Batteries",
-            "caption": "Batteriespeicher",
-            "rowCount": 4,
-            "add": true,
-            "delete": true,
-            "columns": [
-                {"name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "width": "auto", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
-                {"name": "BatteryControlMode", "caption": "Betriebsart", "width": "265px", "add": "monitor", "save": true, "edit": {"type": "Select", "options": []}},
-                {"name": "BatteryPowerAction", "visible": false, "add": 0, "save": true},
-                {"name": "BatteryPowerInvert", "visible": false, "add": false, "save": true},
-                {"name": "BatteryModeAction", "visible": false, "add": 0, "save": true},
-                {"name": "BatteryIdleMode", "visible": false, "add": 0, "save": true},
-                {"name": "BatteryChargeMode", "visible": false, "add": 0, "save": true},
-                {"name": "BatteryDischargeMode", "visible": false, "add": 0, "save": true},
-                {"name": "BatteryChargeLimitVariable", "visible": false, "add": 0, "save": true},
-                {"name": "BatteryDischargeLimitVariable", "visible": false, "add": 0, "save": true}
-            ],
-            "form": [
-                {"type": "Select", "name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "options": []},
-                {
-                    "type": "Select",
-                    "name": "BatteryControlMode",
-                    "caption": "Speichersteuerung",
-                    "onChange": "PVOPT_UpdateBatteryFields($id, $BatteryControlMode);",
-                    "options": [
-                        {"value": "monitor", "caption": "Nur Messwerte"},
-                        {"value": "auto", "caption": "Automatik (GoodWe)"},
-                        {"value": "signed", "caption": "Manuell · Leistung mit Vorzeichen"},
-                        {"value": "mode", "caption": "Manuell · Betriebsart und Leistung"}
-                    ]
-                },
-                {"type": "SelectVariable", "name": "BatteryPowerAction", "caption": "Aktionsvariable für Leistung in Watt", "validVariableTypes": [1, 2]},
-                {
-                    "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Vorzeichen des Stellwerts",
-                    "items": [
-                        {"type": "Label", "caption": "Die Leistungsaktion muss mit 0 W den externen Sollwert freigeben. Standardmässig ist Laden positiv und Entladen negativ."},
-                        {"type": "CheckBox", "name": "BatteryPowerInvert", "caption": "Laden negativ, Entladen positiv"}
-                    ]
-                },
-                {
-                    "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts",
-                    "items": [
-                        {"type": "SelectVariable", "name": "BatteryModeAction", "caption": "Aktionsvariable für Betriebsart", "validVariableTypes": [1]},
-                        {"type": "NumberSpinner", "name": "BatteryIdleMode", "caption": "Wert für Normalbetrieb", "digits": 0},
-                        {"type": "NumberSpinner", "name": "BatteryChargeMode", "caption": "Wert für Laden", "digits": 0},
-                        {"type": "NumberSpinner", "name": "BatteryDischargeMode", "caption": "Wert für Entladen", "digits": 0}
-                    ]
-                },
-                {
-                    "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optionale Leistungsgrenzen aus dem Gerät",
-                    "items": [
-                        {"type": "SelectVariable", "name": "BatteryChargeLimitVariable", "caption": "Variable für maximal verfügbare Ladeleistung in Watt", "validVariableTypes": [1, 2]},
-                        {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]}
-                    ]
-                }
-            ],
-            "values": []
-        },
-        {
-            "type": "Button",
-            "caption": "Speicher aus dem Energie Manager übernehmen",
-            "onClick": "$rows = []; foreach ($Batteries as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerBatteries($id, json_encode($rows));",
-            "link": false
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "BatterySettings",
-            "caption": "Batteriespeicher nach Einspeisevergütung",
-            "items": [
-                {"type": "CheckBox", "name": "BatteryArbitrage", "caption": "Vorladen aus dem Netz und spätere Rückspeisung freigeben"},
-                {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
-                {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
-                {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
-                {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
-                {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
-                {"type": "Label", "caption": "Speicher im Energie Manager indirekt zuordnen. Von dort kommen Kapazität, Ladezustand in Prozent und Istleistung in Watt."}
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "ControlSettings",
-            "caption": "Regelung",
-            "items": [
-                {
-                    "type": "Label",
-                    "caption": "GoodWe regelt bei aktiver Einspeisebegrenzung in ganzen Watt. Hoymiles OpenDTU regelt in ganzen Prozent. Das normale Limit muss grösser als das reduzierte Limit sein."
-                },
-                {
-                    "type": "Select",
-                    "name": "CurtailmentMode",
-                    "caption": "Wann soll abgeregelt werden?",
-                    "onChange": "PVOPT_UpdateCurtailmentFields($id, $CurtailmentMode);",
-                    "options": [
-                        {"value": "price", "caption": "Nach Preisgrenze und optionaler Prognose"},
-                        {"value": "negative_full", "caption": "Bei vollem Speicher und negativer Vergütung"}
-                    ]
-                },
-                {
-                    "type": "SelectVariable",
-                    "name": "BatteryLevelVariable",
-                    "caption": "Vorhandene Ladezustandsvariable in Prozent",
-                    "visible": false
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "BatteryFullLevel",
-                    "caption": "Ab diesem Ladezustand gilt der Speicher als voll",
-                    "minimum": 1,
-                    "maximum": 100,
-                    "digits": 1,
-                    "suffix": " %",
-                    "visible": false
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "MinimumPrice",
-                    "caption": "Einspeisefreigabe ab (Vergütungswährung/kWh)",
-                    "digits": 5
-                },
-                {
-                    "type": "CheckBox",
-                    "name": "UseForecast",
-                    "caption": "Zusätzlich Mindestprognose für morgen prüfen"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "MinimumForecast",
-                    "caption": "Mindestprognose für morgen",
-                    "digits": 2,
-                    "suffix": " kWh",
-                    "minimum": 0
-                },
-                {
-                    "type": "Select",
-                    "name": "OnMissingData",
-                    "caption": "Bei fehlenden Regeldaten",
-                    "options": [
-                        {
-                            "value": "hold",
-                            "caption": "Letzten Zustand belassen"
-                        },
-                        {
-                            "value": "block",
-                            "caption": "Reduziertes Limit bzw. Sperre anfordern"
-                        }
-                    ]
-                },
-                {
-                    "type": "Label",
-                    "caption": "Die Meldevariable Einspeiseempfehlung kann auch ohne automatische Schaltbefehle ausgewertet werden."
-                }
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "caption": "Netzladung und Energie Manager",
-            "items": [
-                {
-                    "type": "CheckBox",
-                    "name": "PurchasePriceEnabled",
-                    "caption": "Spotbasierten Bezugspreis berechnen"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "PurchasePriceAdder",
-                    "caption": "Aufschlag für den Bezug (Währung/kWh)",
-                    "digits": 5
-                },
-                {
-                    "type": "Label",
-                    "caption": "Für einen dynamischen Bezugstarif die Kosten pro kWh zusätzlich zum Spotpreis eintragen. Die Berechnung verwendet die Marktdaten des oben gewählten Energie Managers."
-                },
-                {
-                    "type": "SelectVariable",
-                    "name": "BatteryActionVariable",
-                    "caption": "Energie Manager: Günstiges Laden (Aktiv)"
-                },
-                {
-                    "type": "SelectVariable",
-                    "name": "BatteryMaximumPriceVariable",
-                    "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"
-                }
+                {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
             ]
         }
     ],
     "actions": [
         {
-            "type": "Button",
-            "caption": "Gespeicherte Konfiguration prüfen",
-            "onClick": "echo PVOPT_CheckConfiguration($id);",
-            "link": false
-        },
-        {
-            "type": "Button",
-            "caption": "Messwerte und Verbraucher im Energie Manager finden",
-            "link": false,
-            "onClick": "echo PVOPT_FindEnergyManagerDevices($id);"
-        },
-        {
-            "type": "Button",
-            "caption": "PV-Anlagen aus dem Energie Manager übernehmen",
-            "link": false,
-            "onClick": "echo PVOPT_ImportEnergyManagerPlants($id);"
-        },
-        {
-            "type": "Select",
-            "name": "IntegrationTestScenario",
-            "caption": "Szenario für den Gesamttest",
-            "value": "all",
-            "options": [
-                {"value": "all", "caption": "Alle Szenarien"},
-                {"value": "charge", "caption": "Vorladen"},
-                {"value": "sell", "caption": "Hohe Vergütung"},
-                {"value": "curtail", "caption": "Voller Speicher und negative Vergütung"},
-                {"value": "import", "caption": "Netzbezugsgrenze"},
-                {"value": "missing", "caption": "Daten fehlen"}
-            ]
-        },
-        {
-            "type": "Button",
-            "caption": "Regelung simulieren",
-            "link": false,
-            "onClick": "echo PVOPT_TestEnergyIntegration($id, $IntegrationTestScenario);"
-        },
-        {
-            "type": "Button",
-            "caption": "Unterstützte Wechselrichter finden",
-            "link": false,
-            "onClick": "echo PVOPT_FindSupportedPlants($id);"
-        },
-        {
             "type": "CheckBox",
             "name": "AutomaticControlToggle",
-            "caption": "Automatische Regelung für alle Anlagen",
+            "caption": "Automatische PV-Abregelung",
             "onChange": "PVOPT_SetAutomaticControl($id, $AutomaticControlToggle);"
         },
         {
-            "type": "Button",
-            "onClick": "PVOPT_Refresh($id);",
-            "caption": "Daten jetzt aktualisieren"
+            "type": "CheckBox",
+            "name": "BatteryArbitrageToggle",
+            "caption": "Automatische Batterieregelung",
+            "onChange": "PVOPT_SetBatteryArbitrage($id, $BatteryArbitrageToggle);"
         },
         {
-            "type": "Button",
-            "caption": "Test: normales Limit",
-            "link": false,
-            "onClick": "echo PVOPT_TestControl($id, 'normal');"
-        },
-        {
-            "type": "Button",
-            "caption": "Test: reduziertes Limit",
-            "link": false,
-            "onClick": "echo PVOPT_TestControl($id, 'restricted');"
-        },
-        {
-            "type": "Button",
-            "name": "TestBatteryNotFull",
-            "caption": "Test: negative Vergütung bei teilvollem Speicher",
-            "visible": false,
-            "link": false,
-            "onClick": "echo PVOPT_TestControl($id, 'not_full');"
-        },
-        {
-            "type": "Button",
-            "caption": "Test: fehlende Regeldaten",
-            "link": false,
-            "onClick": "echo PVOPT_TestControl($id, 'missing');"
-        },
-        {
-            "type": "Select",
-            "name": "BatteryTestScenario",
-            "caption": "Szenario für den Batterietest",
-            "value": "cheap",
-            "options": [
-                {"caption": "Günstiger Bezug", "value": "cheap"},
-                {"caption": "Zu teurer Bezug", "value": "expensive"},
-                {"caption": "Bezugspreis fehlt", "value": "missing"}
+            "type": "RowLayout",
+            "items": [
+                {"type": "Button", "caption": "Konfiguration prüfen", "onClick": "echo PVOPT_CheckConfiguration($id);", "link": false},
+                {"type": "Button", "caption": "Aktualisieren", "onClick": "PVOPT_Refresh($id);"},
+                {"type": "Button", "caption": "Geräte testen", "onClick": "echo PVOPT_TestConfiguredDevices($id);", "link": false}
             ]
         },
         {
-            "type": "Button",
-            "caption": "Preisbedingung für Batterieladung simulieren",
-            "link": false,
-            "onClick": "echo PVOPT_TestBatteryControl($id, $BatteryTestScenario);"
+            "type": "ExpansionPanel",
+            "caption": "Geräte und Messwerte",
+            "items": [
+                {"type": "Button", "caption": "Zuordnungen im Energie Manager anzeigen", "link": false, "onClick": "echo PVOPT_FindEnergyManagerDevices($id);"},
+                {"type": "Button", "caption": "PV-Anlagen aus dem Energie Manager übernehmen", "link": false, "onClick": "echo PVOPT_ImportEnergyManagerPlants($id);"},
+                {"type": "Button", "caption": "Unterstützte Wechselrichter finden", "link": false, "onClick": "echo PVOPT_FindSupportedPlants($id);"}
+            ]
         }
     ]
 }

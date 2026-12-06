@@ -94,9 +94,13 @@
     <header>
         <div class="control">
             <button id="controlSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="controlLabel" disabled>
-                <span id="controlLabel">Automatische Regelung für alle Anlagen</span> · <strong id="controlValue" aria-hidden="true">—</strong>
+                <span id="controlLabel">Automatische PV-Abregelung</span> · <strong id="controlValue" aria-hidden="true">—</strong>
             </button>
             <span id="controlFeedback" class="detail" role="status"></span>
+            <button id="batteryArbitrageSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryArbitrageLabel" disabled>
+                <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
+            </button>
+            <span id="batteryArbitrageFeedback" class="detail" role="status"></span>
             <span id="storageRule" class="detail" hidden></span>
         </div>
         <p id="status" aria-live="polite"></p>
@@ -206,6 +210,7 @@
     const plantColor = index => plantColors[index % plantColors.length];
     const switches = [
         {id: 'control', key: 'automaticControl', action: 'SetAutomaticControl', requested: null},
+        {id: 'batteryArbitrage', key: 'batteryArbitrage', action: 'SetBatteryArbitrage', requested: null},
         {id: 'battery', key: 'batteryControl', action: 'SetBatteryControl', requested: null},
     ];
 
@@ -304,8 +309,15 @@
         const active = state[control.key];
         const known = typeof active === 'boolean';
         const button = get(control.id + 'Switch');
+        const needsBattery = control.key === 'batteryArbitrage' && active === false && state.batteryArbitrageReady !== true;
         button.setAttribute('aria-checked', String(active === true));
-        button.disabled = !known || control.requested !== null || typeof requestAction !== 'function';
+        button.disabled = !known || needsBattery || control.requested !== null || typeof requestAction !== 'function';
+        if (control.key === 'batteryArbitrage') {
+            const feedback = get('batteryArbitrageFeedback');
+            const hint = 'Speicher im Energie Manager und unter Batteriespeicher zuordnen.';
+            if (needsBattery) feedback.textContent = hint;
+            else if (feedback.textContent === hint) feedback.textContent = '';
+        }
         get(control.id + 'Value').textContent = !known ? '—' : active ? 'Ein' : 'Aus';
     }
 
