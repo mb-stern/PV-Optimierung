@@ -46,9 +46,6 @@ final class EnergyPlan
             }
             return [-$watts, $watts > 0 ? 'Hohe Einspeisevergütung · Entladen' : 'Batterie meldet keine verfügbare Entladeleistung'];
         }
-        if ($battery['soc'] >= $options['target']) {
-            return [0, 'Vorgesehener Ladezustand erreicht'];
-        }
         if ($sellPrice >= $minimumSale) {
             return [0, 'Hochpreisfenster läuft · Speicherreserve erreicht'];
         }
@@ -64,10 +61,13 @@ final class EnergyPlan
         if ($peak === null) {
             return [0, 'Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
         }
+        if ($battery['soc'] >= $options['target']) {
+            return [0, 'Ladeziel erreicht · Hochpreisfenster steht bevor', true];
+        }
 
         $maximum = min($options['maxCharge'], $battery['chargeMax']);
         if ($maximum <= 0) {
-            return [0, 'Batterie meldet keine verfügbare Ladeleistung'];
+            return [0, 'Batterie meldet keine verfügbare Ladeleistung', true];
         }
         $available = $maximum;
         if ($options['importLimit'] !== null) {
@@ -81,10 +81,10 @@ final class EnergyPlan
         $secondsToCharge = $battery['capacity'] * 1000 * ($options['target'] - $battery['soc']) / 100
             / (max(100, $available) * $options['efficiency']) * 3600;
         if ($options['nextCheaper'] !== null && $options['nextCheaper'] + $secondsToCharge + 15 * 60 < $peak) {
-            return [0, 'Niedertarif vor dem Hochpreisfenster abwarten'];
+            return [0, 'Niedertarif vor dem Hochpreisfenster abwarten', true];
         }
         if ($peak - $now > $secondsToCharge + 15 * 60) {
-            return [0, 'Hochpreisfenster liegt vor · Vorladen beginnt später'];
+            return [0, 'Hochpreisfenster steht bevor · Vorladen beginnt später', true];
         }
         $watts = self::roundPower($available);
         return [$watts, $watts > 0 ? 'Vor einem Hochpreisfenster laden' : 'Netzbezugsgrenze lässt keine Ladeleistung frei'];

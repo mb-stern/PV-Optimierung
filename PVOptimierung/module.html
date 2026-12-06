@@ -160,8 +160,9 @@
             <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
             <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
             <div class="chart-notes detail">
+                <p id="batteryHistoryPlan" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
-                <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös · <output id="storageProfit">—</output></p>
+                <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
             </div>
         </section>
       </div>
@@ -261,7 +262,12 @@
         get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
-        get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1);
+        const batteryPower = batteryHistory?.power;
+        const batteryFlow = Number.isFinite(batteryPower) && Math.abs(batteryPower) >= 50
+            ? ' · ' + (batteryPower > 0 ? 'lädt ' : 'entlädt ') + display(Math.abs(batteryPower), 'W', 0) : '';
+        get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1) + batteryFlow;
+        get('batteryHistoryPlan').hidden = !batteryHistory?.plan;
+        get('batteryHistoryPlan').textContent = batteryHistory?.plan || '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
         get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);

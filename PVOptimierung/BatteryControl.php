@@ -28,20 +28,20 @@ final class BatteryControl
         return EnergyManager::number($binding['signed'] ? $binding['power'] : $binding['mode']);
     }
 
-    public static function authority(array $binding, int $watts): int
+    public static function authority(array $binding, int $watts, ?int $holdMode = null): int
     {
         if ($binding['signed']) {
             return $binding['invert'] ? -$watts : $watts;
         }
-        return $watts > 0 ? $binding['charge'] : ($watts < 0 ? $binding['discharge'] : $binding['idle']);
+        return $watts > 0 ? $binding['charge'] : ($watts < 0 ? $binding['discharge'] : ($holdMode ?? $binding['idle']));
     }
 
-    public static function apply(array $binding, int $watts): void
+    public static function apply(array $binding, int $watts, ?int $holdMode = null): void
     {
         if (!self::available($binding)) {
             throw new \RuntimeException('Speicher-Stellvariablen fehlen oder sind ungültig.');
         }
-        $next = self::authority($binding, $watts);
+        $next = self::authority($binding, $watts, $holdMode);
         if ($binding['signed']) {
             self::request($binding['power'], $next);
             return;

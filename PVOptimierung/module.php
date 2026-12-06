@@ -78,6 +78,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('BatteryDischargeMaximum', 2000);
         $this->RegisterPropertyFloat('BatteryReserve', 20);
         $this->RegisterPropertyFloat('BatteryTarget', 90);
+        $this->RegisterPropertyBoolean('BatteryPreserveForPeak', false);
         $this->RegisterPropertyInteger('BatteryLookahead', 48);
         $this->RegisterPropertyBoolean('ImportLimitEnabled', false);
         $this->RegisterPropertyInteger('MaximumGridImport', 0);
@@ -1709,10 +1710,12 @@ class PVOptimierung extends IPSModule
         $decision = $this->recommendation($compensation);
         $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $integration = $this->coordinateEnergy($state, $energy, $graphPrices, $compensation, $now, $energyOptions);
+        $peakHint = $this->peakHint($graphPrices, $energyOptions, $today->getTimezone(), $now);
         if ($batteryHistory !== null) {
             $batteryHistory['status'] = $integration['batteryStatus'];
+            $batteryHistory['plan'] = $peakHint === null ? '' : ($this->batteryArbitrageEnabled() && $this->batteryArbitrageReady($energy)
+                ? 'Geplantes Einspeisefenster · ' : 'Hochpreisfenster in der Vorschau · ') . $peakHint['text'];
         }
-        $peakHint = $this->peakHint($graphPrices, $energyOptions, $today->getTimezone(), $now);
         $projectedProfit = $this->batteryArbitrageReady($energy) && $graphPrices !== []
             ? EnergyPlan::projectedStorageProfit($energy, $graphPrices, $energyOptions, $peakHint, $now) : null;
         $this->notifyPeak($state, $peakHint, $now);
@@ -1782,7 +1785,7 @@ class PVOptimierung extends IPSModule
                 'purchase' => $energyOptions['purchase'],
                 'status' => $integration['status'],
             ] : null,
-            'peakHint' => $peakHint['text'] ?? null,
+            'peakHint' => $batteryHistory === null ? $peakHint['text'] ?? null : null,
             'projectedStorageProfit' => $projectedProfit,
             'actual' => array_values($state['samples'] ?? []),
             'batteryHistory' => $batteryHistory,
@@ -2048,6 +2051,7 @@ class PVOptimierung extends IPSModule
             'maxDischarge' => max(0, min(10000, $this->ReadPropertyInteger('BatteryDischargeMaximum'))),
             'reserve' => max(0, min(100, $this->ReadPropertyFloat('BatteryReserve'))),
             'target' => max(0, min(100, $this->ReadPropertyFloat('BatteryTarget'))),
+            'preserveForPeak' => $this->ReadPropertyBoolean('BatteryPreserveForPeak'),
             'lookahead' => max(1, min(48, $this->ReadPropertyInteger('BatteryLookahead'))),
             'importLimit' => $this->ReadPropertyBoolean('ImportLimitEnabled') ? max(0, $this->ReadPropertyInteger('MaximumGridImport')) : null,
             'headroom' => max(0, $this->ReadPropertyInteger('ImportHeadroom')),
@@ -2200,8 +2204,18 @@ class PVOptimierung extends IPSModule
             }
         }
         $options['recentCharge'] = $cost === [] ? null : $cost;
-        [$watts, $batteryStatus] = EnergyPlan::battery($energy, $prices, $price, $options, $now, $ownsCharge);
-        $actionStatus = $this->applyBatteryPlan($state, $energy, $watts, $now);
+        $plan = EnergyPlan::battery($energy, $prices, $price, $options, $now, $ownsCharge);
+        [$watts, $batteryStatus] = $plan;
+        $hold = $options['preserveForPeak'] && ($plan[2] ?? false) && $binding !== null
+            && $binding === GoodWeBattery::binding($battery['instance']);
+        if ($hold && $options['importLimit'] !== null) {
+            $hold = $energy['import'] !== null && $energy['export'] !== null
+                && $energy['import'] - $energy['export'] + max(0, -$battery['power']) <= $options['importLimit'] - $options['headroom'];
+            if (!$hold) {
+                $batteryStatus .= ' · Netzbezugsgrenze hat Vorrang';
+            }
+        }
+        $actionStatus = $this->applyBatteryPlan($state, $energy, $watts, $now, $hold ? GoodWeBattery::SOLAR_CHARGE : null);
         if ($cost === [] && $watts > 0 && ($state['batteryCommand']['watts'] ?? 0) > 0 && $battery !== null) {
             $cost = [
                 'battery' => $battery['key'], 'currency' => $currency, 'price' => $options['cost'],
@@ -2293,16 +2307,17 @@ class PVOptimierung extends IPSModule
         return ['status' => $status, 'batteryStatus' => $batteryStatus, 'surplusChanging' => $surplusChanging];
     }
 
-    private function applyBatteryPlan(array &$state, array $energy, int $watts, int $now): string
+    private function applyBatteryPlan(array &$state, array $energy, int $watts, int $now, ?int $holdMode = null): string
     {
         $previous = $state['batteryCommand'] ?? [];
-        if ($previous === [] && $watts === 0) {
+        if ($previous === [] && $watts === 0 && $holdMode === null) {
             return '';
         }
         $selected = $energy['battery']['binding'] ?? null;
         $binding = $previous === [] ? $selected : ($previous['binding'] ?? GoodWeBattery::binding($previous['instance']));
         if ($binding !== $selected) {
             $watts = 0;
+            $holdMode = null;
         }
         if ($binding !== null && ($energy['batteries'][$binding['battery']]['direct'] ?? false)) {
             unset($state['batteryCommand']);
@@ -2321,23 +2336,40 @@ class PVOptimierung extends IPSModule
             unset($state['batteryCommand']);
             return 'Andere Speichersteuerung hat Vorrang';
         }
-        $message = $watts === 0 ? 'Speicher auf Normalbetrieb zurückgesetzt'
-            : abs($watts) . ' W ' . ($watts > 0 ? 'Ladeleistung' : 'Entladeleistung') . ' angefordert';
-        if (($previous['watts'] ?? null) === $watts && $now - ($previous['attempt'] ?? 0) < 30) {
+        $next = BatteryControl::authority($binding, $watts, $holdMode);
+        if ($watts === 0 && $current === (float) $next && EnergyManager::number($binding['power']) === 0.0) {
+            if ($holdMode !== null) {
+                return 'Speicher reserviert · Laden nur aus Solarstrom';
+            }
+            unset($state['batteryCommand']);
+            return 'Speicher auf Normalbetrieb zurückgesetzt';
+        }
+        $message = match (true) {
+            $holdMode !== null => 'Reservierung mit Solar-Lademodus angefordert',
+            $watts === 0 => 'Rückgabe an den Normalbetrieb angefordert',
+            $watts > 0 => $watts . ' W Ladeleistung angefordert',
+            default => abs($watts) . ' W Entladeleistung angefordert',
+        };
+        if (($previous['watts'] ?? null) === $watts && ($previous['holdMode'] ?? null) === $holdMode && $now - ($previous['attempt'] ?? 0) < 30) {
             return $previous['status'];
         }
 
         $state['batteryCommand'] = [
             'binding' => $binding,
             'watts' => $watts,
-            'values' => array_unique([$current, BatteryControl::authority($binding, $watts)]),
+            'holdMode' => $holdMode,
+            'values' => array_unique([$current, $next]),
             'attempt' => $now,
             'status' => $message,
         ];
         try {
-            BatteryControl::apply($binding, $watts);
-            if ($watts === 0) {
+            BatteryControl::apply($binding, $watts, $holdMode);
+            if ($watts === 0 && BatteryControl::current($binding) === (float) $next && EnergyManager::number($binding['power']) === 0.0) {
+                if ($holdMode !== null) {
+                    return 'Speicher reserviert · Laden nur aus Solarstrom';
+                }
                 unset($state['batteryCommand']);
+                return 'Speicher auf Normalbetrieb zurückgesetzt';
             }
             return $message;
         } catch (Throwable $error) {
@@ -2517,7 +2549,7 @@ class PVOptimierung extends IPSModule
         $slot = intdiv($now, 300) * 300;
         $samples = $this->recordSample($state['batteryHistory']['samples'], $battery['soc'], $slot, $now - 6 * 3600);
         $state['batteryHistory']['samples'] = $samples;
-        return ['level' => $battery['soc'], 'samples' => array_values($samples)];
+        return ['level' => $battery['soc'], 'power' => $battery['power'], 'samples' => array_values($samples)];
     }
 
     private function recordSample(array $samples, ?float $value, int $slot, int $cutoff): array

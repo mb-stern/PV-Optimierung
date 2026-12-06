@@ -335,6 +335,7 @@
                 "name": "BatterySettings",
                 "caption": "Optional · Vorladen für hohe Einspeisevergütung anpassen",
                 "items": [
+                    {"type": "CheckBox", "name": "BatteryPreserveForPeak", "caption": "GoodWe-Speicher für ein Hochpreisfenster reservieren"},
                     {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
