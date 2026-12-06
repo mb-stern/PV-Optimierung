@@ -226,6 +226,9 @@
                     "add": 4,
                     "save": true
                 },
+                {"name": "FetchFrom", "visible": false, "add": "00:00", "save": true},
+                {"name": "FetchUntil", "visible": false, "add": "00:00", "save": true},
+                {"name": "FetchInterval", "visible": false, "add": 0, "save": true},
                 {
                     "name": "Site",
                     "visible": false,
@@ -335,6 +338,22 @@
                     "maximum": 1440
                 },
                 {
+                    "type": "RowLayout",
+                    "items": [
+                        {"type": "ValidationTextBox", "name": "FetchFrom", "caption": "Abfragen von (HH:MM)", "width": "140px", "validate": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+                        {"type": "ValidationTextBox", "name": "FetchUntil", "caption": "Abfragen bis (gleich = ganztägig)", "width": "225px", "validate": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "FetchInterval",
+                    "caption": "Abrufintervall (0 = nach Tageslimit verteilen)",
+                    "digits": 0,
+                    "minimum": 0,
+                    "maximum": 1440,
+                    "suffix": " min"
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "Weight",
                     "caption": "Relatives Gewicht für die Tagesprognose (0 = nicht einrechnen)",
@@ -346,6 +365,12 @@
                     "type": "ValidationTextBox",
                     "name": "Site",
                     "caption": "Rooftop Resource ID"
+                },
+                {
+                    "type": "Label",
+                    "name": "SolcastResourceHelp",
+                    "caption": "Im Solcast Toolkit findest du die Resource ID in den Anlagendetails und den API-Schlüssel im Kontomenü.",
+                    "width": "100%"
                 },
                 {
                     "type": "Select",

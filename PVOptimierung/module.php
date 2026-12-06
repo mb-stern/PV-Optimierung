@@ -429,6 +429,9 @@ class PVOptimierung extends IPSModule
             if ($issue !== '') {
                 $issues[] = $source['label'] . ' · ' . $issue;
             }
+            if ($source['schedule'] === null) {
+                $issues[] = $source['label'] . ' · Beginn und Ende der Abrufzeit im Format HH:MM eintragen.';
+            }
         }
         return $issues;
     }
@@ -479,6 +482,7 @@ class PVOptimierung extends IPSModule
         $manual = $meteoblue && $locationSource === 'manual';
         return [
             'Site' => $provider === 'solcast',
+            'SolcastResourceHelp' => $provider === 'solcast',
             'LocationSource' => $meteoblue,
             'SymconForecastLocation' => $meteoblue && !$manual,
             'Latitude' => $manual,
@@ -1295,13 +1299,22 @@ class PVOptimierung extends IPSModule
             return [false, $issue];
         }
         $now = time();
+        if (!$manual) {
+            if ($source['schedule'] === null) {
+                return [false, 'Abrufzeit im Format HH:MM eintragen.'];
+            }
+            $localTime = (new DateTimeImmutable('@' . $now))->setTimezone($zone);
+            if (!ForecastSources::inWindow($source['schedule'], $localTime)) {
+                return [false, 'Ausserhalb des Abruffensters.'];
+            }
+        }
         $day = gmdate('Y-m-d', $now);
         $usage = &$state['quota'][$source['account']];
         if (($usage['day'] ?? null) !== $day) {
             $usage = ['day' => $day, 'count' => 0, 'attempt' => $usage['attempt'] ?? 0];
         }
-        $delay = $manual ? 60 : (int) ceil(86400 / $source['limit']);
-        $attempt = $manual ? ($cache['attempt'] ?? 0) : $usage['attempt'];
+        $delay = $manual ? 60 : ForecastSources::intervalSeconds($source);
+        $attempt = $cache['attempt'] ?? $cache['updated'] ?? 0;
         if ($usage['count'] >= $source['limit'] || $now - $attempt < $delay || !$allowed) {
             $message = $usage['count'] >= $source['limit'] ? 'Tageslimit erreicht.' : 'Abruf wartet auf das nächste Intervall.';
             if (!empty($cache['error'])) {

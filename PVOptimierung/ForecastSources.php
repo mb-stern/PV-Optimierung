@@ -72,6 +72,8 @@ final class ForecastSources
             unset($parameters['asl']);
         }
         $input = $provider === 'meteoblue' ? [$parameters, $field, $unit, $zone->getName()] : $site;
+        $from = self::clockMinute($row['FetchFrom'] ?? '00:00');
+        $until = self::clockMinute($row['FetchUntil'] ?? '00:00');
         return [
             'provider' => $provider, 'label' => $name !== '' ? $name : (self::PROVIDERS[$provider] ?? 'Solarprognose'),
             'token' => $token, 'site' => $site, 'field' => $field, 'unit' => $unit, 'parameters' => $parameters,
@@ -80,7 +82,37 @@ final class ForecastSources
             'account' => $provider . ':' . hash('sha256', $token),
             'input' => $input,
             'locationSource' => $locationSource,
+            'schedule' => $from !== null && $until !== null ? ['from' => $from, 'until' => $until] : null,
+            'interval' => max(0, min(1440, (int) ($row['FetchInterval'] ?? 0))),
         ];
+    }
+
+    private static function clockMinute(mixed $value): ?int
+    {
+        if (!is_string($value) || !preg_match('/^([01][0-9]|2[0-3]):([0-5][0-9])$/D', trim($value), $parts)) {
+            return null;
+        }
+        return (int) $parts[1] * 60 + (int) $parts[2];
+    }
+
+    public static function inWindow(array $schedule, \DateTimeImmutable $at): bool
+    {
+        ['from' => $from, 'until' => $until] = $schedule;
+        $minute = (int) $at->format('G') * 60 + (int) $at->format('i');
+        if ($from === $until) {
+            return true;
+        }
+        return $from < $until ? $minute >= $from && $minute < $until : $minute >= $from || $minute < $until;
+    }
+
+    public static function intervalSeconds(array $source): int
+    {
+        if ($source['interval'] > 0) {
+            return $source['interval'] * 60;
+        }
+        ['from' => $from, 'until' => $until] = $source['schedule'];
+        $minutes = ($until - $from + 1440) % 1440 ?: 1440;
+        return max(60, (int) ceil($minutes * 60 / $source['limit']));
     }
 
     public static function credentialIssue(array $source): string
