@@ -90,6 +90,56 @@ final class EnergyPlan
         return [$watts, $watts > 0 ? 'Vor einem Hochpreisfenster laden' : 'Netzbezugsgrenze lässt keine Ladeleistung frei'];
     }
 
+    public static function projectedStorageProfit(array $data, array $prices, array $options, ?array $window, int $now): ?float
+    {
+        $battery = $data['battery'];
+        $cost = $options['cost'];
+        $efficiency = $options['efficiency'];
+        if ($battery === null || $battery['direct'] || $battery['soc'] === null || !is_finite($battery['capacity'])
+            || $battery['capacity'] <= 0 || $battery['chargeMax'] === null || $battery['dischargeMax'] === null
+            || $cost === null || !is_finite($cost) || $cost <= 0 || $efficiency <= 0 || $options['target'] <= $options['reserve']) {
+            return null;
+        }
+        if ($window === null) {
+            return 0.0;
+        }
+        $chargePower = min($options['maxCharge'], $battery['chargeMax']);
+        if ($options['importLimit'] !== null) {
+            if ($data['import'] === null) {
+                return null;
+            }
+            $chargePower = min($chargePower, $options['importLimit'] - $options['headroom'] - $data['import']);
+        }
+        $chargePower = self::roundPower($chargePower);
+        $dischargePower = self::roundPower(min($options['maxDischarge'], $battery['dischargeMax']));
+        $capacity = $battery['capacity'];
+        $stored = $capacity * $battery['soc'] / 100;
+        $reserve = $capacity * $options['reserve'] / 100;
+        $target = $capacity * $options['target'] / 100;
+        $charge = min(max(0, $target - $stored), $chargePower * ($window['start'] - $now) / 3600000 * $efficiency);
+        $existing = max(0, $stored - $reserve);
+        $additional = max(0, $stored + $charge - $reserve) - $existing;
+        $profit = 0.0;
+        $sold = 0.0;
+        foreach ($prices as $slot) {
+            if ($slot['start'] < $window['start'] || $slot['start'] >= $window['end'] || $slot['value'] === null) {
+                continue;
+            }
+            $slotEnergy = $dischargePower * ($slot['end'] - $slot['start']) / 3600000;
+            $fromExisting = min($existing, $slotEnergy);
+            $existing -= $fromExisting;
+            $fromCharge = min($additional, $slotEnergy - $fromExisting);
+            $additional -= $fromCharge;
+            $sold += $fromCharge;
+            $profit += $fromCharge * ($slot['value'] - $cost / $efficiency);
+        }
+        // Charging up to the reserve is required before the new energy can be sold.
+        if ($sold > 0) {
+            $profit -= max(0, $reserve - $stored) * $cost / $efficiency;
+        }
+        return round(max(0, $profit), 2);
+    }
+
     public static function loads(array $data, array $selection, array $owned, array $options, ?float $price): array
     {
         $import = $data['import'];

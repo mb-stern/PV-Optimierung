@@ -101,8 +101,7 @@ final class PlantBindings
                 'guard' => $guard,
                 'maximum' => $maximum,
                 'limitUnit' => $limitUnit,
-                'normal' => (float) ($row['Normal'] ?? 0),
-                'restricted' => (float) ($row['Restricted'] ?? 0),
+                'restricted' => (float) ($row['Restricted'] ?? -1),
             ];
         }
         return $plants;

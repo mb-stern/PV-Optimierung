@@ -35,7 +35,7 @@
     main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
     header { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
-    header p, .detail, .legend, .empty, footer { color: var(--muted); }
+    header p, .detail, .empty, footer { color: var(--muted); }
     header p { margin: 0; }
     .control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 7px; }
     header .control { margin: 0; }
@@ -64,18 +64,31 @@
     .energy-status { margin: 10px 0 0; padding-left: 18px; }
     .energy-status li { margin: 4px 0; }
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
-    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
-    .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
     canvas { width: 100%; height: clamp(138px, 24vw, 176px); display: block; margin-top: 3px; }
     #dailyCanvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
     #dailyReadout { margin: 2px 0 0; }
     .empty { padding: 18px 0 8px; margin: 0; }
     .readout { font-variant-numeric: tabular-nums; }
     footer { display: grid; gap: 4px; margin: 6px 2px 0; font-size: 12px; }
+    @media (max-width: 600px) {
+        main { padding: 8px; overflow-wrap: anywhere; }
+        header .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+        header .control button { width: 100%; text-align: left; }
+        header .control span[role="status"]:empty { display: none; }
+        .control button { min-height: 44px; }
+        .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .metric { padding: 8px 9px; }
+        .metric output { font-size: clamp(17px, 4.7vw, 22px); }
+        .panel { padding: 9px; }
+        canvas { height: clamp(140px, 42vw, 190px); }
+    }
+    @media (max-width: 360px) {
+        .metrics { grid-template-columns: minmax(0, 1fr); }
+    }
     @media (min-width: 760px) {
         .dashboard-charts, .dashboard-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         canvas { height: clamp(104px, 18vh, 184px); }
-        #plantsPanel canvas, #solarCanvas { height: clamp(96px, 15vh, 156px); }
+        #plantsPanel canvas { height: clamp(96px, 15vh, 156px); }
     }
     @media (min-width: 1120px) {
         .dashboard:has(.dashboard-info > .panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(205px, 19vw, 300px); }
@@ -96,7 +109,6 @@
                 <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
             </button>
             <span id="batteryArbitrageFeedback" class="detail" role="status"></span>
-            <span id="storageRule" class="detail" hidden></span>
         </div>
         <p id="status" aria-live="polite"></p>
     </header>
@@ -104,6 +116,7 @@
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
         <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
         <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
+        <div id="storageProfitItem" class="metric" hidden><div>Prognostizierter Speicher-Mehrerlös</div><output id="storageProfit">—</output><div class="detail">Vorschau mit Bezugspreis</div></div>
     </div>
     <div class="dashboard">
       <div class="dashboard-charts">
@@ -130,17 +143,9 @@
         </section>
         <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
             <div class="heading"><h2 id="plantsTitle">PV-Anlagen</h2><span class="detail">Letzte 6 Stunden · kW</span></div>
-            <canvas id="plantHistoryCanvas" role="img" aria-label="Leistungsverlauf je PV-Anlage in Kilowatt"></canvas>
+            <canvas id="plantHistoryCanvas" role="img" aria-label="Verlauf der gemessenen PV-Leistung in Kilowatt"></canvas>
             <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
             <ul id="plants" class="plants"></ul>
-        </section>
-        <section class="panel" aria-labelledby="solarTitle">
-            <div class="heading">
-                <h2 id="solarTitle">Solarleistung</h2>
-                <div class="legend"><span>Gemessen</span></div>
-            </div>
-            <canvas id="solarCanvas" role="img" aria-label="Zeitverlauf der gemessenen und prognostizierten Solarleistung in Kilowatt"></canvas>
-            <p id="solarEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Solarleistung vor.</p>
         </section>
       </div>
       <aside class="dashboard-info" aria-label="Energie Manager und Batterie">
@@ -217,13 +222,6 @@
         }
         get('batteryPanel').hidden = !state.showBattery;
         get('batteryControls').hidden = typeof state.batteryControl !== 'boolean';
-        const storageRule = get('storageRule');
-        storageRule.hidden = !state.storageRule;
-        if (state.storageRule) {
-            const level = display(state.storageRule.level, '%', 1);
-            const threshold = display(state.storageRule.fullLevel, '%', 1);
-            storageRule.textContent = 'Speicher ' + level + ' · Vollgrenze ' + threshold;
-        }
         const unit = (state.currency || 'EUR') + '/kWh';
         get('tariffView').textContent = 'Einspeisevergütung · ' + unit;
         get('peakHint').hidden = !state.peakHint;
@@ -248,6 +246,8 @@
                 return row;
             }));
         }
+        get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
+        get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
         get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
         const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;
         get('batteryMaximumPrice').textContent = display(batteryMaximum, unit, 4);
@@ -255,7 +255,7 @@
         const plants = Array.isArray(state.plants) ? state.plants : [];
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
             : Number.isFinite(state.power) ? 'Summe der PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
-        get('plantsPanel').hidden = plants.length === 0;
+        get('plantsPanel').hidden = plants.length === 0 && !(state.actual || []).length;
         get('plants').replaceChildren(...plants.map((plant, index) => {
             const row = document.createElement('li');
             const name = document.createElement('span');
@@ -505,7 +505,8 @@
     function draw() {
         const now = state.now || Date.now() / 1000;
         const plantFrom = now - 6 * 3600;
-        const plantHistory = (state.plants || []).map((plant, index) => ({
+        const sources = state.plants?.length ? state.plants : [{samples: state.actual}];
+        const plantHistory = sources.map((plant, index) => ({
             color: plantColor(index),
             dash: index % 2 === 0 ? [] : [6, 3],
             points: (plant.samples || []).filter(point => point.time >= plantFrom && point.time <= now),
@@ -517,17 +518,6 @@
             for (const series of plantHistory) {
                 measured(plantChart.ctx, series.points, chart, series.color, 300, series.dash);
             }
-        }
-
-        const solarFrom = Math.floor((now - 8 * 3600) / 3600) * 3600;
-        const solarTo = solarFrom + 9 * 3600;
-        const actual = (state.actual || []).filter(point => point.time >= solarFrom && point.time < solarTo);
-        const solar = view('solar', actual.length > 0);
-        if (solar) {
-            const {ctx, top, bottom} = solar;
-            const chart = frame(solar, actual.map(row => row.value), solarFrom, solarTo, 'kW', hour);
-            marker(ctx, chart.x(now), top, bottom);
-            measured(ctx, actual, chart, 'solar', 600);
         }
 
         drawForecast();

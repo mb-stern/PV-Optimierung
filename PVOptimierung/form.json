@@ -137,6 +137,7 @@
             "name": "PlantSection",
             "caption": "PV-Anlagen und Abregelung",
             "items": [
+            {"type": "Label", "caption": "Die Automatik begrenzt die PV bei negativer Einspeisevergütung, wenn nach der Überschussnutzung zu viel Strom ins Netz fliesst."},
             {
                 "type": "List",
                 "name": "Plants",
@@ -227,10 +228,10 @@
                         }
                     },
                     {
-                        "name": "Normal",
-                        "caption": "Normales Limit",
-                        "width": "130px",
-                        "add": 0,
+                        "name": "Restricted",
+                        "caption": "Abregelungsgrenze",
+                        "visible": false,
+                        "add": -1,
                         "save": true,
                         "edit": {
                             "type": "NumberSpinner",
@@ -238,18 +239,7 @@
                             "minimum": 0
                         }
                     },
-                    {
-                        "name": "Restricted",
-                        "caption": "Reduziertes Limit",
-                        "width": "130px",
-                        "add": 0,
-                        "save": true,
-                        "edit": {
-                            "type": "NumberSpinner",
-                            "digits": 2,
-                            "minimum": 0
-                        }
-                    }
+                    {"name": "PlantCurtailmentLimit", "caption": "Abregelungsgrenze", "width": "175px", "add": "—", "save": false}
                 ],
                 "values": []
             },
@@ -258,74 +248,6 @@
                 "items": [
                     {"type": "Button", "caption": "PV-Anlagen aus dem Energie Manager übernehmen", "link": false, "onClick": "echo PVOPT_ImportEnergyManagerPlants($id);"},
                     {"type": "Button", "caption": "Unterstützte Wechselrichter finden", "link": false, "onClick": "echo PVOPT_FindSupportedPlants($id);"}
-                ]
-            },
-            {
-                "type": "ExpansionPanel",
-                "name": "ControlSettings",
-                "caption": "Optional · Abregelungsregel anpassen",
-                "items": [
-                    {
-                        "type": "Select",
-                        "name": "CurtailmentMode",
-                        "caption": "Wann soll abgeregelt werden?",
-                        "onChange": "PVOPT_UpdateCurtailmentFields($id, $CurtailmentMode, (bool) ($UseForecast ?? false));",
-                        "options": [
-                            {"value": "price", "caption": "Nach Preisgrenze und optionaler Prognose"},
-                            {"value": "negative_full", "caption": "Bei vollem Speicher und negativer Vergütung"}
-                        ]
-                    },
-                    {
-                        "type": "SelectVariable",
-                        "name": "BatteryLevelVariable",
-                        "caption": "Vorhandene Ladezustandsvariable in Prozent",
-                        "visible": false
-                    },
-                    {
-                        "type": "NumberSpinner",
-                        "name": "BatteryFullLevel",
-                        "caption": "Ab diesem Ladezustand gilt der Speicher als voll",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "digits": 1,
-                        "suffix": " %",
-                        "visible": false
-                    },
-                    {
-                        "type": "NumberSpinner",
-                        "name": "MinimumPrice",
-                        "caption": "Einspeisefreigabe ab (Vergütungswährung/kWh)",
-                        "digits": 5
-                    },
-                    {
-                        "type": "CheckBox",
-                        "name": "UseForecast",
-                        "caption": "Zusätzlich Mindestprognose für morgen prüfen",
-                        "onChange": "PVOPT_UpdateCurtailmentFields($id, $CurtailmentMode ?? 'price', (bool) $UseForecast);"
-                    },
-                    {
-                        "type": "NumberSpinner",
-                        "name": "MinimumForecast",
-                        "caption": "Mindestprognose für morgen",
-                        "digits": 2,
-                        "suffix": " kWh",
-                        "minimum": 0
-                    },
-                    {
-                        "type": "Select",
-                        "name": "OnMissingData",
-                        "caption": "Bei fehlenden Regeldaten",
-                        "options": [
-                            {
-                                "value": "hold",
-                                "caption": "Letzten Zustand belassen"
-                            },
-                            {
-                                "value": "block",
-                                "caption": "Reduziertes Limit bzw. Sperre anfordern"
-                            }
-                        ]
-                    }
                 ]
             }
             ]

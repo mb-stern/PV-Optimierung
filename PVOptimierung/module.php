@@ -24,8 +24,6 @@ use PVOptimization\PurchaseTariff;
 
 class PVOptimierung extends IPSModule
 {
-    private const PRICE_RULE_FIELDS = ['MinimumPrice', 'UseForecast', 'MinimumForecast', 'OnMissingData'];
-    private const STORAGE_RULE_FIELDS = ['BatteryLevelVariable', 'BatteryFullLevel'];
     private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
     private const ECB_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
     private const FORECAST_DAYS = [
@@ -52,15 +50,8 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyString('Plants', '[]');
         $this->RegisterPropertyInteger('PowerVariable', 0);
         $this->RegisterPropertyString('PowerUnit', 'w');
-        $this->RegisterPropertyString('CurtailmentMode', 'price');
-        $this->RegisterPropertyInteger('BatteryLevelVariable', 0);
-        $this->RegisterPropertyFloat('BatteryFullLevel', 100);
-        $this->RegisterPropertyFloat('MinimumPrice', 0);
-        $this->RegisterPropertyBoolean('UseForecast', false);
-        $this->RegisterPropertyFloat('MinimumForecast', 0);
         $this->RegisterPropertyBoolean('AutomaticControl', false);
         $this->RegisterPropertyInteger('ControlVariable', 0);
-        $this->RegisterPropertyString('OnMissingData', 'hold');
         $this->RegisterPropertyBoolean('PurchasePriceEnabled', false);
         $this->RegisterPropertyFloat('PurchasePriceAdder', 0);
         $this->RegisterPropertyInteger('BatteryActionVariable', 0);
@@ -87,7 +78,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('BatteryDischargeMaximum', 2000);
         $this->RegisterPropertyFloat('BatteryReserve', 20);
         $this->RegisterPropertyFloat('BatteryTarget', 90);
-        $this->RegisterPropertyInteger('BatteryLookahead', 12);
+        $this->RegisterPropertyInteger('BatteryLookahead', 48);
         $this->RegisterPropertyBoolean('ImportLimitEnabled', false);
         $this->RegisterPropertyInteger('MaximumGridImport', 0);
         $this->RegisterPropertyInteger('ImportHeadroom', 200);
@@ -116,6 +107,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterVariableString('ControlStatus', 'Regelungsstatus', '', 100);
         $this->RegisterVariableString('PurchaseMarketData', 'Bezugspreise für Energie Manager', '', 110);
         $this->RegisterVariableString('IntegrationStatus', 'Energie-Manager-Regelung', '', 120);
+        $this->RegisterVariableFloat('ProjectedStorageProfit', 'Prognostizierter Speicher-Mehrerlös', '', 180);
         $this->RegisterTimer('Update', 0, 'PVOPT_Update($_IPS["TARGET"]);');
         $this->SetVisualizationType(1);
     }
@@ -154,6 +146,33 @@ class PVOptimierung extends IPSModule
         foreach (['PriceSource', 'EntsoeToken', 'MarketArea', 'TimeZone', 'UseEnergyManagerPrices', 'ExchangeRate', 'ShowForecastMix', 'ForecastChartDays'] as $property) {
             unset($config[$property]);
         }
+        foreach (['MinimumPrice', 'UseForecast', 'MinimumForecast', 'OnMissingData', 'CurtailmentMode', 'BatteryLevelVariable', 'BatteryFullLevel'] as $property) {
+            unset($config[$property]);
+        }
+        if (($config['BatteryLookahead'] ?? null) === 12) {
+            $config['BatteryLookahead'] = 48;
+        }
+        $plants = json_decode($config['Plants'] ?? '[]', true);
+        if (is_array($plants)) {
+            $oldPlants = $plants;
+            foreach ($plants as &$plant) {
+                if (!is_array($plant) || !array_key_exists('Normal', $plant)) {
+                    continue;
+                }
+                if (in_array($plant['Mode'] ?? '', ['native', 'limit'], true)
+                    && (float) $plant['Normal'] <= (float) ($plant['Restricted'] ?? 0)) {
+                    $plant['Mode'] = 'monitor';
+                }
+                if (($plant['Mode'] ?? 'monitor') === 'monitor' && (float) ($plant['Restricted'] ?? 0) === 0.0) {
+                    $plant['Restricted'] = -1;
+                }
+                unset($plant['Normal']);
+            }
+            unset($plant);
+            if ($plants !== $oldPlants) {
+                $config['Plants'] = json_encode($plants, JSON_THROW_ON_ERROR);
+            }
+        }
         $legacy = (int) ($config['PeakPushVisualization'] ?? 0);
         if ($legacy > 0 && !isset($config['PeakPushVisualizations'])) {
             $config['PeakPushVisualizations'] = json_encode([['Instance' => $legacy, 'Enabled' => true]], JSON_THROW_ON_ERROR);
@@ -187,7 +206,6 @@ class PVOptimierung extends IPSModule
         $energy = $this->energy();
         $state = json_decode($this->ReadAttributeString('State'), true) ?? [];
         $exchange = $state['exchange'] ?? [];
-        $storageRule = $this->usesStorageRule();
         $tariffFields = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'));
         foreach ($this->formFields($form['elements']) as &$element) {
             if (($element['name'] ?? '') === 'ManagedLoads') {
@@ -232,15 +250,6 @@ class PVOptimierung extends IPSModule
                     if (($item['name'] ?? '') === 'ExchangeRateStatus' && $rate !== null) {
                         $item['caption'] = 'EZB-Referenzkurs vom ' . gmdate('d.m.Y', $exchange['day']) . ' · 1 EUR = '
                             . number_format($rate, 6, ',', '') . ' ' . $currency;
-                    }
-                }
-                unset($item);
-            } elseif (($element['name'] ?? '') === 'ControlSettings') {
-                foreach ($element['items'] as &$item) {
-                    if (in_array($item['name'] ?? '', self::PRICE_RULE_FIELDS, true)) {
-                        $item['visible'] = !$storageRule && ($item['name'] !== 'MinimumForecast' || $this->ReadPropertyBoolean('UseForecast'));
-                    } elseif (in_array($item['name'] ?? '', self::STORAGE_RULE_FIELDS, true)) {
-                        $item['visible'] = $storageRule;
                     }
                 }
                 unset($item);
@@ -431,11 +440,11 @@ class PVOptimierung extends IPSModule
         if (!$this->automaticControlEnabled()) {
             return $issues;
         }
-        if ($this->usesStorageRule() && $this->batteryLevel($energy) === null) {
-            $issues[] = 'Für die Abregelung bei vollem Speicher den Ladezustand im Energie Manager oder unter Regelung zuordnen.';
+        if ($energy['export'] === null) {
+            $issues[] = 'Für die PV-Abregelung muss der Energie Manager die aktuelle Netzeinspeisung liefern.';
         }
         if ($plants !== [] && array_unique(array_column($plants, 'mode')) === ['monitor']) {
-            $issues[] = 'Für die aktive PV-Regelung mindestens eine Anlage mit Stellbefehl und passenden Limits einrichten.';
+            $issues[] = 'Für die aktive PV-Regelung mindestens eine Anlage mit Stellbefehl und Abregelungsgrenze einrichten.';
             return $issues;
         }
         $state = [];
@@ -456,9 +465,6 @@ class PVOptimierung extends IPSModule
         $zone = new DateTimeZone(date_default_timezone_get());
         $sources = $this->forecastSources($zone);
         $issues = [];
-        if (!$this->usesStorageRule() && $this->ReadPropertyBoolean('UseForecast') && $sources === []) {
-            $issues[] = 'Für die Regelung mit Mindestprognose eine Solarprognose aktivieren.';
-        }
         $areas = array_unique(array_column($sources, 'area'));
         if (count($areas) > 1 && in_array('', $areas, true)) {
             $issues[] = self::OVERLAPPING_FORECAST_AREAS;
@@ -660,18 +666,6 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    public function UpdateCurtailmentFields(string $mode, ?bool $useForecast = null): void
-    {
-        $storageRule = $mode === 'negative_full';
-        $forecast = $useForecast ?? $this->ReadPropertyBoolean('UseForecast');
-        foreach (self::PRICE_RULE_FIELDS as $field) {
-            $this->UpdateFormField($field, 'visible', !$storageRule && ($field !== 'MinimumForecast' || $forecast));
-        }
-        foreach (self::STORAGE_RULE_FIELDS as $field) {
-            $this->UpdateFormField($field, 'visible', $storageRule);
-        }
-    }
-
     public function GetVisualizationTile(): string
     {
         $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
@@ -763,7 +757,6 @@ class PVOptimierung extends IPSModule
             'Instance' => 'PVOPT_SelectPlantInstance($id, (int) $Instance, $Mode);',
             'Mode' => 'PVOPT_UpdatePlantForm($id, (int) $Instance, $Mode, (int) $Power, (bool) $PowerAuto);',
             'Power' => 'PVOPT_SelectPlantPower($id, (int) $Instance, $Mode, (int) $Power);',
-            'Normal' => 'PVOPT_SelectNativePlantBinding($id, (int) $Instance, (int) $Power, (bool) $PowerAuto, $Mode);',
             'Restricted' => 'PVOPT_SelectNativePlantBinding($id, (int) $Instance, (int) $Power, (bool) $PowerAuto, $Mode);',
         ];
         $editor = [];
@@ -773,7 +766,7 @@ class PVOptimierung extends IPSModule
             }
             foreach ($element['columns'] as $column) {
                 $name = $column['name'];
-                if ($name === 'PlantConnection') {
+                if ($name === 'PlantConnection' || $name === 'PlantCurtailmentLimit') {
                     continue;
                 }
                 if ($name === 'PowerAuto') {
@@ -863,9 +856,15 @@ class PVOptimierung extends IPSModule
         $settings['Power'] = ['visible' => !$detected || !$hasNativePower || ($power > 0 && !$automaticPower)];
         $settings['Unit'] = ['visible' => $settings['Power']['visible']];
         $settings['Target'] = ['visible' => $manual, 'validVariableTypes' => $mode === 'binary' ? [0] : [1, 2]];
-        $settings['Normal'] = $settings['Restricted'] = [
-            'visible' => $detected || $mode === 'limit', 'suffix' => $detected ? $native['limitUnit'] : '',
+        $settings['Restricted'] = [
+            'visible' => $detected || $mode === 'limit',
+            'caption' => $detected ? ($native['goodWe'] ? 'Maximale Netzeinspeisung bei Abregelung' : 'Maximale Erzeugungsleistung bei Abregelung')
+                : 'Leistungsgrenze bei Abregelung',
+            'suffix' => $detected ? $native['limitUnit'] : '',
         ];
+        if ($detected) {
+            $settings['Restricted']['maximum'] = $native['maximum'];
+        }
         return $settings;
     }
 
@@ -874,6 +873,9 @@ class PVOptimierung extends IPSModule
         foreach ($rows as &$row) {
             $native = PlantBindings::native((int) ($row['Instance'] ?? 0));
             $mode = $row['Mode'] ?? 'monitor';
+            $restricted = (float) ($row['Restricted'] ?? -1);
+            $row['PlantCurtailmentLimit'] = in_array($mode, ['native', 'limit'], true) && $restricted >= 0
+                ? (string) $restricted . ($mode === 'native' ? $native['limitUnit'] ?? '' : '') : '—';
             if (in_array($mode, ['binary', 'limit'], true)) {
                 $row['PlantConnection'] = 'Manuell zugeordnet';
                 continue;
@@ -885,10 +887,10 @@ class PVOptimierung extends IPSModule
             $name = $native['goodWe'] ? 'GoodWe' : 'Hoymiles/OpenDTU';
             $target = $native['variables']['target']['id'];
             $guard = $native['variables']['guard']['id'] ?? null;
-            $limits = ['normal' => (float) ($row['Normal'] ?? 0), 'restricted' => (float) ($row['Restricted'] ?? 0)] + $native;
+            $limits = ['restricted' => $restricted] + $native;
             $row['PlantConnection'] = $name . ' · ' . match (true) {
                 !BatteryControl::actionAvailable($target, [1, 2]) => 'Stellvariable prüfen',
-                $mode === 'monitor' || !$this->validPVLimits($limits, IPS_GetVariable($target)['VariableType'] === 1) => 'Limits speichern',
+                $mode === 'monitor' || !$this->validReducedPVLimit($limits, IPS_GetVariable($target)['VariableType'] === 1) => 'Abregelungsgrenze speichern',
                 $guard !== null && (!IPS_VariableExists($guard) || GetValue($guard) !== true) => 'Einspeisebegrenzung freigeben',
                 default => 'Automatisch zugeordnet',
             };
@@ -1101,7 +1103,7 @@ class PVOptimierung extends IPSModule
             $label = match ($setup) {
                 'charge' => 'Vorladen vor Hochpreisfenster',
                 'sell' => 'Entladen bei hoher Vergütung',
-                'curtail' => 'Voller Speicher und negative Vergütung',
+                'curtail' => 'Netzeinspeisung bei negativer Vergütung',
                 'import' => 'Netzbezugsgrenze überschritten',
                 'missing' => 'Preis und Netzzähler fehlen',
             };
@@ -1115,9 +1117,6 @@ class PVOptimierung extends IPSModule
             } elseif ($setup === 'curtail') {
                 $price = -0.05;
                 $example['export'] = 4000.0;
-                if ($example['battery'] !== null) {
-                    $example['battery']['soc'] = 100;
-                }
                 foreach ($selection as $id => $selected) {
                     if ($selected['surplus']) {
                         $example['loads'][$id]['mode'] = 1;
@@ -1139,8 +1138,7 @@ class PVOptimierung extends IPSModule
             $loadPlan = EnergyPlan::loads($example, $selection, [], [
                 'limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus'],
             ], $price);
-            $level = $setup === 'curtail' ? 100.0 : ($example['battery']['soc'] ?? null);
-            $decision = $this->recommendation($price, $this->ReadPropertyFloat('MinimumForecast'), $level);
+            $decision = $this->recommendation($price);
             $lines[] = '';
             $lines[] = $label;
             $lines[] = 'Batterie · ' . $batteryStatus . ($watts !== 0 ? ' · ' . abs($watts) . ' W' : '');
@@ -1155,7 +1153,7 @@ class PVOptimierung extends IPSModule
                 }
             }
             $lines[] = 'PV · ' . (!$this->automaticControlEnabled() ? 'Automatik aus'
-                : ($decision === false ? 'Reduziertes Limit · bei eingebundenem GoodWe zuerst dort' : ($decision === true ? 'Normales Limit' : 'Zustand halten')));
+                : ($decision === false ? 'Abregelungsgrenze · bei eingebundenem GoodWe zuerst dort' : 'Normalbetrieb des Wechselrichters'));
             if ($setup === 'charge') {
                 $hint = $this->peakHint($future, $options, $zone, $now);
                 $lines[] = $hint === null ? 'Push · kein Hochpreishinweis' : 'Push-Vorschau · ' . $hint['text'];
@@ -1166,35 +1164,17 @@ class PVOptimierung extends IPSModule
 
     public function TestControl(string $scenario): string
     {
-        $storageRule = $this->usesStorageRule();
-        $minPrice = $storageRule ? 0.0 : $this->ReadPropertyFloat('MinimumPrice');
         $price = match ($scenario) {
-            'normal' => $minPrice,
-            'restricted', 'not_full' => $minPrice - 0.01,
+            'normal' => 0.0,
+            'restricted', 'not_full' => -0.01,
             'missing' => null,
             default => throw new InvalidArgumentException('Unbekanntes Testszenario.'),
         };
-        $forecast = $this->ReadPropertyFloat('MinimumForecast');
-        $fullLevel = $this->batteryFullLevel();
-        $level = match ($scenario) {
-            'not_full' => max(0, $fullLevel - 1),
-            'missing' => null,
-            default => $fullLevel,
-        };
-        $decision = $this->recommendation($price, $forecast, $level);
+        $decision = $this->recommendation($price);
         $plants = PlantBindings::resolve($this->ReadPropertyString('Plants'), $this->InstanceID);
         $state = [];
         [$status, $details] = $this->control($state, $plants, $decision, time(), true);
         $lines = ['Simulation mit gespeicherten Einstellungen · ' . $status];
-        if ($storageRule && $price !== null) {
-            $lines[] = sprintf(
-                'Vergütung %.2f %s/kWh · Speicher %.1f %% · Vollgrenze %.1f %%',
-                $price,
-                $this->ReadPropertyString('Currency'),
-                $level,
-                $fullLevel
-            );
-        }
         foreach ($plants as $index => $plant) {
             $lines[] = $plant['name'] . ' · ' . $details[$index];
         }
@@ -1244,8 +1224,8 @@ class PVOptimierung extends IPSModule
                     $guard !== null && ($guard <= 0 || !IPS_VariableExists($guard) || GetValue($guard) !== true)
                         => 'GoodWe-Einspeisebegrenzung nicht freigegeben',
                     !BatteryControl::actionAvailable($target, $binary ? [0] : [1, 2]) => 'Stellvariable fehlt oder ist nicht schaltbar',
-                    !$binary && !$this->validPVLimits($plant, IPS_GetVariable($target)['VariableType'] === 1)
-                        => 'Normalwert und reduziertes Limit prüfen',
+                    !$binary && !$this->validReducedPVLimit($plant, IPS_GetVariable($target)['VariableType'] === 1)
+                        => 'Abregelungsgrenze prüfen',
                     default => '',
                 };
                 $devices[] = ['name' => $plant['name'], 'status' => $power, 'issue' => $issue, 'targets' => [$target]];
@@ -1725,12 +1705,12 @@ class PVOptimierung extends IPSModule
             $forecastLabel .= ' · korrigiert';
         }
         $power = $this->measure($state, $plants, $now);
-        $storageRule = $this->usesStorageRule();
-        $batteryLevel = $storageRule ? $this->batteryLevel($energy) : null;
-        $decision = $this->recommendation($compensation, $tomorrow, $batteryLevel);
+        $decision = $this->recommendation($compensation);
         $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $integration = $this->coordinateEnergy($state, $energy, $graphPrices, $compensation, $now, $energyOptions);
         $peakHint = $this->peakHint($graphPrices, $energyOptions, $today->getTimezone(), $now);
+        $projectedProfit = $this->batteryArbitrageReady($energy) && $graphPrices !== []
+            ? EnergyPlan::projectedStorageProfit($energy, $graphPrices, $energyOptions, $peakHint, $now) : null;
         $this->notifyPeak($state, $peakHint, $now);
         [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $integration['surplusChanging']);
         [$status, $plantStatuses] = $this->control($state, $plants, $pvDecision, $now, onlyGoodWe: $goodWeFirst);
@@ -1769,6 +1749,7 @@ class PVOptimierung extends IPSModule
         $details = array_map(static fn(array $plant): string => $plant['name'] . ' · ' . $plant['status'], $plantReadings);
         $this->SetValue('ControlStatus', implode("\n", [$status, ...$details]));
         $this->SetValue('IntegrationStatus', implode("\n", $integration['status']));
+        $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
         $marketData = json_encode($purchasePrices, JSON_THROW_ON_ERROR);
         if ($marketData !== $this->GetValue('PurchaseMarketData')) {
             $this->SetValue('PurchaseMarketData', $marketData);
@@ -1783,7 +1764,6 @@ class PVOptimierung extends IPSModule
             'plants' => $plantReadings,
             'tomorrow' => $tomorrow,
             'status' => $status,
-            'storageRule' => $storageRule ? ['level' => $batteryLevel, 'fullLevel' => $this->batteryFullLevel()] : null,
             'automaticControl' => $this->automaticControlEnabled(),
             'batteryArbitrage' => $this->batteryArbitrageEnabled(),
             'batteryArbitrageReady' => $this->batteryArbitrageReady($energy),
@@ -1799,6 +1779,7 @@ class PVOptimierung extends IPSModule
                 'status' => $integration['status'],
             ] : null,
             'peakHint' => $peakHint['text'] ?? null,
+            'projectedStorageProfit' => $projectedProfit,
             'actual' => array_values($state['samples'] ?? []),
             'forecastLabel' => $forecastLabel,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
@@ -2016,7 +1997,7 @@ class PVOptimierung extends IPSModule
         foreach ($energy['plants'] as $plant) {
             $power = (int) ($plant['VariableID'] ?? 0);
             if ($power > 0 && !in_array($power, $used, true) && IPS_VariableExists($power) && IPS_GetParent($power) !== $this->InstanceID) {
-                $rows[] = ['Instance' => IPS_GetParent($power), 'Mode' => 'monitor', 'Power' => $power, 'Unit' => 'w', 'Target' => 0, 'Normal' => 0, 'Restricted' => 0];
+                $rows[] = ['Instance' => IPS_GetParent($power), 'Mode' => 'monitor', 'Power' => $power, 'Unit' => 'w', 'Target' => 0, 'Restricted' => -1];
                 $used[] = $power;
             }
         }
@@ -2359,8 +2340,7 @@ class PVOptimierung extends IPSModule
 
     private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now, bool $surplusChanging): array
     {
-        $linked = $this->ReadPropertyInteger('EnergyManagerInstance') > 0;
-        if ($decision !== false || !$this->usesStorageRule() || !$linked || !$this->automaticControlEnabled()) {
+        if ($decision !== false || !$this->automaticControlEnabled()) {
             unset($state['pvCurtailment'], $state['surplusAt']);
             return [$decision, false, ''];
         }
@@ -2371,23 +2351,35 @@ class PVOptimierung extends IPSModule
             $state['surplusAt'] = $now;
         }
         $stage = $state['pvCurtailment'] ?? [];
-        if ($stage === []) {
-            if ($energy['export'] <= 50) {
-                return [null, false, 'Keine relevante Netzeinspeisung zum Abregeln'];
+        $goodWeLimit = null;
+        foreach ($plants as $plant) {
+            if ($plant['goodWe'] && $plant['mode'] === 'native' && $plant['guard'] > 0
+                && IPS_VariableExists($plant['guard']) && GetValue($plant['guard']) === true
+                && BatteryControl::actionAvailable($plant['target'], [1, 2])
+                && $this->validReducedPVLimit($plant, IPS_GetVariable($plant['target'])['VariableType'] === 1)) {
+                $goodWeLimit = min($goodWeLimit ?? $plant['restricted'], $plant['restricted']);
             }
-            if ($now - ($state['surplusAt'] ?? 0) < 45) {
-                return [null, false, 'Energie Manager erhält Zeit für zusätzliche Überschussnutzung'];
-            }
-            foreach ($plants as $plant) {
-                if ($plant['goodWe'] && $plant['mode'] === 'native' && $plant['target'] > 0 && $plant['guard'] > 0
-                    && IPS_VariableExists($plant['guard']) && GetValue($plant['guard']) === true) {
-                    $stage = ['start' => $now, 'all' => false];
-                    break;
-                }
-            }
-            $stage = $stage === [] ? ['start' => $now, 'all' => true] : $stage;
         }
-        if ($now - $stage['start'] >= 45 && $energy['export'] > 50) {
+        $exportLimit = max(50.0, $goodWeLimit ?? 0);
+        if ($stage === []) {
+            if ($energy['export'] <= $exportLimit) {
+                return [null, false, 'Netzeinspeisung innerhalb der Abregelungsgrenze'];
+            }
+        } elseif ($energy['import'] !== null && $energy['import'] > 50 && $energy['export'] <= 50) {
+            $stage['importSince'] ??= $now;
+            if ($now - $stage['importSince'] >= 45) {
+                unset($state['pvCurtailment']);
+                return [null, false, 'Netzbezug gemessen · PV-Abregelung aufgehoben'];
+            }
+        } else {
+            unset($stage['importSince']);
+        }
+        if ($now - ($state['surplusAt'] ?? 0) < 45) {
+            $state['pvCurtailment'] = $stage;
+            return [$stage === [] ? null : false, $stage !== [] && !$stage['all'], 'PV-Abregelung wartet auf die Überschussnutzung der Verbraucher'];
+        }
+        $stage = $stage === [] ? ['start' => $now, 'all' => $goodWeLimit === null] : $stage;
+        if ($now - $stage['start'] >= 45 && $energy['export'] > $exportLimit) {
             $stage['all'] = true;
         }
         $state['pvCurtailment'] = $stage;
@@ -2514,44 +2506,9 @@ class PVOptimierung extends IPSModule
         return $samples;
     }
 
-    private function usesStorageRule(): bool
+    private function recommendation(?float $compensation): ?bool
     {
-        return $this->ReadPropertyString('CurtailmentMode') === 'negative_full';
-    }
-
-    private function batteryFullLevel(): float
-    {
-        return max(1.0, min(100.0, $this->ReadPropertyFloat('BatteryFullLevel')));
-    }
-
-    private function batteryLevel(array $energy): ?float
-    {
-        $id = $this->ReadPropertyInteger('BatteryLevelVariable');
-        if ($id <= 0) {
-            return $energy['battery']['soc'] ?? null;
-        }
-        if (!IPS_VariableExists($id) || IPS_GetParent($id) === $this->InstanceID) {
-            return null;
-        }
-        $level = GetValue($id);
-        return (is_int($level) || is_float($level)) && is_finite($level) && $level >= 0 && $level <= 100 ? (float) $level : null;
-    }
-
-    private function recommendation(?float $compensation, ?float $tomorrow, ?float $batteryLevel): ?bool
-    {
-        if ($this->usesStorageRule()) {
-            if (($compensation !== null && $compensation >= 0)
-                || ($batteryLevel !== null && $batteryLevel < $this->batteryFullLevel())) {
-                return true;
-            }
-            return $compensation === null || $batteryLevel === null ? null : false;
-        }
-        $usesForecast = $this->ReadPropertyBoolean('UseForecast');
-        if ($compensation === null || ($usesForecast && $tomorrow === null)) {
-            return null;
-        }
-        return $compensation >= $this->ReadPropertyFloat('MinimumPrice')
-            && (!$usesForecast || $tomorrow >= $this->ReadPropertyFloat('MinimumForecast'));
+        return $compensation === null ? null : $compensation >= 0;
     }
 
     private function control(array &$state, array $plants, ?bool $decision, int $now, bool $simulate = false, bool $onlyGoodWe = false): array
@@ -2566,6 +2523,12 @@ class PVOptimierung extends IPSModule
             $release = $this->restorePVSetpoints($now);
             return [$description . ($release !== '' ? ' · ' . $release : ($plants === [] ? ' · Automatik aus' : '')), []];
         }
+        if ($decision !== false) {
+            unset($state['control']);
+            $release = $simulate ? '' : $this->restorePVSetpoints($now);
+            $statuses = array_map(static fn(array $plant): string => $plant['mode'] === 'monitor' ? 'Nur Anzeige' : 'Normalbetrieb des Wechselrichters', $plants);
+            return [$description . ($release !== '' ? ' · ' . $release : ''), $statuses];
+        }
 
         $legacy = $plants === [];
         if ($legacy) {
@@ -2575,10 +2538,6 @@ class PVOptimierung extends IPSModule
         $commands = [];
         $statuses = [];
         $targets = array_count_values(array_column($plants, 'target'));
-        $allow = $decision;
-        if ($allow === null && !$this->usesStorageRule() && $this->ReadPropertyString('OnMissingData') === 'block') {
-            $allow = false;
-        }
         foreach ($plants as $index => $plant) {
             $target = $plant['target'];
             if ($plant['mode'] === 'monitor') {
@@ -2592,7 +2551,7 @@ class PVOptimierung extends IPSModule
                 $statuses[$index] = 'Aktionsvariable mehrfach zugeordnet';
             } else {
                 $command = $previous[$target] ?? [];
-                $statuses[$index] = $this->controlPlant($plant, $command, $allow, $now, $legacy, $simulate);
+                $statuses[$index] = $this->controlPlant($plant, $command, $now, $legacy, $simulate);
                 if ($command !== []) {
                     $commands[$target] = $command;
                 }
@@ -2605,7 +2564,7 @@ class PVOptimierung extends IPSModule
         return [$description, $statuses];
     }
 
-    private function controlPlant(array $plant, array &$command, ?bool $allow, int $now, bool $legacy, bool $simulate): string
+    private function controlPlant(array $plant, array &$command, int $now, bool $legacy, bool $simulate): string
     {
         $target = $plant['target'];
         $binary = $plant['mode'] === 'binary';
@@ -2622,21 +2581,16 @@ class PVOptimierung extends IPSModule
             $command = [];
             return 'GoodWe-Einspeisebegrenzung nicht aktiv';
         }
-        if ($allow === null) {
-            return 'Zustand gehalten';
-        }
-
-        $value = $allow;
-        $label = $allow ? 'Freigabe' : 'Sperre';
+        $value = false;
+        $label = 'Sperre';
         if (!$binary) {
             $integer = $variable['VariableType'] === 1;
-            if (!$this->validPVLimits($plant, $integer)) {
+            if (!$this->validReducedPVLimit($plant, $integer)) {
                 $command = [];
-                return 'Normalwert und reduziertes Limit prüfen';
+                return 'Abregelungsgrenze prüfen';
             }
-            $limit = $allow ? $plant['normal'] : $plant['restricted'];
-            $value = $integer ? (int) $limit : $limit;
-            $label = ($allow ? 'Normales Limit ' : 'Reduziertes Limit ') . $value . $plant['limitUnit'];
+            $value = $integer ? (int) $plant['restricted'] : $plant['restricted'];
+            $label = 'Abregelungsgrenze ' . $value . $plant['limitUnit'];
         }
         if ($simulate) {
             return $label . ' würde angefordert';
@@ -2645,6 +2599,9 @@ class PVOptimierung extends IPSModule
         $matches = $this->samePVSetpoint($current, $value);
         if ($matches && (($command['last'] ?? null) === $value || (!$legacy && $variable['VariableUpdated'] > 0))) {
             return $legacy ? $label . ' angefordert' : $label . ' in Symcon';
+        }
+        if (!$binary && $variable['VariableUpdated'] > 0 && is_numeric($current) && (float) $current < $value) {
+            return 'Gerätegrenze bereits tiefer als Abregelungsgrenze';
         }
         if (($command['requested'] ?? null) === $value && $now - ($command['attempt'] ?? 0) < 60) {
             return $command['status'];
@@ -2667,13 +2624,12 @@ class PVOptimierung extends IPSModule
         return $command['status'];
     }
 
-    private function validPVLimits(array $plant, bool $integer): bool
+    private function validReducedPVLimit(array $plant, bool $integer): bool
     {
-        $normal = $plant['normal'];
         $restricted = $plant['restricted'];
         $maximum = $plant['maximum'] ?? ($integer ? PHP_INT_MAX : INF);
-        return is_finite($normal) && is_finite($restricted) && $restricted >= 0 && $normal > $restricted && $normal <= $maximum
-            && (!$integer || ($normal < PHP_INT_MAX && floor($normal) === $normal && floor($restricted) === $restricted));
+        return is_finite($restricted) && $restricted >= 0 && $restricted <= $maximum
+            && (!$integer || ($restricted < PHP_INT_MAX && floor($restricted) === $restricted));
     }
 
     private function samePVSetpoint(mixed $actual, mixed $expected): bool
