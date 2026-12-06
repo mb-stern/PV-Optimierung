@@ -30,9 +30,10 @@ class PVOptimierung extends IPSModule
     private const ECB_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
     private const FORECAST_DAYS = [
         ['heute', 'TodayForecast', 'TodayForecastAvailable', 130],
-        ['morgen', 'TomorrowForecast', 'ForecastAvailable', 60],
-        ['übermorgen', 'DayAfterTomorrowForecast', 'DayAfterTomorrowForecastAvailable', 150],
+        ['morgen', 'TomorrowForecast', 'ForecastAvailable', 150],
+        ['übermorgen', 'DayAfterTomorrowForecast', 'DayAfterTomorrowForecastAvailable', 170],
     ];
+    private const OVERLAPPING_FORECAST_AREAS = 'Für die Solarprognose entweder Quellen für die Gesamtanlage oder Teilflächen mit eigenem Ertrag verwenden.';
     private const LEGACY_BATTERY_SETTINGS = [
         'BatteryControlMode' => 'auto', 'BatteryPowerAction' => 0, 'BatteryPowerInvert' => false,
         'BatteryModeAction' => 0, 'BatteryIdleMode' => 0, 'BatteryChargeMode' => 0, 'BatteryDischargeMode' => 0,
@@ -434,6 +435,10 @@ class PVOptimierung extends IPSModule
         $weighted = array_filter($sources, static fn(array $source): bool => is_finite($source['weight']) && $source['weight'] > 0);
         if (!$this->usesStorageRule() && $this->ReadPropertyBoolean('UseForecast') && $weighted === []) {
             $issues[] = 'Für die Regelung mit Mindestprognose eine Solarprognose mit positivem Gewicht aktivieren.';
+        }
+        $areas = array_unique(array_column($weighted, 'area'));
+        if (count($areas) > 1 && in_array('', $areas, true)) {
+            $issues[] = self::OVERLAPPING_FORECAST_AREAS;
         }
         foreach ($sources as $source) {
             $issue = ForecastSources::credentialIssue($source);
@@ -1500,7 +1505,7 @@ class PVOptimierung extends IPSModule
             'forecastChart' => [
                 'days' => in_array($forecastChartDays, [3, 5, 7], true) ? $forecastChartDays : 5,
                 'mixed' => $forecast['hasMix'] && $this->ReadPropertyBoolean('ShowForecastMix') ? [
-                    'id' => 'mix', 'label' => 'Mischprognose', 'rows' => $mixedForecast,
+                    'id' => 'mix', 'label' => $forecast['chartLabel'], 'rows' => $mixedForecast,
                 ] : null,
                 'sources' => array_values(array_map(
                     static fn(array $series): array => ['id' => $series['id'], 'label' => $series['label'], 'rows' => $series['rows']],
@@ -1525,6 +1530,7 @@ class PVOptimierung extends IPSModule
         $power = ['label' => '', 'rows' => []];
         $selected = null;
         $weightedLabels = [];
+        $areas = [];
         $errors = [];
         foreach ($sources as $source) {
             $enabled = $source['enabled'];
@@ -1542,6 +1548,7 @@ class PVOptimierung extends IPSModule
             ];
             if ($weight > 0) {
                 $weightedLabels[] = $source['label'];
+                $areas[$source['area']][] = array_key_last($series);
             }
             if ($enabled) {
                 $selected ??= $source;
@@ -1554,27 +1561,26 @@ class PVOptimierung extends IPSModule
                 $errors[] = $source['label'] . ' · ' . $cache['error'];
             }
         }
+        $overlap = count($areas) > 1 && isset($areas['']);
+        if ($overlap) {
+            $errors[] = self::OVERLAPPING_FORECAST_AREAS;
+        }
         $mixed = [];
         foreach ($days as $offset => $day) {
-            $total = $weights = 0.0;
-            foreach ($series as $source) {
-                $value = $source['rows'][$offset]['value'];
-                if ($value !== null && $source['weight'] > 0) {
-                    $total += $value * $source['weight'];
-                    $weights += $source['weight'];
-                }
-            }
             $mixed[] = [
                 'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
-                'value' => $weights > 0 ? $total / $weights : null,
+                'value' => $overlap ? null : $this->forecastDayTotal($areas, $series, $offset),
             ];
         }
         $quota = $state['quota'][$selected['account'] ?? ''] ?? [];
         return [
             'mixed' => $mixed, 'series' => $series, 'power' => $power, 'hasMix' => $weightedLabels !== [],
-            'label' => match (count($weightedLabels)) {
-                0 => 'Keine aktive Quelle für die Mischprognose',
-                1 => $weightedLabels[0],
+            'chartLabel' => count($areas) === 1 && count($weightedLabels) > 1 ? 'Mischprognose' : 'Solarprognose gesamt',
+            'label' => match (true) {
+                $overlap => 'Anlagenzuordnung prüfen',
+                count($areas) > 1 => 'Summe der Teilanlagen',
+                $weightedLabels === [] => 'Keine aktive Quelle für die Solarprognose',
+                count($weightedLabels) === 1 => $weightedLabels[0],
                 default => 'Gewichtete Mischprognose',
             },
             'error' => implode(' · ', $errors),
@@ -1583,6 +1589,30 @@ class PVOptimierung extends IPSModule
                 'limit' => $selected['limit'],
             ],
         ];
+    }
+
+    private function forecastDayTotal(array $areas, array $series, int $day): ?float
+    {
+        if ($areas === []) {
+            return null;
+        }
+        $total = 0.0;
+        foreach ($areas as $members) {
+            $weighted = $weights = 0.0;
+            foreach ($members as $index) {
+                $source = $series[$index];
+                $value = $source['rows'][$day]['value'];
+                if ($value !== null) {
+                    $weighted += $value * $source['weight'];
+                    $weights += $source['weight'];
+                }
+            }
+            if ($weights === 0.0) {
+                return null;
+            }
+            $total += $weighted / $weights;
+        }
+        return $total;
     }
 
     private function publishForecastVariables(array $mixed, array $series): void

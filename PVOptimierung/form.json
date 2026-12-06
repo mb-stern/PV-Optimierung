@@ -179,6 +179,13 @@
                     "save": true
                 },
                 {
+                    "name": "Area",
+                    "caption": "Teilanlage",
+                    "width": "140px",
+                    "add": "",
+                    "save": true
+                },
+                {
                     "name": "Provider",
                     "caption": "Anbieter",
                     "width": "190px",
@@ -317,6 +324,11 @@
                     "caption": "Bezeichnung (optional)"
                 },
                 {
+                    "type": "ValidationTextBox",
+                    "name": "Area",
+                    "caption": "Teilanlage (leer = Gesamtanlage)"
+                },
+                {
                     "type": "Select",
                     "name": "Provider",
                     "caption": "Anbieter",
@@ -364,7 +376,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "Weight",
-                    "caption": "Relatives Gewicht für die Tagesprognose (0 = nicht einrechnen)",
+                    "caption": "Gewicht innerhalb derselben Anlage (0 = nicht einrechnen)",
                     "digits": 0,
                     "minimum": 0,
                     "maximum": 100
@@ -518,7 +530,7 @@
         {
             "type": "RowLayout",
             "items": [
-                {"type": "CheckBox", "name": "ShowForecastMix", "caption": "Mischprognose in der Kachel anzeigen"},
+                {"type": "CheckBox", "name": "ShowForecastMix", "caption": "Solarprognose gesamt in der Kachel anzeigen"},
                 {
                     "type": "Select",
                     "name": "ForecastChartDays",

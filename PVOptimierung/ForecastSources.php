@@ -52,6 +52,7 @@ final class ForecastSources
         $provider = (string) ($row['Provider'] ?? '');
         $token = trim((string) ($row['Token'] ?? ''));
         $name = trim((string) ($row['Name'] ?? ''));
+        $area = trim((string) ($row['Area'] ?? ''));
         $site = trim((string) ($row['Site'] ?? ''));
         $field = trim((string) ($row['Field'] ?? ''));
         $unit = (string) ($row['Unit'] ?? 'auto');
@@ -80,6 +81,7 @@ final class ForecastSources
         $until = self::clockMinute($row['FetchUntil'] ?? '00:00');
         return [
             'provider' => $provider, 'label' => $name !== '' ? $name : (self::PROVIDERS[$provider] ?? 'Solarprognose'),
+            'area' => strcasecmp($area, 'Gesamtanlage') === 0 ? '' : $area,
             'token' => $token, 'site' => $site, 'field' => $field, 'unit' => $unit, 'parameters' => $parameters,
             'weight' => (float) ($row['Weight'] ?? 100), 'limit' => max(1, min(1440, (int) ($row['Limit'] ?? 4))),
             'key' => hash('sha256', serialize([$provider, $token, $input])),
@@ -155,7 +157,8 @@ final class ForecastSources
         foreach ($rows as $row) {
             $source = self::fromRow($row, $zone, $location);
             if (($row['Enabled'] ?? false) && $source['weight'] > 0 && is_finite($source['weight'])) {
-                $signature[] = [$source['provider'], $source['weight'], $source['input']];
+                $entry = [$source['provider'], $source['weight'], $source['input']];
+                $signature[] = $source['area'] === '' ? $entry : [...$entry, $source['area']];
             }
         }
         return $signature;
