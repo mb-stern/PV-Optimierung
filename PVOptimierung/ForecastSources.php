@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PVOptimization;
 
 use DateTimeZone;
+use DateTimeImmutable;
 
 final class ForecastSources
 {
@@ -21,7 +22,7 @@ final class ForecastSources
         return is_array($rows) ? array_values(array_filter($rows, 'is_array')) : [];
     }
 
-    public static function symconLocation(): ?array
+    public static function symconLocation(bool $includeInstance = false): ?array
     {
         foreach (IPS_GetInstanceListByModuleID(self::LOCATION_CONTROL) as $instance) {
             try {
@@ -30,7 +31,8 @@ final class ForecastSources
                 $latitude = $location['latitude'] ?? null;
                 $longitude = $location['longitude'] ?? null;
                 if (is_numeric($latitude) && is_numeric($longitude) && self::validLocation((float) $latitude, (float) $longitude)) {
-                    return ['latitude' => (float) $latitude, 'longitude' => (float) $longitude];
+                    return ['latitude' => (float) $latitude, 'longitude' => (float) $longitude]
+                        + ($includeInstance ? ['instance' => $instance] : []);
                 }
             } catch (\Throwable) {
                 // A missing or unreadable core instance is shown as a missing forecast input.
@@ -92,6 +94,7 @@ final class ForecastSources
             'account' => $provider . ':' . hash('sha256', $token),
             'input' => $input,
             'locationSource' => $locationSource,
+            'daylight' => (bool) ($row['FetchDaylight'] ?? false),
             'schedule' => $from !== null && $until !== null ? ['from' => $from, 'until' => $until] : null,
             'interval' => max(0, min(1440, (int) ($row['FetchInterval'] ?? 0))),
         ];
@@ -115,14 +118,43 @@ final class ForecastSources
         return $from < $until ? $minute >= $from && $minute < $until : $minute >= $from || $minute < $until;
     }
 
-    public static function intervalSeconds(array $source): int
+    public static function intervalSeconds(array $source, ?array $daylight = null): int
     {
         if ($source['interval'] > 0) {
             return $source['interval'] * 60;
         }
+        if ($daylight !== null) {
+            return max(60, (int) ceil(($daylight['end'] - $daylight['start']) / $source['limit']));
+        }
         ['from' => $from, 'until' => $until] = $source['schedule'];
         $minutes = ($until - $from + 1440) % 1440 ?: 1440;
         return max(60, (int) ceil($minutes * 60 / $source['limit']));
+    }
+
+    public static function daylightWindow(DateTimeImmutable $day, ?array $location): ?array
+    {
+        if ($location === null) {
+            return null;
+        }
+        $day = $day->setTime(0, 0);
+        $start = $day->getTimestamp();
+        $end = $day->modify('+1 day')->getTimestamp();
+        $times = date_sun_info($day->setTime(12, 0)->getTimestamp(), $location['latitude'], $location['longitude']);
+        $window = [];
+        foreach (['start' => 'Sunrise', 'end' => 'Sunset'] as $edge => $ident) {
+            $instance = $location['instance'] ?? 0;
+            $variable = $instance > 0 ? (int) @IPS_GetObjectIDByIdent($ident, $instance) : 0;
+            $time = $variable > 0 && IPS_VariableExists($variable) ? GetValue($variable) : null;
+            if (!is_int($time) || $time < $start || $time >= $end) {
+                // The Location Control variables advance separately to the next day as each event passes.
+                $time = $times[strtolower($ident)];
+            }
+            if ($time === false) {
+                return null;
+            }
+            $window[$edge] = $time === true ? ($edge === 'start' ? $start : $end) : $time;
+        }
+        return $window['start'] < $window['end'] ? $window : null;
     }
 
     public static function credentialIssue(array $source): string

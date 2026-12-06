@@ -186,7 +186,11 @@ class PVOptimierung extends IPSModule
             } elseif (($element['name'] ?? '') === 'Plants') {
                 $element['form'] = 'return json_decode(PVOPT_GetPlantRowForm($id, (int) ($Plants["Instance"] ?? 0), $Plants["Mode"] ?? "monitor", (int) ($Plants["Power"] ?? 0), (bool) ($Plants["PowerAuto"] ?? false)), true);';
             } elseif (($element['name'] ?? '') === 'SolarForecasts') {
-                $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast", $SolarForecasts["LocationSource"] ?? "symcon"), true);';
+                $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast", $SolarForecasts["LocationSource"] ?? "symcon", (bool) ($SolarForecasts["FetchDaylight"] ?? false)), true);';
+            } elseif (($element['name'] ?? '') === 'ForecastScheduleStatus') {
+                $schedule = $this->forecastDaylightStatus($state, new DateTimeImmutable());
+                $element['visible'] = $schedule !== [];
+                $element['caption'] = implode(' · ', $schedule);
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
                 foreach ($element['items'] as &$item) {
                     if (isset($tariffFields[$item['name'] ?? ''])) {
@@ -446,7 +450,7 @@ class PVOptimierung extends IPSModule
             if ($issue !== '') {
                 $issues[] = $source['label'] . ' · ' . $issue;
             }
-            if ($source['schedule'] === null) {
+            if (!$source['daylight'] && $source['schedule'] === null) {
                 $issues[] = $source['label'] . ' · Beginn und Ende der Abrufzeit im Format HH:MM eintragen.';
             }
         }
@@ -469,10 +473,15 @@ class PVOptimierung extends IPSModule
         $this->UpdateForecastFields('meteoblue', $source);
     }
 
-    public function GetForecastRowForm(string $provider, string $locationSource = 'symcon'): string
+    public function UpdateForecastScheduleFields(bool $daylight): void
+    {
+        $this->UpdateFormField('ForecastClockWindow', 'visible', !$daylight);
+    }
+
+    public function GetForecastRowForm(string $provider, string $locationSource = 'symcon', bool $daylight = false): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
-        $fields = $this->forecastFormVisibility($provider, $locationSource);
+        $fields = $this->forecastFormVisibility($provider, $locationSource) + ['ForecastClockWindow' => !$daylight];
         foreach ($form['elements'] as $element) {
             if (($element['name'] ?? '') !== 'SolarForecasts') {
                 continue;
@@ -1319,7 +1328,14 @@ class PVOptimierung extends IPSModule
             return [false, $issue];
         }
         $now = time();
-        if (!$manual) {
+        $daylight = null;
+        if ($source['daylight']) {
+            $localTime = (new DateTimeImmutable('@' . $now))->setTimezone($zone);
+            $daylight = ForecastSources::daylightWindow($localTime, ForecastSources::symconLocation(true));
+            if ($daylight === null || $now < $daylight['start'] || $now >= $daylight['end']) {
+                return [false, 'Abruf nur bei Tageslicht gemäss Symcon-Standort.'];
+            }
+        } elseif (!$manual) {
             if ($source['schedule'] === null) {
                 return [false, 'Abrufzeit im Format HH:MM eintragen.'];
             }
@@ -1333,7 +1349,12 @@ class PVOptimierung extends IPSModule
         if (($usage['day'] ?? null) !== $day) {
             $usage = ['day' => $day, 'count' => 0, 'attempt' => $usage['attempt'] ?? 0];
         }
-        $delay = $manual && !$source['hourly'] ? 60 : ($source['schedule'] === null ? 3600 : ForecastSources::intervalSeconds($source));
+        $delay = match (true) {
+            $daylight !== null => ForecastSources::intervalSeconds($source, $daylight),
+            $manual && !$source['hourly'] => 60,
+            $source['schedule'] === null => 3600,
+            default => ForecastSources::intervalSeconds($source),
+        };
         $attempt = $cache['attempt'] ?? $cache['updated'] ?? 0;
         if ($usage['count'] >= $source['limit'] || $now - $attempt < $delay || !$allowed) {
             $message = $usage['count'] >= $source['limit'] ? 'Tageslimit erreicht.' : 'Abruf wartet auf das nächste Intervall.';
@@ -1543,7 +1564,42 @@ class PVOptimierung extends IPSModule
             'marketError' => $market['error'] ?? ($rate !== null ? '' : $this->exchangeMessage($exchange, $currency)),
             'forecastError' => $forecast['error'] ?? '',
             'quota' => $forecast['quota'],
+            'forecastSchedule' => $this->forecastDaylightStatus($state, (new DateTimeImmutable('@' . $now))->setTimezone($today->getTimezone())),
         ]);
+    }
+
+    private function forecastDaylightStatus(array $state, DateTimeImmutable $now): array
+    {
+        $sources = array_filter($this->forecastSources($now->getTimezone()), static fn(array $source): bool => $source['daylight']);
+        if ($sources === []) {
+            return [];
+        }
+        $location = ForecastSources::symconLocation(true);
+        if ($location === null) {
+            return ['Für den Tageslichtabruf Koordinaten unter Kern-Instanzen → Standort hinterlegen.'];
+        }
+        $windows = array_map(static fn(int $offset): ?array => ForecastSources::daylightWindow($now->modify('+' . $offset . ' days'), $location), [0, 1, 2]);
+        $format = static fn(int $time, string $format): string => (new DateTimeImmutable('@' . $time))->setTimezone($now->getTimezone())->format($format);
+        $lines = [$windows[0] === null ? 'Kein Tageslichtfenster heute' : 'Sonne heute '
+            . $format($windows[0]['start'], 'H:i') . '–' . $format($windows[0]['end'], 'H:i')];
+        foreach ($sources as $source) {
+            $cache = $state['forecastSources'][$source['key']] ?? [];
+            $attempt = $cache['attempt'] ?? $cache['updated'] ?? 0;
+            $quota = $state['quota'][$source['account']] ?? [];
+            $caption = $source['label'] . ' · ' . ($source['interval'] > 0 ? 'alle ' . $source['interval'] . ' min' : 'nach Tageslimit verteilt');
+            foreach (array_filter($windows) as $window) {
+                $candidate = max($window['start'], $now->getTimestamp(), $attempt + ForecastSources::intervalSeconds($source, $window));
+                if (($quota['day'] ?? '') === gmdate('Y-m-d', $candidate) && ($quota['count'] ?? 0) >= $source['limit']) {
+                    $candidate = (new DateTimeImmutable('@' . $candidate))->setTime(0, 0)->modify('+1 day')->getTimestamp();
+                }
+                if ($candidate < $window['end']) {
+                    $caption .= ' · Nächster Abruf ' . $format($candidate, 'd.m. H:i');
+                    break;
+                }
+            }
+            $lines[] = $caption;
+        }
+        return $lines;
     }
 
     private function forecastView(array $state, DateTimeImmutable $today, int $now): array

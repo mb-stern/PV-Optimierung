@@ -170,6 +170,7 @@
         </section>
     </div>
     <footer>
+        <div id="forecastSchedule" hidden></div>
         <div id="quota"></div>
         <div id="marketError" hidden></div>
         <div id="forecastError" hidden></div>
@@ -281,6 +282,8 @@
         get('forecastLegend').textContent = state.forecastPower?.label || '';
         updateForecastControls();
         get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC): ' + state.quota.used + ' / ' + state.quota.limit : '';
+        get('forecastSchedule').textContent = (state.forecastSchedule || []).join(' · ');
+        get('forecastSchedule').hidden = !get('forecastSchedule').textContent;
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
             get(id).hidden = !state[id];
