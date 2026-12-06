@@ -75,10 +75,6 @@ final class ForecastSources
             unset($parameters['asl']);
         }
         $input = $provider === 'meteoblue' ? [$parameters, $field, $unit, $zone->getName()] : $site;
-        $identity = $parameters;
-        if ($locationSource === 'symcon') {
-            unset($identity['lat'], $identity['lon']);
-        }
         $from = self::clockMinute($row['FetchFrom'] ?? '00:00');
         $until = self::clockMinute($row['FetchUntil'] ?? '00:00');
         return [
@@ -86,11 +82,9 @@ final class ForecastSources
             'area' => strcasecmp($area, 'Gesamtanlage') === 0 ? '' : $area,
             'hourly' => $provider === 'meteoblue' && ($row['MeteoblueResolution'] ?? 'day') === 'hour',
             'token' => $token, 'site' => $site, 'field' => $field, 'unit' => $unit, 'parameters' => $parameters,
-            'weight' => (float) ($row['Weight'] ?? 100), 'limit' => max(1, min(1440, (int) ($row['Limit'] ?? 4))),
+            'limit' => max(1, min(1440, (int) ($row['Limit'] ?? 4))),
             'key' => hash('sha256', serialize([$provider, $token, $input])),
-            'identity' => hash('sha256', serialize([$provider, $provider === 'meteoblue' ? [$identity, $field, $unit] : $site])),
             'enabled' => (bool) ($row['Enabled'] ?? false),
-            'chart' => (bool) ($row['ShowInForecastChart'] ?? true),
             'account' => $provider . ':' . hash('sha256', $token),
             'input' => $input,
             'locationSource' => $locationSource,
@@ -189,8 +183,9 @@ final class ForecastSources
         $signature = [];
         foreach ($rows as $row) {
             $source = self::fromRow($row, $zone, $location);
-            if (($row['Enabled'] ?? false) && $source['weight'] > 0 && is_finite($source['weight'])) {
-                $entry = [$source['provider'], $source['weight'], $source['input']];
+            if ($source['enabled']) {
+                // Preserve the calibration key for forecasts that already used the default equal weights.
+                $entry = [$source['provider'], 100.0, $source['input']];
                 $signature[] = $source['area'] === '' ? $entry : [...$entry, $source['area']];
             }
         }
@@ -203,6 +198,7 @@ final class ForecastSources
             $rows = self::rows($config['SolarForecasts']);
             $saved = $rows;
             foreach ($rows as &$row) {
+                unset($row['Weight'], $row['ShowInForecastChart']);
                 if (($row['Provider'] ?? '') === 'meteoblue' && !isset($row['LocationSource'])) {
                     $row['LocationSource'] = self::locationSource($row);
                 }
@@ -245,7 +241,7 @@ final class ForecastSources
                     continue;
                 }
                 $row = [
-                    'Provider' => $provider, 'Enabled' => $enabled, 'Weight' => $mode === 'weighted' ? ($weights[$provider] ?? 100.0) : 100,
+                    'Provider' => $provider, 'Enabled' => $enabled,
                     'Token' => $token, 'Limit' => $limit,
                 ] + ($daily ? ['Field' => $field, 'Unit' => $unit, 'LocationSource' => self::locationSource($weather)] + $weather : ['Site' => $site]);
                 $rows[] = $row;

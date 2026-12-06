@@ -528,27 +528,6 @@
                         }
                     },
                     {
-                        "name": "Weight",
-                        "caption": "Gewicht",
-                        "width": "100px",
-                        "add": 100,
-                        "save": true,
-                        "edit": {
-                            "type": "NumberSpinner",
-                            "digits": 0,
-                            "minimum": 0,
-                            "maximum": 100
-                        }
-                    },
-                    {
-                        "name": "ShowInForecastChart",
-                        "caption": "In Kachel",
-                        "width": "95px",
-                        "add": true,
-                        "save": true,
-                        "edit": {"type": "CheckBox"}
-                    },
-                    {
                         "name": "Token",
                         "visible": false,
                         "add": "",
@@ -705,19 +684,6 @@
                         "suffix": " min"
                     },
                     {
-                        "type": "NumberSpinner",
-                        "name": "Weight",
-                        "caption": "Gewicht innerhalb derselben Anlage (0 = nicht einrechnen)",
-                        "digits": 0,
-                        "minimum": 0,
-                        "maximum": 100
-                    },
-                    {
-                        "type": "CheckBox",
-                        "name": "ShowInForecastChart",
-                        "caption": "Prognosequelle in der Kachel anzeigen"
-                    },
-                    {
                         "type": "ValidationTextBox",
                         "name": "Site",
                         "caption": "Rooftop Resource ID"
@@ -868,23 +834,6 @@
                 "values": []
             },
             {"type": "Label", "name": "ForecastScheduleStatus", "caption": "", "visible": false},
-            {
-                "type": "RowLayout",
-                "items": [
-                    {"type": "CheckBox", "name": "ShowForecastMix", "caption": "Solarprognose gesamt in der Kachel anzeigen"},
-                    {
-                        "type": "Select",
-                        "name": "ForecastChartDays",
-                        "caption": "Zeitraum der Solarprognose in der Kachel",
-                        "options": [
-                            {"value": 2, "caption": "Heute und morgen"},
-                            {"value": 3, "caption": "3 Tage"},
-                            {"value": 5, "caption": "5 Tage"},
-                            {"value": 7, "caption": "7 Tage"}
-                        ]
-                    }
-                ]
-            },
             {
                 "type": "Button",
                 "caption": "Solarprognose und API-Schlüssel testen",
