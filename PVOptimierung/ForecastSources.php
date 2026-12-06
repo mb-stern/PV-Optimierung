@@ -61,9 +61,11 @@ final class ForecastSources
             $weather['Latitude'] = $location['latitude'] ?? 0.0;
             $weather['Longitude'] = $location['longitude'] ?? 0.0;
         }
+        // The form uses south as zero. Meteoblue measures clockwise from north.
+        $facing = fmod((float) $weather['Facing'] + 180.0, 360.0);
         $parameters = [
             'lat' => (float) $weather['Latitude'], 'lon' => (float) $weather['Longitude'], 'asl' => (int) $weather['Altitude'],
-            'kwp' => (float) $weather['Capacity'], 'slope' => (float) $weather['Tilt'], 'facing' => (float) $weather['Facing'],
+            'kwp' => (float) $weather['Capacity'], 'slope' => (float) $weather['Tilt'], 'facing' => $facing,
             'power_efficiency' => (float) $weather['Efficiency'], 'tracker' => (int) $weather['Tracker'],
         ];
         if ($provider === 'meteoblue' && $locationSource === 'symcon' && $parameters['asl'] === 0) {
@@ -183,7 +185,8 @@ final class ForecastSources
                     $state['forecastSources'][$cache['key']] = $cache;
                 }
             }
-            if ($mode !== 'none') {
+            $usedMeteoblue = $mode === 'meteoblue' || ($mode === 'weighted' && isset($weights['meteoblue']));
+            if ($mode !== 'none' && !$usedMeteoblue) {
                 $state['legacyForecastCalibration'] = [
                     'signature' => json_encode(self::signature($rows, $zone), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
                     'fields' => json_encode([$mode, $weights, $site, $field, $unit, $weather['Latitude'], $weather['Longitude'],

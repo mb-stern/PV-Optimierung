@@ -319,7 +319,7 @@
                             "caption": "Meteoblue PV Pro Day"
                         }
                     ],
-                    "onChange": "PVOPT_UpdateForecastFields($id, $Provider);"
+                    "onChange": "PVOPT_UpdateForecastFields($id, $Provider, $LocationSource ?? 'symcon');"
                 },
                 {
                     "type": "PasswordTextBox",
@@ -337,141 +337,140 @@
                 {
                     "type": "NumberSpinner",
                     "name": "Weight",
-                    "caption": "Gewicht für die Tagesprognose",
+                    "caption": "Relatives Gewicht für die Tagesprognose (0 = nicht einrechnen)",
                     "digits": 0,
                     "minimum": 0,
                     "maximum": 100
                 },
                 {
-                    "type": "ExpansionPanel",
-                    "name": "SolcastSettings",
-                    "caption": "Solcast-Anlage",
-                    "items": [
+                    "type": "ValidationTextBox",
+                    "name": "Site",
+                    "caption": "Rooftop Resource ID"
+                },
+                {
+                    "type": "Select",
+                    "name": "LocationSource",
+                    "caption": "Standort",
+                    "onChange": "PVOPT_UpdateForecastLocationFields($id, $LocationSource);",
+                    "options": [
+                        {"value": "symcon", "caption": "Standort aus Symcon"},
+                        {"value": "manual", "caption": "Manuell"}
+                    ]
+                },
+                {"type": "Label", "name": "SymconForecastLocation", "caption": "Standort aus Symcon"},
+                {
+                    "type": "NumberSpinner",
+                    "name": "Latitude",
+                    "caption": "Breitengrad",
+                    "digits": 6,
+                    "minimum": -90,
+                    "maximum": 90
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Longitude",
+                    "caption": "Längengrad",
+                    "digits": 6,
+                    "minimum": -180,
+                    "maximum": 180
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Altitude",
+                    "caption": "Höhe über Meer (0 = automatisch bei Symcon-Standort)",
+                    "digits": 0,
+                    "suffix": " m"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Capacity",
+                    "caption": "Installierte PV-Leistung",
+                    "digits": 2,
+                    "suffix": " kWp",
+                    "minimum": 0
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Tilt",
+                    "caption": "Neigung gegenüber der Horizontalen",
+                    "digits": 1,
+                    "suffix": " °",
+                    "minimum": 0,
+                    "maximum": 90
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Facing",
+                    "caption": "Ausrichtung (−90° Ost, 0° Süd, +90° West)",
+                    "digits": 1,
+                    "suffix": " °",
+                    "minimum": -180,
+                    "maximum": 180
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Efficiency",
+                    "caption": "Wirkungsgrad (0,90 = 90 %)",
+                    "digits": 3,
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                {
+                    "type": "Select",
+                    "name": "Tracker",
+                    "caption": "Tracker",
+                    "options": [
                         {
-                            "type": "ValidationTextBox",
-                            "name": "Site",
-                            "caption": "Rooftop Resource ID"
+                            "value": 0,
+                            "caption": "Keiner"
+                        },
+                        {
+                            "value": 1,
+                            "caption": "Vertikale Achse, täglich"
+                        },
+                        {
+                            "value": 2,
+                            "caption": "Zweiachsig, täglich"
+                        },
+                        {
+                            "value": 3,
+                            "caption": "Horizontale Achse, jahresabhängig"
+                        },
+                        {
+                            "value": 4,
+                            "caption": "DNI-Nachführung, täglich"
+                        },
+                        {
+                            "value": 5,
+                            "caption": "Horizontale Achse, täglich"
                         }
                     ]
                 },
                 {
-                    "type": "ExpansionPanel",
-                    "name": "MeteoblueSettings",
-                    "caption": "Meteoblue-Anlage",
-                    "items": [
+                    "type": "ValidationTextBox",
+                    "name": "Field",
+                    "caption": "Ertragsfeld unter data_day (leer = automatisch)"
+                },
+                {
+                    "type": "Select",
+                    "name": "Unit",
+                    "caption": "Einheit des Ertragsfeldes",
+                    "options": [
                         {
-                            "type": "Select",
-                            "name": "LocationSource",
-                            "caption": "Standort",
-                            "onChange": "PVOPT_UpdateForecastLocationFields($id, $LocationSource);",
-                            "options": [
-                                {"value": "symcon", "caption": "Standort aus Symcon"},
-                                {"value": "manual", "caption": "Manuell"}
-                            ]
+                            "value": "auto",
+                            "caption": "Aus Antwort lesen"
                         },
                         {
-                            "type": "NumberSpinner",
-                            "name": "Latitude",
-                            "caption": "Breitengrad",
-                            "digits": 6,
-                            "minimum": -90,
-                            "maximum": 90
+                            "value": "kwh",
+                            "caption": "kWh"
                         },
                         {
-                            "type": "NumberSpinner",
-                            "name": "Longitude",
-                            "caption": "Längengrad",
-                            "digits": 6,
-                            "minimum": -180,
-                            "maximum": 180
+                            "value": "wh",
+                            "caption": "Wh"
                         },
                         {
-                            "type": "NumberSpinner",
-                            "name": "Altitude",
-                            "caption": "Höhe über Meer",
-                            "digits": 0,
-                            "suffix": " m"
-                        },
-                        {
-                            "type": "NumberSpinner",
-                            "name": "Capacity",
-                            "caption": "Installierte PV-Leistung",
-                            "digits": 2,
-                            "suffix": " kWp",
-                            "minimum": 0
-                        },
-                        {
-                            "type": "NumberSpinner",
-                            "name": "Tilt",
-                            "caption": "Neigung",
-                            "digits": 1,
-                            "suffix": " °",
-                            "minimum": 0,
-                            "maximum": 90
-                        },
-                        {
-                            "type": "NumberSpinner",
-                            "name": "Facing",
-                            "caption": "Ausrichtung (0° Süd, +90° West)",
-                            "digits": 1,
-                            "suffix": " °",
-                            "minimum": -180,
-                            "maximum": 180
-                        },
-                        {
-                            "type": "NumberSpinner",
-                            "name": "Efficiency",
-                            "caption": "Wirkungsgrad",
-                            "digits": 3,
-                            "minimum": 0,
-                            "maximum": 1
-                        },
-                        {
-                            "type": "Select",
-                            "name": "Tracker",
-                            "caption": "Tracker",
-                            "options": [
-                                {
-                                    "value": 0,
-                                    "caption": "Keiner"
-                                },
-                                {
-                                    "value": 1,
-                                    "caption": "Einachsig"
-                                },
-                                {
-                                    "value": 2,
-                                    "caption": "Zweiachsig"
-                                }
-                            ]
-                        },
-                        {
-                            "type": "ValidationTextBox",
-                            "name": "Field",
-                            "caption": "Ertragsfeld unter data_day (leer = automatisch)"
-                        },
-                        {
-                            "type": "Select",
-                            "name": "Unit",
-                            "caption": "Einheit des Ertragsfeldes",
-                            "options": [
-                                {
-                                    "value": "auto",
-                                    "caption": "Aus Antwort lesen"
-                                },
-                                {
-                                    "value": "kwh",
-                                    "caption": "kWh"
-                                },
-                                {
-                                    "value": "wh",
-                                    "caption": "Wh"
-                                },
-                                {
-                                    "value": "mwh",
-                                    "caption": "MWh"
-                                }
-                            ]
+                            "value": "mwh",
+                            "caption": "MWh"
                         }
                     ]
                 }

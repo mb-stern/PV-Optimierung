@@ -97,7 +97,7 @@ final class Providers
         }
 
         if ($field === '') {
-            $known = ['pvenergy', 'pv_energy', 'pvproduction', 'pv_production', 'pvgeneration', 'pv_generation', 'pvpower', 'pv_power', 'power', 'energy', 'yield'];
+            $known = ['pvpower_total', 'pvenergy', 'pv_energy', 'pvproduction', 'pv_production', 'pvgeneration', 'pv_generation', 'pvpower', 'pv_power', 'power', 'energy', 'yield'];
             foreach ($known as $name) {
                 if (is_array($days[$name] ?? null) && ($unit !== 'auto' || isset($factors[strtolower(trim((string) ($units[$name] ?? '')))]))) {
                     $field = $name;

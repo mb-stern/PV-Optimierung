@@ -433,43 +433,67 @@ class PVOptimierung extends IPSModule
         return $issues;
     }
 
-    public function UpdateForecastFields(string $source): void
+    public function UpdateForecastFields(string $provider, string $locationSource = 'symcon'): void
     {
-        $this->UpdateFormField('MeteoblueSettings', 'visible', $source === 'meteoblue');
-        $this->UpdateFormField('SolcastSettings', 'visible', $source === 'solcast');
+        $fields = $this->forecastFormVisibility($provider, $locationSource);
+        if ($fields['SymconForecastLocation']) {
+            $this->UpdateFormField('SymconForecastLocation', 'caption', $this->forecastLocationCaption());
+        }
+        foreach ($fields as $field => $visible) {
+            $this->UpdateFormField($field, 'visible', $visible);
+        }
     }
 
     public function UpdateForecastLocationFields(string $source): void
     {
-        $this->UpdateFormField('Latitude', 'visible', $source === 'manual');
-        $this->UpdateFormField('Longitude', 'visible', $source === 'manual');
+        $this->UpdateForecastFields('meteoblue', $source);
     }
 
     public function GetForecastRowForm(string $provider, string $locationSource = 'symcon'): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
+        $fields = $this->forecastFormVisibility($provider, $locationSource);
         foreach ($form['elements'] as $element) {
             if (($element['name'] ?? '') !== 'SolarForecasts') {
                 continue;
             }
             $editor = $element['form'];
             foreach ($editor as &$item) {
-                if (($item['name'] ?? '') === 'MeteoblueSettings') {
-                    $item['visible'] = $provider === 'meteoblue';
-                    foreach ($item['items'] as &$field) {
-                        if (in_array($field['name'] ?? '', ['Latitude', 'Longitude'], true)) {
-                            $field['visible'] = $locationSource === 'manual';
-                        }
+                $name = $item['name'] ?? '';
+                if (isset($fields[$name])) {
+                    $item['visible'] = $fields[$name];
+                    if ($name === 'SymconForecastLocation' && $item['visible']) {
+                        $item['caption'] = $this->forecastLocationCaption();
                     }
-                    unset($field);
-                } elseif (($item['name'] ?? '') === 'SolcastSettings') {
-                    $item['visible'] = $provider === 'solcast';
                 }
             }
             unset($item);
             return json_encode($editor, JSON_THROW_ON_ERROR);
         }
         return '[]';
+    }
+
+    private function forecastFormVisibility(string $provider, string $locationSource): array
+    {
+        $meteoblue = $provider === 'meteoblue';
+        $manual = $meteoblue && $locationSource === 'manual';
+        return [
+            'Site' => $provider === 'solcast',
+            'LocationSource' => $meteoblue,
+            'SymconForecastLocation' => $meteoblue && !$manual,
+            'Latitude' => $manual,
+            'Longitude' => $manual,
+        ] + array_fill_keys(['Altitude', 'Capacity', 'Tilt', 'Facing', 'Efficiency', 'Tracker', 'Field', 'Unit'], $meteoblue);
+    }
+
+    private function forecastLocationCaption(): string
+    {
+        $location = ForecastSources::symconLocation();
+        if ($location === null) {
+            return 'In Symcon unter Kern-Instanzen → Standort sind keine gültigen Koordinaten hinterlegt.';
+        }
+        return 'Breitengrad ' . number_format($location['latitude'], 6, ',', '') . '° · Längengrad '
+            . number_format($location['longitude'], 6, ',', '') . '°';
     }
 
     public function UpdateBatteryFields(string $mode): void
