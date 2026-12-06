@@ -18,7 +18,7 @@ Der Energie Manager liefert die zugeordneten PV-Leistungen, Netzwerte im relativ
 
 **PV-Anlagen aus dem Energie Manager übernehmen** übernimmt die Messwerte in die bearbeitbare Anlagenliste und lässt bestehende Zuordnungen bestehen. Neue Zeilen liefern zunächst Messwerte. Unter **PV-Anlagen** lassen sich GoodWe- und Hoymiles-OpenDTU-Instanzen auch manuell auswählen. Die zugehörige Leistung wird automatisch gefunden. Eine explizit gewählte numerische Leistungsvariable mit Einheit **W** oder **kW** hat Vorrang. Die Kachel zeigt die aktuelle Gesamtleistung als Zahl und den Sechs-Stunden-Verlauf im Diagramm **Solarleistung · kW**. Die Messwerte liegen im Fünf-Minuten-Raster. Das Diagramm unter **Netzanschluss** zeigt den Verlauf der Nettoleistung wahlweise für 30 Minuten oder sechs Stunden. Negative Werte stehen für Netzbezug, positive für Einspeisung. Der aktuelle Messwert, Bezugstarif und manuelle Test stehen im selben Bereich.
 
-Wird im Dialog eine bekannte Instanz ausgewählt, trägt das Modul Leistungsvariable, Einheit und Stellvariable ein und wählt **Geräteautomatik**. Die erkannten Variablen stehen mit Objekt-ID und Ident im Dialog. Pro Anlage nur die Abregelungsgrenze eintragen.
+Bei einer bekannten Instanz ordnet das Modul die Leistungs- und Stellvariablen automatisch zu. Sobald eine Abregelungsgrenze gespeichert ist, steht die Anlage für die Steuerung bereit. Die erkannten Variablen stehen mit Objekt-ID und Ident im Dialog. Die Freigabe der Automatik erfolgt über den Schalter in der Kachel.
 
 Weitere Wechselrichter- oder Energiemanager-Module lassen sich als Symcon-Instanz auswählen. Deren Leistungs- und Aktionsvariablen werden in der jeweiligen Anlagenzeile manuell zugeordnet.
 

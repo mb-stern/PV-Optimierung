@@ -49,6 +49,24 @@ final class PlantBindings
         return $settings + ['variables' => $variables, 'goodWe' => $module === self::GOODWE];
     }
 
+    public static function controlMode(array $row, ?array $native): string
+    {
+        $mode = $row['Mode'] ?? 'monitor';
+        if (in_array($mode, ['native', 'binary', 'limit'], true)) {
+            return $mode;
+        }
+        $value = $row['Restricted'] ?? null;
+        if ($mode !== 'monitor' || $native === null || !is_numeric($value)) {
+            return 'monitor';
+        }
+        $limit = (float) $value;
+        // Older measurement-only rows stored zero as a placeholder next to the unused normal limit.
+        if (!is_finite($limit) || $limit < 0 || ($limit === 0.0 && array_key_exists('Normal', $row))) {
+            return 'monitor';
+        }
+        return 'native';
+    }
+
     public static function resolve(string $configuration, int $owner): array
     {
         $plants = [];
@@ -65,7 +83,7 @@ final class PlantBindings
             }
             $hasInstance = $instance > 0 && $instance !== $owner && IPS_InstanceExists($instance);
             $native = $hasInstance ? self::native($instance) : null;
-            $mode = $row['Mode'] ?? 'monitor';
+            $mode = self::controlMode($row, $native);
             $unit = ($row['Unit'] ?? 'w') === 'kw' ? 'kw' : 'w';
             $guard = null;
             $maximum = null;
@@ -101,7 +119,7 @@ final class PlantBindings
                 'guard' => $guard,
                 'maximum' => $maximum,
                 'limitUnit' => $limitUnit,
-                'restricted' => (float) ($row['Restricted'] ?? -1),
+                'restricted' => is_numeric($row['Restricted'] ?? null) ? (float) $row['Restricted'] : -1.0,
             ];
         }
         return $plants;

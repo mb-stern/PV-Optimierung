@@ -833,7 +833,6 @@ class PVOptimierung extends IPSModule
             'Instance' => 'PVOPT_SelectPlantInstance($id, (int) $Instance, $Mode);',
             'Mode' => 'PVOPT_UpdatePlantForm($id, (int) $Instance, $Mode, (int) $Power, (bool) $PowerAuto);',
             'Power' => 'PVOPT_SelectPlantPower($id, (int) $Instance, $Mode, (int) $Power);',
-            'Restricted' => 'PVOPT_SelectNativePlantBinding($id, (int) $Instance, (int) $Power, (bool) $PowerAuto, $Mode);',
         ];
         $editor = [];
         foreach ($this->formFields($form['elements']) as $element) {
@@ -948,8 +947,8 @@ class PVOptimierung extends IPSModule
     {
         foreach ($rows as &$row) {
             $native = PlantBindings::native((int) ($row['Instance'] ?? 0));
-            $mode = $row['Mode'] ?? 'monitor';
-            $restricted = (float) ($row['Restricted'] ?? -1);
+            $mode = PlantBindings::controlMode($row, $native);
+            $restricted = is_numeric($row['Restricted'] ?? null) ? (float) $row['Restricted'] : -1.0;
             $row['PlantCurtailmentLimit'] = in_array($mode, ['native', 'limit'], true) && $restricted >= 0
                 ? (string) $restricted . ($mode === 'native' ? $native['limitUnit'] ?? '' : '') : '—';
             if (in_array($mode, ['binary', 'limit'], true)) {
@@ -1380,7 +1379,7 @@ class PVOptimierung extends IPSModule
             IPS_Sleep(100);
         }
         foreach ($pending as $probe) {
-            $results[$probe['result']][] = $probe['label'] . ' · Gesendet, frische Rückmeldung fehlt';
+            $results[$probe['result']][] = $probe['label'] . ' · Stellbefehl angenommen, keine neue Rückmeldung in 2,5 s';
         }
         $lines = ['Gerätetest mit gespeicherter Konfiguration'];
         foreach ($devices as $index => $device) {
