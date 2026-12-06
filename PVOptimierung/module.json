@@ -1,0 +1,14 @@
+{
+    "id": "{43482D0B-7E34-49A4-BDDF-560F5803E44A}",
+    "name": "PVOptimierung",
+    "type": 3,
+    "vendor": "",
+    "aliases": [
+        "PV-Optimierung"
+    ],
+    "url": "https://github.com/mb-stern/PV-Optimierung",
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "PVOPT"
+}

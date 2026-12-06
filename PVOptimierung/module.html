@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+    :root {
+        color-scheme: light dark;
+        font: 14px system-ui, sans-serif;
+        --background: #f4f6f0;
+        --surface: #fff;
+        --line: #d9e0d6;
+        --ink: #18291e;
+        --muted: #536b5d;
+        --solar: #137452;
+        --forecast: #ad5b08;
+        --price: #4654ac;
+    }
+    @media (prefers-color-scheme: dark) {
+        :root {
+            --background: #16211b;
+            --surface: #1d2b23;
+            --line: #34473c;
+            --ink: #f0f5eb;
+            --muted: #b1c4b8;
+            --solar: #69ddb2;
+            --forecast: #ffbb64;
+            --price: #adb8ff;
+        }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--ink); }
+    main { max-width: 1240px; margin: auto; padding: clamp(12px, 3vw, 30px); }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap; }
+    h1 { font-size: clamp(22px, 5vw, 32px); letter-spacing: -.04em; margin: 0; }
+    h2 { font-size: 15px; margin: 0; }
+    header p, .detail, .legend, .empty, footer { color: var(--muted); }
+    header p { margin: 0; }
+    .control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+    .control button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+    .control button[aria-checked="true"] { border-color: var(--solar); }
+    .control button:focus-visible { outline: 2px solid var(--solar); outline-offset: 2px; }
+    .control button:not(:disabled) { cursor: pointer; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; margin: 16px 0; }
+    .metric, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .metric { padding: 14px; }
+    .metric output { display: block; font-size: clamp(20px, 3.3vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 4px 0; }
+    .detail { font-size: 12px; }
+    .panel { margin-top: 10px; padding: clamp(10px, 2vw, 16px); }
+    .plants { list-style: none; margin: 8px 0 0; padding: 0; }
+    .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+    .plants li .detail { grid-column: 1 / -1; }
+    .plants output { font-variant-numeric: tabular-nums; }
+    .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
+    .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
+    .legend .predicted::before { border-top: 2px dashed var(--forecast); }
+    canvas { width: 100%; height: clamp(146px, 23vw, 204px); display: block; margin-top: 6px; }
+    #dailyCanvas { height: 140px; }
+    .empty { padding: 18px 0 8px; margin: 0; }
+    .readout { font-variant-numeric: tabular-nums; }
+    footer { display: grid; gap: 4px; margin: 12px 2px 0; font-size: 12px; }
+    [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+    <header><h1>PV-Optimierung</h1><p id="status" aria-live="polite"></p></header>
+    <div class="control">
+        <button id="controlSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="controlLabel" disabled>
+            <span id="controlLabel">Automatische Regelung für alle Anlagen</span> · <strong id="controlValue" aria-hidden="true">—</strong>
+        </button>
+        <span id="controlFeedback" class="detail" role="status"></span>
+    </div>
+    <div class="metrics">
+        <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
+        <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
+        <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
+    </div>
+    <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
+        <h2 id="plantsTitle">PV-Anlagen</h2>
+        <ul id="plants" class="plants"></ul>
+    </section>
+    <section class="panel" aria-labelledby="solarTitle">
+        <div class="heading">
+            <h2 id="solarTitle">Solarleistung</h2>
+            <div class="legend"><span>Gemessen</span><span class="predicted" id="forecastLegend">Solcast-Prognose</span></div>
+        </div>
+        <canvas id="solarCanvas" role="img" aria-label="Zeitverlauf der gemessenen und prognostizierten Solarleistung in Kilowatt"></canvas>
+        <p id="solarEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Solarleistung vor.</p>
+    </section>
+    <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
+        <div class="heading"><h2 id="dailyTitle">Meteoblue-Tagesprognose</h2><span class="detail readout" id="dailyReadout"></span></div>
+        <canvas id="dailyCanvas" role="img" aria-label="Prognostizierter Solarertrag je Tag in Kilowattstunden"></canvas>
+        <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
+    </section>
+    <section class="panel" aria-labelledby="priceTitle">
+        <div class="heading"><h2 id="priceTitle">Vergütungsverlauf</h2><span class="detail readout" id="priceReadout"></span></div>
+        <canvas id="priceCanvas" role="img" aria-label="Vergütung pro Kilowattstunde nach Handelsintervall"></canvas>
+        <p id="priceEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Vergütung vor.</p>
+    </section>
+    <footer>
+        <div id="quota"></div>
+        <div id="marketError" hidden></div>
+        <div id="forecastError" hidden></div>
+    </footer>
+</main>
+<script>
+    let state = {};
+    let requestedControl = null;
+    let controlTimeout;
+    const get = id => document.getElementById(id);
+    const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
+    const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
+    const palette = name => getComputedStyle(document.body).getPropertyValue('--' + name).trim();
+    const clock = (time, options) => new Intl.DateTimeFormat('de-CH', {timeZone: state.zone || 'UTC', ...options}).format(time * 1000);
+    const hour = time => clock(time, {hour: '2-digit', minute: '2-digit'});
+    const date = time => clock(time, {day: '2-digit', month: '2-digit'});
+
+    function handleMessage(message) {
+        let next;
+        try {
+            next = typeof message === 'string' ? JSON.parse(message) : message;
+        } catch {
+            return;
+        }
+        if (!next || typeof next !== 'object') return;
+        state = next;
+        if (requestedControl !== null && state.automaticControl === requestedControl) {
+            clearTimeout(controlTimeout);
+            requestedControl = null;
+            get('controlFeedback').textContent = '';
+        }
+        updateControlSwitch();
+        get('power').textContent = display(state.power, 'kW', 2);
+        const plants = Array.isArray(state.plants) ? state.plants : [];
+        get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
+            : Number.isFinite(state.power) ? 'Summe der PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
+        get('plantsPanel').hidden = plants.length === 0;
+        get('plants').replaceChildren(...plants.map(plant => {
+            const row = document.createElement('li');
+            const name = document.createElement('span');
+            const power = document.createElement('output');
+            const status = document.createElement('span');
+            name.textContent = plant.name;
+            power.textContent = display(plant.power, 'kW', 2);
+            status.className = 'detail';
+            status.textContent = plant.mode !== 'monitor' && state.automaticControl === false ? 'Automatik aus'
+                : plant.status === 'Automatik aus' && state.automaticControl === true ? 'Nächste Prüfung ausstehend' : plant.status;
+            row.append(name, power, status);
+            return row;
+        }));
+        get('compensation').textContent = display(state.compensation, (state.currency || 'EUR') + '/kWh', 5);
+        get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2);
+        get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
+        get('status').textContent = state.status || 'Daten werden vorbereitet';
+        get('source').textContent = ({solcast: 'Solcast', meteoblue: 'Meteoblue'})[state.source] || 'Keine Prognosequelle';
+        get('dailyPanel').hidden = state.source !== 'meteoblue';
+        get('forecastLegend').hidden = state.source !== 'solcast';
+        get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC): ' + state.quota.used + ' / ' + state.quota.limit : '';
+        for (const id of ['marketError', 'forecastError']) {
+            get(id).textContent = state[id] || '';
+            get(id).hidden = !state[id];
+        }
+        draw();
+    }
+
+    function updateControlSwitch() {
+        const active = state.automaticControl;
+        const known = typeof active === 'boolean';
+        const button = get('controlSwitch');
+        button.setAttribute('aria-checked', String(active === true));
+        button.disabled = !known || requestedControl !== null || typeof requestAction !== 'function';
+        get('controlValue').textContent = !known ? '—' : active ? 'Ein' : 'Aus';
+    }
+
+    get('controlSwitch').addEventListener('click', () => {
+        requestedControl = !state.automaticControl;
+        get('controlFeedback').textContent = 'Wird geändert …';
+        updateControlSwitch();
+        controlTimeout = setTimeout(() => {
+            requestedControl = null;
+            get('controlFeedback').textContent = 'Keine Rückmeldung von Symcon.';
+            updateControlSwitch();
+        }, 10000);
+        requestAction('SetAutomaticControl', requestedControl);
+    });
+
+    function view(id, available) {
+        const canvas = get(id + 'Canvas');
+        canvas.hidden = !available;
+        get(id + 'Empty').hidden = available;
+        if (!available || canvas.clientWidth === 0) return null;
+        const width = canvas.clientWidth;
+        const height = canvas.clientHeight;
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        const ctx = canvas.getContext('2d');
+        ctx.scale(ratio, ratio);
+        ctx.font = '11px system-ui';
+        ctx.lineWidth = 1;
+        return {canvas, ctx, left: 54, right: width - 10, top: 15, bottom: height - 28};
+    }
+
+    function frame(viewport, values, from, to, unit, label, ticks = []) {
+        const {ctx, left, right, top, bottom} = viewport;
+        const min = Math.min(0, ...values);
+        const max = Math.max(...values, min + (unit === 'kW' || unit === 'kWh' ? 1 : .001));
+        const x = time => left + (time - from) / (to - from) * (right - left);
+        const y = value => bottom - (value - min) / (max - min) * (bottom - top);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i <= 4; i++) {
+            const value = min + i * (max - min) / 4;
+            ctx.strokeStyle = palette('line');
+            ctx.beginPath();
+            ctx.moveTo(left, y(value));
+            ctx.lineTo(right, y(value));
+            ctx.stroke();
+            ctx.fillStyle = palette('muted');
+            ctx.fillText(number(value, unit === 'kW' || unit === 'kWh' ? 1 : 4), left - 6, y(value));
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        if (ticks.length === 0) {
+            const count = Math.max(2, Math.floor((right - left) / 90));
+            ticks = Array.from({length: count + 1}, (_, i) => from + (to - from) * i / count);
+        }
+        for (const time of ticks) {
+            const position = Math.max(left + 15, Math.min(right - 15, x(time)));
+            ctx.fillText(label(time), position, bottom + 7);
+        }
+        return {x, y};
+    }
+
+    function marker(ctx, x, top, bottom) {
+        ctx.strokeStyle = palette('muted');
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    function steps(ctx, rows, coordinates, from, to, color, dashed = false) {
+        ctx.strokeStyle = palette(color);
+        ctx.lineWidth = 2;
+        ctx.setLineDash(dashed ? [5, 4] : []);
+        ctx.beginPath();
+        let previousEnd;
+        for (const row of rows) {
+            const start = Math.max(row.start, from);
+            const end = Math.min(row.end, to);
+            const y = coordinates.y(row.value);
+            if (previousEnd === start) ctx.lineTo(coordinates.x(start), y);
+            else ctx.moveTo(coordinates.x(start), y);
+            ctx.lineTo(coordinates.x(end), y);
+            previousEnd = end;
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    function readout(viewport, rows, from, to, output, unit, fallback, digits, formatter = hour) {
+        const {canvas, left, right} = viewport;
+        get(output).textContent = fallback;
+        canvas.onpointermove = event => {
+            const position = event.clientX - canvas.getBoundingClientRect().left;
+            const time = from + (position - left) / (right - left) * (to - from);
+            const row = rows.find(item => item.start <= time && time < item.end);
+            get(output).textContent = row ? formatter(row.start) + ' · ' + display(row.value, unit, digits) : fallback;
+        };
+        canvas.onpointerleave = () => { get(output).textContent = fallback; };
+    }
+
+    function draw() {
+        const now = state.now || Date.now() / 1000;
+        const solarFrom = Math.floor((now - 8 * 3600) / 3600) * 3600;
+        const solarTo = solarFrom + (state.source === 'solcast' ? 26 : 9) * 3600;
+        const actual = (state.actual || []).filter(point => point.time >= solarFrom && point.time < solarTo);
+        const predicted = state.source === 'solcast'
+            ? (state.forecast || []).filter(row => row.end > now && row.start < solarTo)
+            : [];
+        const solar = view('solar', actual.length + predicted.length > 0);
+        if (solar) {
+            const {ctx, top, bottom} = solar;
+            const chart = frame(solar, [...actual, ...predicted].map(row => row.value), solarFrom, solarTo, 'kW', hour);
+            marker(ctx, chart.x(now), top, bottom);
+            steps(ctx, predicted, chart, now, solarTo, 'forecast', true);
+            ctx.strokeStyle = ctx.fillStyle = palette('solar');
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            actual.forEach((point, index) => {
+                const x = chart.x(point.time);
+                const y = chart.y(point.value);
+                if (index === 0 || point.time - actual[index - 1].time > 600) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+            for (const point of actual) {
+                ctx.beginPath();
+                ctx.arc(chart.x(point.time), chart.y(point.value), 1.5, 0, 2 * Math.PI);
+                ctx.fill();
+            }
+        }
+
+        if (state.source === 'meteoblue') {
+            const rows = (state.forecast || []).filter(row => row.end > now).slice(0, 5);
+            const daily = view('daily', rows.length > 0);
+            if (daily) {
+                const from = rows[0].start;
+                const to = rows.at(-1).end;
+                const unit = 'kWh';
+                const chart = frame(daily, rows.map(row => row.value), from, to, unit, date, rows.map(row => (row.start + row.end) / 2));
+                daily.ctx.fillStyle = palette('forecast');
+                for (const row of rows) {
+                    const start = chart.x(row.start);
+                    const end = chart.x(row.end);
+                    const bar = Math.min((end - start) * .68, 70);
+                    const y = chart.y(row.value);
+                    daily.ctx.fillRect((start + end - bar) / 2, y, bar, Math.max(1, chart.y(0) - y));
+                }
+                readout(daily, rows, from, to, 'dailyReadout', unit, unit, 1, date);
+            }
+        }
+
+        const rows = state.prices || [];
+        const price = view('price', rows.length > 0);
+        if (price) {
+            const from = Math.floor((now - 2 * 3600) / 3600) * 3600;
+            const to = from + 33 * 3600;
+            const unit = (state.currency || 'EUR') + '/kWh';
+            const chart = frame(price, rows.map(row => row.value), from, to, unit, time => date(time) + ' ' + hour(time));
+            marker(price.ctx, chart.x(now), price.top, price.bottom);
+            steps(price.ctx, rows, chart, from, to, 'price');
+            readout(price, rows, from, to, 'priceReadout', unit, unit, 5);
+        }
+    }
+
+    handleMessage(__PV_INITIAL_DATA__);
+    let pending;
+    new ResizeObserver(() => {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(draw);
+    }).observe(document.querySelector('main'));
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+</script>
+</body>
+</html>

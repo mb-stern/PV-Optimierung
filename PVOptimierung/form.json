@@ -1,0 +1,473 @@
+{
+    "elements": [
+        {
+            "type": "ExpansionPanel",
+            "name": "MarketSettings",
+            "caption": "Strommarkt und Vergütung",
+            "items": [
+                {
+                    "type": "Select",
+                    "name": "PriceSource",
+                    "caption": "Preisquelle",
+                    "options": [
+                        {
+                            "value": "entsoe",
+                            "caption": "EPEX Spot über ENTSO-E"
+                        }
+                    ]
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "EntsoeToken",
+                    "caption": "ENTSO-E Security Token"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "MarketArea",
+                    "caption": "Gebotszone (EIC, z. B. 10YCH-SWISSGRIDZ für CH)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TimeZone",
+                    "caption": "Zeitzone (IANA, z. B. Europe/Zurich)"
+                },
+                {
+                    "type": "Select",
+                    "name": "Currency",
+                    "caption": "Vergütungswährung",
+                    "options": [
+                        {
+                            "value": "EUR",
+                            "caption": "EUR"
+                        },
+                        {
+                            "value": "CHF",
+                            "caption": "CHF"
+                        },
+                        {
+                            "value": "GBP",
+                            "caption": "GBP"
+                        },
+                        {
+                            "value": "USD",
+                            "caption": "USD"
+                        },
+                        {
+                            "value": "DKK",
+                            "caption": "DKK"
+                        },
+                        {
+                            "value": "NOK",
+                            "caption": "NOK"
+                        },
+                        {
+                            "value": "SEK",
+                            "caption": "SEK"
+                        },
+                        {
+                            "value": "PLN",
+                            "caption": "PLN"
+                        },
+                        {
+                            "value": "CZK",
+                            "caption": "CZK"
+                        },
+                        {
+                            "value": "HUF",
+                            "caption": "HUF"
+                        }
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ExchangeRate",
+                    "caption": "Wechselkurs je 1 EUR (nur für Fremdwährungen)",
+                    "digits": 6,
+                    "minimum": 0
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "PriceFactor",
+                    "caption": "Anteil am umgerechneten Börsenpreis",
+                    "digits": 2,
+                    "suffix": "% ",
+                    "minimum": 0
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "PriceFee",
+                    "caption": "Abzug in Vergütungswährung pro kWh",
+                    "digits": 5
+                }
+            ]
+        },
+        {
+            "type": "Select",
+            "name": "ForecastSource",
+            "caption": "Solarprognose",
+            "options": [
+                {
+                    "value": "none",
+                    "caption": "Keine"
+                },
+                {
+                    "value": "meteoblue",
+                    "caption": "Meteoblue PV Pro Day"
+                },
+                {
+                    "value": "solcast",
+                    "caption": "Solcast Rooftop"
+                }
+            ],
+            "onChange": "PVOPT_UpdateForecastFields($id, $ForecastSource);"
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "MeteoblueSettings",
+            "caption": "Meteoblue",
+            "items": [
+                {
+                    "type": "PasswordTextBox",
+                    "name": "MeteoblueToken",
+                    "caption": "Meteoblue API Key"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "MeteoblueLimit",
+                    "caption": "Maximale Abrufe pro UTC-Tag",
+                    "digits": 0,
+                    "minimum": 1,
+                    "maximum": 1440
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Latitude",
+                    "caption": "Breitengrad",
+                    "digits": 6,
+                    "minimum": -90,
+                    "maximum": 90
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Longitude",
+                    "caption": "Längengrad",
+                    "digits": 6,
+                    "minimum": -180,
+                    "maximum": 180
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Altitude",
+                    "caption": "Höhe über Meer",
+                    "digits": 0,
+                    "suffix": " m"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Capacity",
+                    "caption": "Installierte PV-Leistung",
+                    "digits": 2,
+                    "suffix": " kWp",
+                    "minimum": 0
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Tilt",
+                    "caption": "Neigung",
+                    "digits": 1,
+                    "suffix": " °",
+                    "minimum": 0,
+                    "maximum": 90
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Facing",
+                    "caption": "Ausrichtung (0° Süd, +90° West)",
+                    "digits": 1,
+                    "suffix": " °",
+                    "minimum": -180,
+                    "maximum": 180
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Efficiency",
+                    "caption": "Wirkungsgrad",
+                    "digits": 3,
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                {
+                    "type": "Select",
+                    "name": "Tracker",
+                    "caption": "Tracker",
+                    "options": [
+                        {
+                            "value": 0,
+                            "caption": "Keiner"
+                        },
+                        {
+                            "value": 1,
+                            "caption": "Einachsig"
+                        },
+                        {
+                            "value": 2,
+                            "caption": "Zweiachsig"
+                        }
+                    ]
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "MeteoblueField",
+                    "caption": "Ertragsfeld unter data_day (leer = automatisch)"
+                },
+                {
+                    "type": "Select",
+                    "name": "MeteoblueUnit",
+                    "caption": "Einheit des Ertragsfeldes",
+                    "options": [
+                        {
+                            "value": "auto",
+                            "caption": "Aus Antwort lesen"
+                        },
+                        {
+                            "value": "kwh",
+                            "caption": "kWh"
+                        },
+                        {
+                            "value": "wh",
+                            "caption": "Wh"
+                        },
+                        {
+                            "value": "mwh",
+                            "caption": "MWh"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "SolcastSettings",
+            "caption": "Solcast",
+            "items": [
+                {
+                    "type": "PasswordTextBox",
+                    "name": "SolcastToken",
+                    "caption": "Solcast API Key"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "SolcastSite",
+                    "caption": "Rooftop Resource ID"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "SolcastLimit",
+                    "caption": "Maximale Abrufe pro UTC-Tag",
+                    "digits": 0,
+                    "minimum": 1,
+                    "maximum": 1440
+                }
+            ]
+        },
+        {
+            "type": "List",
+            "name": "Plants",
+            "caption": "PV-Anlagen",
+            "rowCount": 5,
+            "add": true,
+            "delete": true,
+            "columns": [
+                {
+                    "name": "Instance",
+                    "caption": "Symcon-Instanz",
+                    "width": "220px",
+                    "add": 0,
+                    "save": true,
+                    "edit": {
+                        "type": "SelectInstance"
+                    }
+                },
+                {
+                    "name": "Mode",
+                    "caption": "Betriebsart",
+                    "width": "235px",
+                    "add": "monitor",
+                    "save": true,
+                    "edit": {
+                        "type": "Select",
+                        "options": [
+                            {
+                                "value": "monitor",
+                                "caption": "Nur anzeigen"
+                            },
+                            {
+                                "value": "native",
+                                "caption": "Automatik (GoodWe / Hoymiles OpenDTU)"
+                            },
+                            {
+                                "value": "binary",
+                                "caption": "Automatik (Boolean-Aktion)"
+                            },
+                            {
+                                "value": "limit",
+                                "caption": "Automatik (Grenzwert-Aktion)"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "name": "Power",
+                    "caption": "Leistungsvariable (optional bei GoodWe / OpenDTU)",
+                    "width": "265px",
+                    "add": 0,
+                    "save": true,
+                    "edit": {
+                        "type": "SelectVariable"
+                    }
+                },
+                {
+                    "name": "Unit",
+                    "caption": "Messeinheit",
+                    "width": "90px",
+                    "add": "w",
+                    "save": true,
+                    "edit": {
+                        "type": "Select",
+                        "options": [
+                            {
+                                "value": "w",
+                                "caption": "W"
+                            },
+                            {
+                                "value": "kw",
+                                "caption": "kW"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "name": "Target",
+                    "caption": "Aktionsvariable (benutzerdefiniert)",
+                    "width": "230px",
+                    "add": 0,
+                    "save": true,
+                    "edit": {
+                        "type": "SelectVariable"
+                    }
+                },
+                {
+                    "name": "Normal",
+                    "caption": "Normales Limit",
+                    "width": "130px",
+                    "add": 0,
+                    "save": true,
+                    "edit": {
+                        "type": "NumberSpinner",
+                        "digits": 2,
+                        "minimum": 0
+                    }
+                },
+                {
+                    "name": "Restricted",
+                    "caption": "Reduziertes Limit",
+                    "width": "130px",
+                    "add": 0,
+                    "save": true,
+                    "edit": {
+                        "type": "NumberSpinner",
+                        "digits": 2,
+                        "minimum": 0
+                    }
+                }
+            ],
+            "values": []
+        },
+        {
+            "type": "Label",
+            "caption": "GoodWe regelt bei aktiver Einspeisebegrenzung in ganzen Watt. Hoymiles OpenDTU regelt in ganzen Prozent. Das normale Limit muss grösser als das reduzierte Limit sein."
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "ControlSettings",
+            "caption": "Regelung",
+            "items": [
+                {
+                    "type": "NumberSpinner",
+                    "name": "MinimumPrice",
+                    "caption": "Einspeisefreigabe ab (Vergütungswährung/kWh)",
+                    "digits": 5
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseForecast",
+                    "caption": "Zusätzlich Mindestprognose für morgen prüfen"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "MinimumForecast",
+                    "caption": "Mindestprognose für morgen",
+                    "digits": 2,
+                    "suffix": " kWh",
+                    "minimum": 0
+                },
+                {
+                    "type": "Select",
+                    "name": "OnMissingData",
+                    "caption": "Bei fehlenden Regeldaten",
+                    "options": [
+                        {
+                            "value": "hold",
+                            "caption": "Letzten Zustand belassen"
+                        },
+                        {
+                            "value": "block",
+                            "caption": "Reduziertes Limit bzw. Sperre anfordern"
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Die Meldevariable Einspeiseempfehlung kann auch ohne automatische Schaltbefehle ausgewertet werden."
+                }
+            ]
+        }
+    ],
+    "actions": [
+        {
+            "type": "Button",
+            "caption": "Unterstützte Wechselrichter finden",
+            "link": false,
+            "onClick": "echo PVOPT_FindSupportedPlants($id);"
+        },
+        {
+            "type": "CheckBox",
+            "name": "AutomaticControlToggle",
+            "caption": "Automatische Regelung für alle Anlagen",
+            "onChange": "PVOPT_SetAutomaticControl($id, $AutomaticControlToggle);"
+        },
+        {
+            "type": "Button",
+            "onClick": "PVOPT_Refresh($id);",
+            "caption": "Daten jetzt aktualisieren"
+        },
+        {
+            "type": "Button",
+            "caption": "Test: normales Limit",
+            "link": false,
+            "onClick": "echo PVOPT_TestControl($id, 'normal');"
+        },
+        {
+            "type": "Button",
+            "caption": "Test: reduziertes Limit",
+            "link": false,
+            "onClick": "echo PVOPT_TestControl($id, 'restricted');"
+        },
+        {
+            "type": "Button",
+            "caption": "Test: fehlende Regeldaten",
+            "link": false,
+            "onClick": "echo PVOPT_TestControl($id, 'missing');"
+        }
+    ]
+}
