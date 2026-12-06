@@ -1618,7 +1618,7 @@ class PVOptimierung extends IPSModule
             $key = $source['key'];
             $state['forecastSources'][$key] ??= ['key' => $key];
             $cache = &$state['forecastSources'][$key];
-            [$attempted, $message] = $this->updateForecastProvider($state, $cache, $today->getTimezone(), $source, $manual, $test || !$fetched);
+            [$attempted, $message] = $this->updateForecastProvider($state, $cache, $today->getTimezone(), $source, $manual, $test, $test || !$fetched);
             $fetched = $fetched || $attempted;
             $messages[] = $source['label'] . ' · ' . $message;
             unset($cache);
@@ -1626,7 +1626,7 @@ class PVOptimierung extends IPSModule
         return $messages;
     }
 
-    private function updateForecastProvider(array &$state, array &$cache, DateTimeZone $zone, array $source, bool $manual, bool $allowed): array
+    private function updateForecastProvider(array &$state, array &$cache, DateTimeZone $zone, array $source, bool $manual, bool $test, bool $allowed): array
     {
         $issue = ForecastSources::credentialIssue($source);
         if ($issue !== '') {
@@ -1635,13 +1635,13 @@ class PVOptimierung extends IPSModule
         }
         $now = time();
         $daylight = null;
-        if ($source['daylight']) {
+        if (!$test && $source['daylight']) {
             $localTime = (new DateTimeImmutable('@' . $now))->setTimezone($zone);
             $daylight = ForecastSources::daylightWindow($localTime, ForecastSources::symconLocation(true));
             if ($daylight === null || $now < $daylight['start'] || $now >= $daylight['end']) {
                 return [false, 'Abruf nur bei Tageslicht gemäss Symcon-Standort.'];
             }
-        } elseif (!$manual) {
+        } elseif (!$test && !$manual) {
             if ($source['schedule'] === null) {
                 return [false, 'Abrufzeit im Format HH:MM eintragen.'];
             }
@@ -1662,7 +1662,7 @@ class PVOptimierung extends IPSModule
             default => ForecastSources::intervalSeconds($source),
         };
         $attempt = $cache['attempt'] ?? $cache['updated'] ?? 0;
-        if ($usage['count'] >= $source['limit'] || $now - $attempt < $delay || !$allowed) {
+        if ($usage['count'] >= $source['limit'] || (!$test && $now - $attempt < $delay) || !$allowed) {
             $message = $usage['count'] >= $source['limit'] ? 'Tageslimit erreicht.' : 'Abruf wartet auf das nächste Intervall.';
             if (!empty($cache['error'])) {
                 $message .= ' Letzter Abruf · ' . $cache['error'];
