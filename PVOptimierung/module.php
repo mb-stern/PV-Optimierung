@@ -1705,9 +1705,13 @@ class PVOptimierung extends IPSModule
             $forecastLabel .= ' · korrigiert';
         }
         $power = $this->measure($state, $plants, $now);
+        $batteryHistory = $this->batteryHistory($state, $energy['battery'], $now);
         $decision = $this->recommendation($compensation);
         $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $integration = $this->coordinateEnergy($state, $energy, $graphPrices, $compensation, $now, $energyOptions);
+        if ($batteryHistory !== null) {
+            $batteryHistory['status'] = $integration['batteryStatus'];
+        }
         $peakHint = $this->peakHint($graphPrices, $energyOptions, $today->getTimezone(), $now);
         $projectedProfit = $this->batteryArbitrageReady($energy) && $graphPrices !== []
             ? EnergyPlan::projectedStorageProfit($energy, $graphPrices, $energyOptions, $peakHint, $now) : null;
@@ -1748,7 +1752,7 @@ class PVOptimierung extends IPSModule
         $this->SetValue('RecommendationValid', $decision !== null);
         $details = array_map(static fn(array $plant): string => $plant['name'] . ' · ' . $plant['status'], $plantReadings);
         $this->SetValue('ControlStatus', implode("\n", [$status, ...$details]));
-        $this->SetValue('IntegrationStatus', implode("\n", $integration['status']));
+        $this->SetValue('IntegrationStatus', implode("\n", [$integration['batteryStatus'], ...$integration['status']]));
         $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
         $marketData = json_encode($purchasePrices, JSON_THROW_ON_ERROR);
         if ($marketData !== $this->GetValue('PurchaseMarketData')) {
@@ -1781,6 +1785,7 @@ class PVOptimierung extends IPSModule
             'peakHint' => $peakHint['text'] ?? null,
             'projectedStorageProfit' => $projectedProfit,
             'actual' => array_values($state['samples'] ?? []),
+            'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
@@ -2208,7 +2213,10 @@ class PVOptimierung extends IPSModule
             $cost = [];
         }
         $state['recentBatteryCharge'] = $cost;
-        $status = [$batteryStatus . ($actionStatus === '' ? '' : ' · ' . $actionStatus)];
+        if ($actionStatus !== '') {
+            $batteryStatus .= ' · ' . $actionStatus;
+        }
+        $status = [];
 
         $selection = $this->selectedLoads($energy);
         $owned = $state['managedLoads'] ?? [];
@@ -2282,7 +2290,7 @@ class PVOptimierung extends IPSModule
                 $status[] = $load['name'] . ' · ' . round($load['power']) . ' W';
             }
         }
-        return ['status' => $status, 'surplusChanging' => $surplusChanging];
+        return ['status' => $status, 'batteryStatus' => $batteryStatus, 'surplusChanging' => $surplusChanging];
     }
 
     private function applyBatteryPlan(array &$state, array $energy, int $watts, int $now): string
@@ -2480,7 +2488,7 @@ class PVOptimierung extends IPSModule
             $power = $complete ? array_sum($readings) : null;
             $samplesBySource = [];
             foreach ($readings as $source => $reading) {
-                $samplesBySource[$source] = $this->recordPower(
+                $samplesBySource[$source] = $this->recordSample(
                     $state['plantSamples'][$source] ?? [],
                     $reading,
                     $slot,
@@ -2493,15 +2501,30 @@ class PVOptimierung extends IPSModule
             $state['measurement'] = $key;
             $state['samples'] = [];
         }
-        $state['samples'] = $this->recordPower($state['samples'], $power, $slot, $now - 18 * 3600);
+        $state['samples'] = $this->recordSample($state['samples'], $power, $slot, $now - 18 * 3600);
         return $power;
     }
 
-    private function recordPower(array $samples, ?float $power, int $slot, int $cutoff): array
+    private function batteryHistory(array &$state, ?array $battery, int $now): ?array
+    {
+        if ($battery === null || $battery['levelVariable'] <= 0) {
+            return null;
+        }
+        $source = $battery['levelVariable'];
+        if (($state['batteryHistory']['source'] ?? null) !== $source) {
+            $state['batteryHistory'] = ['source' => $source, 'samples' => []];
+        }
+        $slot = intdiv($now, 300) * 300;
+        $samples = $this->recordSample($state['batteryHistory']['samples'], $battery['soc'], $slot, $now - 6 * 3600);
+        $state['batteryHistory']['samples'] = $samples;
+        return ['level' => $battery['soc'], 'samples' => array_values($samples)];
+    }
+
+    private function recordSample(array $samples, ?float $value, int $slot, int $cutoff): array
     {
         $samples = array_filter($samples, static fn(array $row): bool => $row['time'] > $cutoff);
-        if ($power !== null && !isset($samples[$slot])) {
-            $samples[$slot] = ['time' => $slot, 'value' => $power];
+        if ($value !== null && !isset($samples[$slot])) {
+            $samples[$slot] = ['time' => $slot, 'value' => $value];
         }
         return $samples;
     }

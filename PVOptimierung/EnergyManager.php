@@ -47,6 +47,7 @@ final class EnergyManager
             $batteries[$key] = [
                 'key' => $key,
                 'instance' => $device,
+                'levelVariable' => $level,
                 'name' => $row['Name'] ?? 'Speicher',
                 'direct' => ($batteries[$key]['direct'] ?? false) || (bool) ($row['Active'] ?? false),
                 'capacity' => (float) ($row['Capacity'] ?? 0),

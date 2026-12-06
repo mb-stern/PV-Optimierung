@@ -69,7 +69,10 @@
     #dailyReadout { margin: 2px 0 0; }
     .empty { padding: 18px 0 8px; margin: 0; }
     .readout { font-variant-numeric: tabular-nums; }
-    footer { display: grid; gap: 4px; margin: 6px 2px 0; font-size: 12px; }
+    .chart-notes { display: grid; gap: 3px; margin-top: 5px; }
+    .chart-notes p { margin: 0; }
+    .chart-notes:not(:has(> :not([hidden]))) { display: none; }
+    #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     @media (max-width: 600px) {
         main { padding: 8px; overflow-wrap: anywhere; }
         header .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
@@ -88,7 +91,7 @@
     @media (min-width: 760px) {
         .dashboard-charts, .dashboard-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         canvas { height: clamp(104px, 18vh, 184px); }
-        #plantsPanel canvas { height: clamp(96px, 15vh, 156px); }
+        #plantsPanel canvas, #batteryHistoryPanel canvas { height: clamp(96px, 15vh, 156px); }
     }
     @media (min-width: 1120px) {
         .dashboard:has(.dashboard-info > .panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(205px, 19vw, 300px); }
@@ -116,7 +119,6 @@
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
         <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
         <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
-        <div id="storageProfitItem" class="metric" hidden><div>Prognostizierter Speicher-Mehrerlös</div><output id="storageProfit">—</output><div class="detail">Vorschau mit Bezugspreis</div></div>
     </div>
     <div class="dashboard">
       <div class="dashboard-charts">
@@ -130,6 +132,11 @@
             <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
             <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
             <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
+            <div class="chart-notes detail">
+                <p id="forecastSchedule" hidden></p>
+                <p id="quota" hidden></p>
+                <p id="forecastError" hidden></p>
+            </div>
         </section>
         <section class="panel" aria-labelledby="priceTitle">
             <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
@@ -140,17 +147,27 @@
             <p id="peakHint" class="detail" hidden></p>
             <canvas id="priceCanvas" role="img" aria-label="Preisverlauf nach Handelsintervall"></canvas>
             <p id="priceEmpty" class="empty" hidden>Für diese Ansicht liegen keine Preise vor.</p>
+            <p id="marketError" class="detail" hidden></p>
         </section>
         <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
-            <div class="heading"><h2 id="plantsTitle">PV-Anlagen</h2><span class="detail">Letzte 6 Stunden · kW</span></div>
+            <div class="heading"><h2 id="plantsTitle">Solarleistung · kW</h2><span class="detail">Letzte 6 Stunden</span></div>
             <canvas id="plantHistoryCanvas" role="img" aria-label="Verlauf der gemessenen PV-Leistung in Kilowatt"></canvas>
             <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
             <ul id="plants" class="plants"></ul>
         </section>
+        <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
+            <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
+            <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
+            <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
+            <div class="chart-notes detail">
+                <p id="batteryHistoryStatus" hidden></p>
+                <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös · <output id="storageProfit">—</output></p>
+            </div>
+        </section>
       </div>
       <aside class="dashboard-info" aria-label="Energie Manager und Batterie">
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
-            <h2 id="integrationTitle">Energie Manager</h2>
+            <h2 id="integrationTitle">Netzanschluss</h2>
             <dl class="battery-prices">
                 <div><dt>Netzbezug</dt><dd id="gridImport">—</dd></div>
                 <div><dt>Netzeinspeisung</dt><dd id="gridExport">—</dd></div>
@@ -175,12 +192,6 @@
         </section>
       </aside>
     </div>
-    <footer>
-        <div id="forecastSchedule" hidden></div>
-        <div id="quota"></div>
-        <div id="marketError" hidden></div>
-        <div id="forecastError" hidden></div>
-    </footer>
 </main>
 <script>
     let state = {};
@@ -248,6 +259,11 @@
         }
         get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
         get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
+        const batteryHistory = state.batteryHistory;
+        get('batteryHistoryPanel').hidden = !batteryHistory;
+        get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1);
+        get('batteryHistoryStatus').hidden = !batteryHistory?.status;
+        get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
         get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
         const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;
         get('batteryMaximumPrice').textContent = display(batteryMaximum, unit, 4);
@@ -277,7 +293,8 @@
         get('status').textContent = state.status || 'Daten werden vorbereitet';
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
         updateForecastControls();
-        get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC): ' + state.quota.used + ' / ' + state.quota.limit : '';
+        get('quota').hidden = !state.quota;
+        get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC) · ' + state.quota.used + ' / ' + state.quota.limit : '';
         get('forecastSchedule').textContent = (state.forecastSchedule || []).join(' · ');
         get('forecastSchedule').hidden = !get('forecastSchedule').textContent;
         for (const id of ['marketError', 'forecastError']) {
@@ -517,6 +534,14 @@
             const chart = frame(plantChart, plantValues, plantFrom, now, 'kW', hour);
             for (const series of plantHistory) {
                 measured(plantChart.ctx, series.points, chart, series.color, 300, series.dash);
+            }
+        }
+        if (state.batteryHistory) {
+            const points = state.batteryHistory.samples.filter(point => point.time >= plantFrom && point.time <= now);
+            const history = view('batteryHistory', points.length > 0);
+            if (history) {
+                const chart = frame(history, [100], plantFrom, now, '%', hour);
+                measured(history.ctx, points, chart, 'solar', 300);
             }
         }
 
