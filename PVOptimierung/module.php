@@ -359,7 +359,7 @@ class PVOptimierung extends IPSModule
         $lines = ['Simulation mit gespeicherten Einstellungen'];
         $lines[] = 'Bezug / Einspeisung · ' . ($energy['import'] === null ? 'fehlend' : round($energy['import']) . ' / ' . round($energy['export']) . ' W');
         $lines[] = 'Marktdaten · ' . ($energy['market'] > 0 ? '#' . $energy['market'] : 'keine Preisvariable');
-        if ($this->usesManagerPrices()) {
+        if ($this->usesManagerPrices($energy)) {
             try {
                 $rows = EnergyManager::prices($energy['market']);
                 $future = array_filter($rows, static fn(array $row): bool => $row['end'] > $now);
@@ -521,7 +521,7 @@ class PVOptimierung extends IPSModule
                 $state['forecast'] = ['error' => 'Ungültige Zeitzone.'];
             }
             $this->publish($state, $today, $energy);
-            if ($this->usesManagerPrices()) {
+            if ($this->usesManagerPrices($energy)) {
                 unset($state['market']);
             }
             $updated = json_encode($state, JSON_THROW_ON_ERROR);
@@ -535,7 +535,7 @@ class PVOptimierung extends IPSModule
 
     private function updateMarket(array &$state, DateTimeImmutable $today, bool $manual, array $energy): void
     {
-        if ($this->usesManagerPrices()) {
+        if ($this->usesManagerPrices($energy)) {
             try {
                 $state['market'] = ['rows' => EnergyManager::prices($energy['market'])];
             } catch (RuntimeException $error) {
@@ -864,9 +864,14 @@ class PVOptimierung extends IPSModule
         return 'PVOptimierung.' . $this->InstanceID;
     }
 
-    private function usesManagerPrices(): bool
+    private function usesManagerPrices(array $energy): bool
     {
-        return $this->ReadPropertyInteger('EnergyManagerInstance') > 0 && $this->ReadPropertyBoolean('UseEnergyManagerPrices');
+        if ($this->ReadPropertyInteger('EnergyManagerInstance') <= 0 || !$this->ReadPropertyBoolean('UseEnergyManagerPrices')) {
+            return false;
+        }
+        $market = $energy['market'];
+        // Continue using the direct source when the Energy Manager consumes our own price output.
+        return $market <= 0 || !IPS_VariableExists($market) || IPS_GetParent($market) !== $this->InstanceID;
     }
 
     private function forecastMeters(array $plants): array
