@@ -73,6 +73,13 @@
     .chart-notes p { margin: 0; }
     .chart-notes:not(:has(> :not([hidden]))) { display: none; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
+    .manual-test { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+    .manual-test summary { cursor: pointer; font-weight: 600; }
+    .manual-test label { display: block; margin-top: 8px; }
+    .manual-test input { width: 7em; max-width: 100%; padding: 4px; font: inherit; }
+    .manual-test p { margin: 5px 0 0; }
+    #gridHistoryDirection { margin: 4px 0 0; }
     @media (max-width: 600px) {
         main { padding: 8px; overflow-wrap: anywhere; }
         header .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
@@ -133,6 +140,7 @@
             <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
             <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
             <div class="chart-notes detail">
+                <p id="forecastHourlyNotice" hidden>Stundenwerte fehlen aktuell. Die Grafik zeigt Tageserträge.</p>
                 <p id="forecastSchedule" hidden></p>
                 <p id="quota" hidden></p>
                 <p id="forecastError" hidden></p>
@@ -161,6 +169,8 @@
             <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
             <div class="chart-notes detail">
                 <p id="batteryHistoryPlan" hidden></p>
+                <p id="batteryHistoryGoal" hidden></p>
+                <p id="batteryPriceThreshold" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
                 <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
             </div>
@@ -170,13 +180,41 @@
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Netzanschluss</h2>
             <dl class="battery-prices">
-                <div><dt>Netzbezug</dt><dd id="gridImport">—</dd></div>
-                <div><dt>Netzeinspeisung</dt><dd id="gridExport">—</dd></div>
+                <div><dt id="gridPowerLabel">Netzleistung</dt><dd id="gridPower">—</dd></div>
                 <div id="importLimitItem" hidden><dt>Bezugsgrenze</dt><dd id="importLimit">—</dd></div>
                 <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
             </dl>
             <p id="buyBreakdown" class="detail" hidden></p>
             <ul id="integrationStatus" class="energy-status"></ul>
+            <div class="control" role="group" aria-label="Zeitraum des Netzverlaufs">
+                <button id="gridHistory30" type="button" aria-pressed="false">30 Min.</button>
+                <button id="gridHistory360" type="button" aria-pressed="true">6 Std.</button>
+            </div>
+            <canvas id="gridHistoryCanvas" role="img" aria-label="Netzverlauf in Kilowatt. Negative Werte zeigen Netzbezug, positive Werte Einspeisung."></canvas>
+            <p id="gridHistoryEmpty" class="empty" hidden>Noch keine Netzmesswerte.</p>
+            <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
+            <details id="manualTest" class="manual-test" hidden>
+                <summary>Manueller Gerätetest</summary>
+                <p class="detail">Der Test endet nach fünf Minuten. Netzbezug und Einspeisung stehen oben.</p>
+                <div id="manualPV" hidden>
+                    <div class="control" role="group" aria-label="PV manuell steuern">
+                        <button id="manualPVReduce" type="button" aria-pressed="false">PV begrenzen</button>
+                        <button id="manualPVRelease" type="button" aria-pressed="false">PV freigeben</button>
+                        <button id="manualPVAuto" type="button" hidden>PV zurück zur Automatik</button>
+                    </div>
+                    <p id="manualPVStatus" class="detail" role="status" hidden></p>
+                </div>
+                <div id="manualBattery" hidden>
+                    <label for="manualBatteryWatts">Speicherleistung (W)</label>
+                    <input id="manualBatteryWatts" type="number" inputmode="numeric" min="100" max="10000" step="100" value="500" required>
+                    <div class="control" role="group" aria-label="Speicher manuell steuern">
+                        <button id="manualBatteryCharge" type="button" aria-pressed="false">Speicher laden</button>
+                        <button id="manualBatteryDischarge" type="button" aria-pressed="false">Speicher entladen</button>
+                        <button id="manualBatteryAuto" type="button" hidden>Speicher zurück zur Automatik</button>
+                    </div>
+                    <p id="manualBatteryStatus" class="detail" role="status" hidden></p>
+                </div>
+            </details>
         </section>
         <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
             <h2 id="batteryTitle">Batterie · Netzladung</h2>
@@ -199,10 +237,12 @@
     let priceView = 'tariff';
     let forecastHourDay = -1;
     let forecastDay;
+    let gridMinutes = 360;
     const forecastHourButtons = ['forecastHoursBoth', 'forecastHoursToday', 'forecastHoursTomorrow'];
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
     const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
+    const netGridPower = data => Number.isFinite(data.import) && Number.isFinite(data.export) ? data.export - data.import : null;
     const palette = name => getComputedStyle(document.body).getPropertyValue('--' + name).trim();
     const clock = (time, options) => new Intl.DateTimeFormat('de-CH', {timeZone: state.zone || 'UTC', ...options}).format(time * 1000);
     const hour = time => clock(time, {hour: '2-digit', minute: '2-digit'});
@@ -241,8 +281,9 @@
         const integration = state.integration;
         get('integrationPanel').hidden = !integration;
         if (integration) {
-            get('gridImport').textContent = display(integration.import, 'W', 0);
-            get('gridExport').textContent = display(integration.export, 'W', 0);
+            const net = netGridPower(integration);
+            get('gridPowerLabel').textContent = net < 0 ? 'Netzbezug' : net > 0 ? 'Netzeinspeisung' : 'Netzleistung';
+            get('gridPower').textContent = display(net === null ? null : Math.abs(net), 'W', 0);
             get('importLimitItem').hidden = !Number.isFinite(integration.importLimit);
             get('importLimit').textContent = display(integration.importLimit, 'W', 0);
             const purchase = integration.purchase;
@@ -260,6 +301,7 @@
         }
         get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
         get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
+        updateManualControls();
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
         const batteryPower = batteryHistory?.power;
@@ -268,6 +310,11 @@
         get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1) + batteryFlow;
         get('batteryHistoryPlan').hidden = !batteryHistory?.plan;
         get('batteryHistoryPlan').textContent = batteryHistory?.plan || '';
+        get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
+        get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
+        get('batteryPriceThreshold').hidden = !Number.isFinite(batteryHistory?.priceThreshold);
+        get('batteryPriceThreshold').textContent = Number.isFinite(batteryHistory?.priceThreshold)
+            ? 'Hochpreis ab ' + display(batteryHistory.priceThreshold, unit, 4) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
         get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
@@ -288,7 +335,7 @@
             name.textContent = plant.name;
             power.textContent = display(plant.power, 'kW', 2);
             status.className = 'detail';
-            status.textContent = plant.mode !== 'monitor' && state.automaticControl === false ? 'Automatik aus'
+            status.textContent = plant.mode !== 'monitor' && state.automaticControl === false && !state.manual?.pv ? 'Automatik aus'
                 : plant.status === 'Automatik aus' && state.automaticControl === true ? 'Nächste Prüfung ausstehend' : plant.status;
             row.append(name, power, status);
             return row;
@@ -339,6 +386,26 @@
             }, 16000);
             requestAction(control.action, control.requested);
         });
+    }
+
+    function updateManualControls() {
+        const manual = state.manual || {};
+        get('manualTest').hidden = !manual.pvReady && !manual.batteryReady && !manual.pv && !manual.battery;
+        get('manualPV').hidden = !manual.pvReady && !manual.pv;
+        get('manualBattery').hidden = !manual.batteryReady && !manual.battery;
+        get('manualPVReduce').disabled = get('manualPVRelease').disabled = !manual.pvReady;
+        get('manualBatteryCharge').disabled = get('manualBatteryDischarge').disabled = !manual.batteryReady;
+        get('manualPVReduce').setAttribute('aria-pressed', String(manual.pv?.command === 'reduce'));
+        get('manualPVRelease').setAttribute('aria-pressed', String(manual.pv?.command === 'release'));
+        get('manualBatteryCharge').setAttribute('aria-pressed', String((manual.battery?.command || 0) > 0));
+        get('manualBatteryDischarge').setAttribute('aria-pressed', String((manual.battery?.command || 0) < 0));
+        get('manualPVAuto').hidden = !manual.pv;
+        get('manualBatteryAuto').hidden = !manual.battery;
+        get('manualPVStatus').hidden = !manual.pv;
+        get('manualPVStatus').textContent = manual.pv ? 'PV-Test bis ' + hour(manual.pv.until) : '';
+        get('manualBatteryStatus').hidden = !manual.battery;
+        get('manualBatteryStatus').textContent = manual.battery
+            ? display(Math.abs(manual.battery.command), 'W', 0) + ' angefordert · Speichertest bis ' + hour(manual.battery.until) : '';
     }
 
     function view(id, available) {
@@ -467,6 +534,7 @@
         const hourly = hasHourlyForecast(forecast);
         get('dailyPanel').hidden = !forecast;
         get('forecastHourlyRanges').hidden = !hourly;
+        get('forecastHourlyNotice').hidden = hourly || !forecast?.hours?.length;
         get('forecastUnit').textContent = hourly ? 'Stundenleistung · kW' : 'Tagesertrag · kWh';
         get('dailyCanvas').setAttribute('aria-label', hourly
             ? 'Stündliche Solarleistung. Mit den Pfeiltasten zwischen Stunden wechseln.'
@@ -547,7 +615,35 @@
             const history = view('batteryHistory', points.length > 0);
             if (history) {
                 const chart = frame(history, [100], plantFrom, now, '%', hour);
+                const goal = state.batteryHistory.goal;
+                if (Number.isFinite(goal)) {
+                    const {ctx, left, right} = history;
+                    ctx.strokeStyle = palette('forecast');
+                    ctx.setLineDash([5, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(left, chart.y(goal));
+                    ctx.lineTo(right, chart.y(goal));
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
                 measured(history.ctx, points, chart, 'solar', 300);
+            }
+        }
+        if (state.integration) {
+            const gridFrom = now - gridMinutes * 60;
+            const points = (state.integration.samples || []).filter(point => point.time >= gridFrom && point.time < now);
+            const net = netGridPower(state.integration);
+            if (net !== null) points.push({time: now, value: net / 1000});
+            get('gridHistoryDirection').hidden = points.length === 0;
+            const grid = view('gridHistory', points.length > 0);
+            if (grid) {
+                const chart = frame(grid, [0, ...points.map(point => point.value)], gridFrom, now, 'kW', hour);
+                grid.ctx.strokeStyle = palette('muted');
+                grid.ctx.beginPath();
+                grid.ctx.moveTo(grid.left, chart.y(0));
+                grid.ctx.lineTo(grid.right, chart.y(0));
+                grid.ctx.stroke();
+                measured(grid.ctx, points, chart, 'price', 600);
             }
         }
 
@@ -572,6 +668,24 @@
         updateForecastControls();
         draw();
     }));
+    for (const [id, mode] of [['manualPVReduce', 'reduce'], ['manualPVRelease', 'release'], ['manualPVAuto', 'auto']]) {
+        get(id).addEventListener('click', () => requestAction('SetManualPV', mode));
+    }
+    for (const [id, direction] of [['manualBatteryCharge', 1], ['manualBatteryDischarge', -1]]) {
+        get(id).addEventListener('click', () => {
+            const input = get('manualBatteryWatts');
+            if (input.reportValidity()) requestAction('SetManualBattery', direction * input.valueAsNumber);
+        });
+    }
+    get('manualBatteryAuto').addEventListener('click', () => requestAction('SetManualBattery', 0));
+    for (const minutes of [30, 360]) {
+        get('gridHistory' + minutes).addEventListener('click', () => {
+            gridMinutes = minutes;
+            get('gridHistory30').setAttribute('aria-pressed', String(minutes === 30));
+            get('gridHistory360').setAttribute('aria-pressed', String(minutes === 360));
+            draw();
+        });
+    }
     for (const [id, viewName] of [['tariffView', 'tariff'], ['spotView', 'spot']]) {
         get(id).addEventListener('click', () => {
             priceView = viewName;

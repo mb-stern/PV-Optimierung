@@ -165,12 +165,15 @@ final class Providers
             $zone = new DateTimeZone(sprintf('%s%02d:%02d', $offsetMinutes < 0 ? '-' : '+', intdiv(abs((int) $offsetMinutes), 60), abs((int) $offsetMinutes) % 60));
         }
         foreach ($hours['time'] as $i => $point) {
-            $end = self::instant($point);
+            $stamp = is_string($point) ? preg_replace('/([+-]\d{2})(\d{2})$/D', '$1:$2', $point) : $point;
+            $end = self::instant($stamp);
             if (is_int($point) || (is_string($point) && preg_match('/^\d{1,10}$/D', $point))) {
                 $end = (int) $point;
             } elseif ($end === null && is_string($point)) {
-                $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $point, $zone);
-                $end = $date !== false && $date->format('Y-m-d H:i') === $point ? $date->getTimestamp() : null;
+                $local = str_replace('T', ' ', $point);
+                $format = strlen($local) === 19 ? 'Y-m-d H:i:s' : 'Y-m-d H:i';
+                $date = DateTimeImmutable::createFromFormat('!' . $format, $local, $zone);
+                $end = $date !== false && $date->format($format) === $local ? $date->getTimestamp() : null;
             }
             $energy = self::number($hours[$field][$i] ?? null);
             if ($end !== null && $end > 0 && $end < 10_000_000_000 && $energy !== null && $energy >= 0) {

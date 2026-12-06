@@ -32,8 +32,8 @@ final class EnergyPlan
             return [0, 'Aktuelle Einspeisevergütung fehlt'];
         }
 
-        $minimumSale = max($options['minimumSale'], $options['cost'] / $options['efficiency'] + $options['margin']);
-        $dischargeSale = max($options['minimumSale'], $options['saleCost'] / $options['efficiency'] + $options['margin']);
+        $minimumSale = self::minimumSalePrice($options['cost'], $options);
+        $dischargeSale = self::minimumSalePrice($options['saleCost'], $options) ?? $minimumSale;
         $recent = $options['recentCharge'] ?? null;
         $recentFloor = max($options['reserve'], $recent['startSoc'] ?? 100);
         $recentPrice = $recent === null ? INF : max($options['minimumSale'], $recent['price'] / $options['efficiency'] + $options['margin']);
@@ -90,6 +90,14 @@ final class EnergyPlan
         return [$watts, $watts > 0 ? 'Vor einem Hochpreisfenster laden' : 'Netzbezugsgrenze lässt keine Ladeleistung frei'];
     }
 
+    public static function minimumSalePrice(?float $buyPrice, array $options): ?float
+    {
+        if ($buyPrice === null || $buyPrice <= 0 || $options['efficiency'] <= 0) {
+            return null;
+        }
+        return max($options['minimumSale'], $buyPrice / $options['efficiency'] + $options['margin']);
+    }
+
     public static function projectedStorageProfit(array $data, array $prices, array $options, ?array $window, int $now): ?float
     {
         $battery = $data['battery'];
@@ -138,6 +146,35 @@ final class EnergyPlan
             $profit -= max(0, $reserve - $stored) * $cost / $efficiency;
         }
         return round(max(0, $profit), 2);
+    }
+
+    public static function manualBattery(array $data, array $options, int $requested, bool $owned): array
+    {
+        $battery = $data['battery'];
+        if ($battery === null || $battery['direct'] || !$battery['ready'] || $battery['soc'] === null) {
+            return [0, 'Manueller Speichertest wartet auf einen steuerbaren Speicher'];
+        }
+        if ($requested < 0 && $battery['soc'] <= $options['reserve']) {
+            return [0, 'Manueller Speichertest · Speicherreserve erreicht'];
+        }
+        if ($requested > 0 && $battery['soc'] >= 100) {
+            return [0, 'Manueller Speichertest · Speicher voll'];
+        }
+        $maximum = $requested > 0 ? min($options['maxCharge'], $battery['chargeMax'] ?? 0)
+            : min($options['maxDischarge'], $battery['dischargeMax'] ?? 0);
+        if ($requested > 0 && $options['importLimit'] !== null) {
+            if ($data['import'] === null || $data['export'] === null || $battery['power'] === null) {
+                return [0, 'Manueller Speichertest · Netzmessung für die Bezugsgrenze fehlt'];
+            }
+            $baseImport = $data['import'] - $data['export'] - ($owned ? max(0, $battery['power']) : 0);
+            $maximum = min($maximum, $options['importLimit'] - $options['headroom'] - $baseImport);
+        }
+        $watts = (int) floor(max(0, min(abs($requested), $maximum)));
+        if ($watts === 0) {
+            return [0, 'Manueller Speichertest · Batterie- oder Bezugsgrenze gibt keine Leistung frei'];
+        }
+        $label = $requested > 0 ? 'Manuell laden' : 'Manuell entladen';
+        return [$requested > 0 ? $watts : -$watts, $label . ($watts === abs($requested) ? '' : ' · auf ' . $watts . ' W begrenzt')];
     }
 
     public static function loads(array $data, array $selection, array $owned, array $options, ?float $price): array
