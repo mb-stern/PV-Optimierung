@@ -31,7 +31,7 @@
         }
     }
     * { box-sizing: border-box; }
-    body { margin: 0; background: transparent; color: var(--ink); }
+    body { margin: 0; background: var(--card-color, transparent); color: var(--ink); }
     main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
     header { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
@@ -53,7 +53,8 @@
     .metric { padding: 9px 12px; }
     .metric output { display: block; font-size: clamp(20px, 2.8vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
     .detail { font-size: 12px; }
-    .dashboard { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+    .dashboard, .dashboard-charts, .dashboard-info { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
+    .dashboard-info:not(:has(.panel:not([hidden]))) { display: none; }
     .panel { min-width: 0; padding: 10px 12px; }
     .plants { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 0 14px; margin: 4px 0 0; padding: 0; }
     .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 5px 0 0; border-top: 1px solid var(--line); }
@@ -77,9 +78,13 @@
     .readout { font-variant-numeric: tabular-nums; }
     footer { display: grid; gap: 4px; margin: 6px 2px 0; font-size: 12px; }
     @media (min-width: 760px) {
-        .dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-charts, .dashboard-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         canvas { height: clamp(104px, 18vh, 184px); }
         #plantsPanel canvas, #solarCanvas { height: clamp(96px, 15vh, 156px); }
+    }
+    @media (min-width: 1120px) {
+        .dashboard:has(.dashboard-info > .panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(205px, 19vw, 300px); }
+        .dashboard-info { grid-template-columns: minmax(0, 1fr); }
     }
     [hidden] { display: none !important; }
 </style>
@@ -102,6 +107,7 @@
         <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
     </div>
     <div class="dashboard">
+      <div class="dashboard-charts">
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
             <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail" id="forecastUnit">Tagesertrag · kWh</span></div>
             <div id="forecastDailyRanges" class="control" role="group" aria-label="Prognosezeitraum auswählen">
@@ -144,6 +150,8 @@
             <canvas id="solarCanvas" role="img" aria-label="Zeitverlauf der gemessenen und prognostizierten Solarleistung in Kilowatt"></canvas>
             <p id="solarEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Solarleistung vor.</p>
         </section>
+      </div>
+      <aside class="dashboard-info" aria-label="Energie Manager und Batterie">
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Energie Manager</h2>
             <dl class="battery-prices">
@@ -168,6 +176,7 @@
                 <span id="batteryFeedback" class="detail" role="status"></span>
             </div>
         </section>
+      </aside>
     </div>
     <footer>
         <div id="forecastSchedule" hidden></div>
@@ -357,8 +366,10 @@
             ticks = Array.from({length: count + 1}, (_, i) => from + (to - from) * i / count);
         }
         for (const time of ticks) {
-            const position = Math.max(left + 15, Math.min(right - 15, x(time)));
-            ctx.fillText(label(time), position, bottom + 7);
+            const caption = label(time);
+            const half = ctx.measureText(caption).width / 2;
+            const position = Math.max(half + 2, Math.min(right + 8 - half, x(time)));
+            ctx.fillText(caption, position, bottom + 7);
         }
         return {x, y};
     }
