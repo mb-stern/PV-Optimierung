@@ -244,6 +244,7 @@
                 {"name": "FetchFrom", "visible": false, "add": "00:00", "save": true},
                 {"name": "FetchUntil", "visible": false, "add": "00:00", "save": true},
                 {"name": "FetchInterval", "visible": false, "add": 0, "save": true},
+                {"name": "MeteoblueResolution", "visible": false, "add": "day", "save": true},
                 {
                     "name": "Site",
                     "visible": false,
@@ -399,6 +400,15 @@
                 },
                 {
                     "type": "Select",
+                    "name": "MeteoblueResolution",
+                    "caption": "Auflösung der Meteoblue-Prognose",
+                    "options": [
+                        {"value": "day", "caption": "Tageswerte (PV Pro Day)"},
+                        {"value": "hour", "caption": "Stundenwerte (PV Pro 1h)"}
+                    ]
+                },
+                {
+                    "type": "Select",
                     "name": "LocationSource",
                     "caption": "Standort",
                     "onChange": "PVOPT_UpdateForecastLocationFields($id, $LocationSource);",
@@ -499,12 +509,12 @@
                 {
                     "type": "ValidationTextBox",
                     "name": "Field",
-                    "caption": "Ertragsfeld unter data_day (leer = automatisch)"
+                    "caption": "Ertragsfeld für PV Pro Day (leer = automatisch)"
                 },
                 {
                     "type": "Select",
                     "name": "Unit",
-                    "caption": "Einheit des Ertragsfeldes",
+                    "caption": "Einheit für PV Pro Day",
                     "options": [
                         {
                             "value": "auto",
@@ -536,6 +546,7 @@
                     "name": "ForecastChartDays",
                     "caption": "Zeitraum der Solarprognose in der Kachel",
                     "options": [
+                        {"value": 2, "caption": "Heute und morgen"},
                         {"value": 3, "caption": "3 Tage"},
                         {"value": 5, "caption": "5 Tage"},
                         {"value": 7, "caption": "7 Tage"}

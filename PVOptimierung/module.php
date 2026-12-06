@@ -125,6 +125,7 @@ class PVOptimierung extends IPSModule
     public function ApplyChanges(): void
     {
         parent::ApplyChanges();
+        $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1);
         $this->SetTimerInterval('Update', 15000);
     }
 
@@ -503,7 +504,7 @@ class PVOptimierung extends IPSModule
             'SymconForecastLocation' => $meteoblue && !$manual,
             'Latitude' => $manual,
             'Longitude' => $manual,
-        ] + array_fill_keys(['Altitude', 'Capacity', 'Tilt', 'Facing', 'Efficiency', 'Tracker', 'Field', 'Unit'], $meteoblue);
+        ] + array_fill_keys(['MeteoblueResolution', 'Altitude', 'Capacity', 'Tilt', 'Facing', 'Efficiency', 'Tracker', 'Field', 'Unit'], $meteoblue);
     }
 
     private function forecastLocationCaption(): string
@@ -1332,7 +1333,7 @@ class PVOptimierung extends IPSModule
         if (($usage['day'] ?? null) !== $day) {
             $usage = ['day' => $day, 'count' => 0, 'attempt' => $usage['attempt'] ?? 0];
         }
-        $delay = $manual ? 60 : ForecastSources::intervalSeconds($source);
+        $delay = $manual && !$source['hourly'] ? 60 : ($source['schedule'] === null ? 3600 : ForecastSources::intervalSeconds($source));
         $attempt = $cache['attempt'] ?? $cache['updated'] ?? 0;
         if ($usage['count'] >= $source['limit'] || $now - $attempt < $delay || !$allowed) {
             $message = $usage['count'] >= $source['limit'] ? 'Tageslimit erreicht.' : 'Abruf wartet auf das nächste Intervall.';
@@ -1350,16 +1351,27 @@ class PVOptimierung extends IPSModule
         $this->WriteAttributeString('State', json_encode($state, JSON_THROW_ON_ERROR));
         try {
             if ($source['provider'] === 'meteoblue') {
-                $url = 'https://my.meteoblue.com/packages/pvpro-day?'
-                    . http_build_query($source['parameters'] + ['apikey' => $source['token']], '', '&', PHP_QUERY_RFC3986);
-                $cache['rows'] = Providers::meteoblue(Providers::get($url), $zone, $source['field'], $source['unit']);
+                $package = $source['hourly'] ? 'pvpro-1h,pvpro-day' : 'pvpro-day';
+                $parameters = $source['parameters'] + ['apikey' => $source['token']];
+                if ($source['hourly']) {
+                    $parameters += ['tz' => $zone->getName(), 'timeformat' => 'iso8601'];
+                }
+                $body = Providers::get('https://my.meteoblue.com/packages/' . $package . '?'
+                    . http_build_query($parameters, '', '&', PHP_QUERY_RFC3986));
+                $cache['rows'] = Providers::meteoblue($body, $zone, $source['field'], $source['unit']);
+                $cache['updated'] = $now;
+                if ($source['hourly']) {
+                    $this->cacheMeteoblueHours($cache, Providers::meteoblueHourly($body, $zone), $zone, $now);
+                } else {
+                    unset($cache['hours'], $cache['hoursUpdated']);
+                }
             } else {
                 $url = 'https://api.solcast.com.au/rooftop_sites/' . rawurlencode($source['site']) . '/forecasts?format=json';
                 $cache['rows'] = Providers::solcast(Providers::get($url, ['Authorization: Bearer ' . $source['token']]));
             }
             $cache['updated'] = $now;
             $cache['error'] = '';
-            $count = count($cache['rows']);
+            $count = count($cache['rows']) + count($cache['hours'] ?? []);
             return [true, $count === 1 ? 'API-Schlüssel akzeptiert · 1 Prognosewert empfangen.'
                 : 'API-Schlüssel akzeptiert · ' . $count . ' Prognosewerte empfangen.'];
         } catch (RuntimeException $error) {
@@ -1371,6 +1383,24 @@ class PVOptimierung extends IPSModule
             };
             return [true, $cache['error']];
         }
+    }
+
+    private function cacheMeteoblueHours(array &$cache, array $rows, DateTimeZone $zone, int $now): void
+    {
+        $today = (new DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0);
+        if ($now - ($cache['hoursUpdated'] ?? 0) <= 36 * 3600) {
+            // Keep the hours already elapsed when a new model run starts later in the day.
+            $byStart = array_column($rows, null, 'start');
+            foreach ($cache['hours'] ?? [] as $row) {
+                if ($row['end'] > $today->getTimestamp() && $row['end'] <= $now) {
+                    $byStart[$row['start']] ??= $row;
+                }
+            }
+            ksort($byStart);
+            $rows = array_values($byStart);
+        }
+        $cache['hours'] = $rows;
+        $cache['hoursUpdated'] = $now;
     }
 
     private function publish(array &$state, DateTimeImmutable $today, array $energy, array $market): void
@@ -1407,6 +1437,7 @@ class PVOptimierung extends IPSModule
 
         $forecast = $this->forecastView($state, $today, $now);
         $mixedForecast = $forecast['mixed'];
+        $hourlyForecast = $forecast['hourly'];
         $tomorrow = $mixedForecast[1]['value'];
         $forecastLabel = $forecast['label'];
         $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
@@ -1417,12 +1448,8 @@ class PVOptimierung extends IPSModule
         }
         $correction = $this->forecastCorrection($calibrationKey);
         if ($correction !== 1.0) {
-            foreach ($mixedForecast as &$row) {
-                if ($row['value'] !== null) {
-                    $row['value'] *= $correction;
-                }
-            }
-            unset($row);
+            $mixedForecast = $this->correctForecast($mixedForecast, $correction);
+            $hourlyForecast = $this->correctForecast($hourlyForecast, $correction);
             $tomorrow = $mixedForecast[1]['value'];
             $forecastLabel .= ' · korrigiert';
         }
@@ -1503,12 +1530,12 @@ class PVOptimierung extends IPSModule
             'forecastPower' => $forecast['power'],
             'forecastLabel' => $forecastLabel,
             'forecastChart' => [
-                'days' => in_array($forecastChartDays, [3, 5, 7], true) ? $forecastChartDays : 5,
+                'days' => in_array($forecastChartDays, [2, 3, 5, 7], true) ? $forecastChartDays : 5,
                 'mixed' => $forecast['hasMix'] && $this->ReadPropertyBoolean('ShowForecastMix') ? [
-                    'id' => 'mix', 'label' => $forecast['chartLabel'], 'rows' => $mixedForecast,
+                    'id' => 'mix', 'label' => $forecast['chartLabel'], 'rows' => $mixedForecast, 'hours' => $hourlyForecast,
                 ] : null,
                 'sources' => array_values(array_map(
-                    static fn(array $series): array => ['id' => $series['id'], 'label' => $series['label'], 'rows' => $series['rows']],
+                    static fn(array $series): array => array_intersect_key($series, array_flip(['id', 'label', 'rows', 'hours'])),
                     array_filter($forecast['series'], static fn(array $series): bool => $series['visible'])
                 )),
             ],
@@ -1526,6 +1553,13 @@ class PVOptimierung extends IPSModule
             $days[] = $today->modify('+' . $offset . ' days');
         }
         $sources = $this->forecastSources($today->getTimezone(), true);
+        $hourSlots = [];
+        if (array_filter($sources, static fn(array $source): bool => $source['enabled'] && $source['hourly']) !== []) {
+            $end = $days[2]->getTimestamp();
+            for ($start = $days[0]->getTimestamp(); $start < $end; $start += 3600) {
+                $hourSlots[] = ['start' => $start, 'end' => min($start + 3600, $end)];
+            }
+        }
         $series = [];
         $power = ['label' => '', 'rows' => []];
         $selected = null;
@@ -1539,12 +1573,21 @@ class PVOptimierung extends IPSModule
             $rows = $enabled && $now - ($cache['updated'] ?? 0) <= 36 * 3600 ? $cache['rows'] ?? [] : [];
             $weight = $enabled && is_finite($source['weight']) && $source['weight'] > 0 ? $source['weight'] : 0.0;
             $daily = $source['provider'] === 'meteoblue';
+            $intervals = !$daily ? $rows : [];
+            if ($enabled && $source['hourly'] && $now - ($cache['hoursUpdated'] ?? 0) <= 36 * 3600) {
+                $intervals = $cache['hours'] ?? [];
+            }
             $series[] = [
                 'id' => $source['ident'], 'label' => $source['label'], 'visible' => $visible, 'weight' => $weight,
                 'rows' => array_map(static fn(DateTimeImmutable $day): array => [
                     'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
                     'value' => Providers::dayEnergy($rows, $day, $daily),
                 ], $days),
+                'hours' => array_map(static function (array $slot) use ($intervals): array {
+                    $duration = $slot['end'] - $slot['start'];
+                    $energy = Providers::intervalEnergy($intervals, $slot['start'], $slot['end']);
+                    return $slot + ['value' => $energy === null ? null : $energy * 3600 / $duration];
+                }, $hourSlots),
             ];
             if ($weight > 0) {
                 $weightedLabels[] = $source['label'];
@@ -1569,12 +1612,16 @@ class PVOptimierung extends IPSModule
         foreach ($days as $offset => $day) {
             $mixed[] = [
                 'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
-                'value' => $overlap ? null : $this->forecastDayTotal($areas, $series, $offset),
+                'value' => $overlap ? null : $this->forecastTotal($areas, $series, $offset, 'rows'),
             ];
+        }
+        $hourly = [];
+        foreach ($hourSlots as $index => $slot) {
+            $hourly[] = $slot + ['value' => $overlap ? null : $this->forecastTotal($areas, $series, $index, 'hours')];
         }
         $quota = $state['quota'][$selected['account'] ?? ''] ?? [];
         return [
-            'mixed' => $mixed, 'series' => $series, 'power' => $power, 'hasMix' => $weightedLabels !== [],
+            'mixed' => $mixed, 'hourly' => $hourly, 'series' => $series, 'power' => $power, 'hasMix' => $weightedLabels !== [],
             'chartLabel' => count($areas) === 1 && count($weightedLabels) > 1 ? 'Mischprognose' : 'Solarprognose gesamt',
             'label' => match (true) {
                 $overlap => 'Anlagenzuordnung prüfen',
@@ -1591,7 +1638,17 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    private function forecastDayTotal(array $areas, array $series, int $day): ?float
+    private function correctForecast(array $rows, float $factor): array
+    {
+        foreach ($rows as &$row) {
+            if ($row['value'] !== null) {
+                $row['value'] *= $factor;
+            }
+        }
+        return $rows;
+    }
+
+    private function forecastTotal(array $areas, array $series, int $index, string $period): ?float
     {
         if ($areas === []) {
             return null;
@@ -1599,9 +1656,9 @@ class PVOptimierung extends IPSModule
         $total = 0.0;
         foreach ($areas as $members) {
             $weighted = $weights = 0.0;
-            foreach ($members as $index) {
-                $source = $series[$index];
-                $value = $source['rows'][$day]['value'];
+            foreach ($members as $member) {
+                $source = $series[$member];
+                $value = $source[$period][$index]['value'];
                 if ($value !== null) {
                     $weighted += $value * $source['weight'];
                     $weights += $source['weight'];

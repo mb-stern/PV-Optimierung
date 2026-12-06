@@ -7,12 +7,11 @@
     :root {
         color-scheme: light dark;
         font: 14px system-ui, sans-serif;
-        --background: #f4f6f0;
-        --surface: #fff;
-        --line: #d9e0d6;
-        --ink: #18291e;
-        --muted: #536b5d;
-        --solar: #137452;
+        --ink: var(--content-color, CanvasText);
+        --surface: color-mix(in srgb, var(--ink) 4%, transparent);
+        --line: color-mix(in srgb, var(--ink) 18%, transparent);
+        --muted: color-mix(in srgb, var(--ink) 74%, transparent);
+        --solar: var(--accent-color, #137452);
         --forecast: #ad5b08;
         --price: #4654ac;
         --plant-green: #087453;
@@ -22,12 +21,7 @@
     }
     @media (prefers-color-scheme: dark) {
         :root {
-            --background: #16211b;
-            --surface: #1d2b23;
-            --line: #34473c;
-            --ink: #f0f5eb;
-            --muted: #b1c4b8;
-            --solar: #69ddb2;
+            --solar: var(--accent-color, #69ddb2);
             --forecast: #ffbb64;
             --price: #adb8ff;
             --plant-green: #6fddb4;
@@ -37,15 +31,15 @@
         }
     }
     * { box-sizing: border-box; }
-    body { margin: 0; background: var(--background); color: var(--ink); }
-    main { max-width: 1240px; margin: auto; padding: clamp(12px, 3vw, 30px); }
-    header { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap; }
-    h1 { font-size: clamp(22px, 5vw, 32px); letter-spacing: -.04em; margin: 0; }
+    body { margin: 0; background: transparent; color: var(--ink); }
+    main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
     header p, .detail, .legend, .empty, footer { color: var(--muted); }
     header p { margin: 0; }
-    .control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
-    .control button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+    .control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 7px; }
+    header .control { margin: 0; }
+    .control button { padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
     .control button[aria-checked="true"] { border-color: var(--solar); }
     .control button:focus-visible { outline: 2px solid var(--solar); outline-offset: 2px; }
     .control button:not(:disabled) { cursor: pointer; }
@@ -54,15 +48,15 @@
     .forecast-series button::before { content: ''; display: inline-block; width: 14px; margin-right: 7px; border-top: 2px solid var(--series-color); vertical-align: 3px; }
     .forecast-series button.mixed::before { border-top-style: dashed; }
     .forecast-series button[aria-pressed="false"]::before { border-color: var(--muted); }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; margin: 16px 0; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr)); gap: 8px; margin: 9px 0; }
     .metric, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
-    .metric { padding: 14px; }
-    .metric output { display: block; font-size: clamp(20px, 3.3vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 4px 0; }
+    .metric { padding: 9px 12px; }
+    .metric output { display: block; font-size: clamp(20px, 2.8vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
     .detail { font-size: 12px; }
-    .panel { margin-top: 10px; padding: clamp(10px, 2vw, 16px); }
-    .plants { list-style: none; margin: 8px 0 0; padding: 0; }
-    .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
-    .plants li:last-child { padding-bottom: 0; }
+    .dashboard { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+    .panel { min-width: 0; padding: 10px 12px; }
+    .plants { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 0 14px; margin: 4px 0 0; padding: 0; }
+    .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 5px 0 0; border-top: 1px solid var(--line); }
     .plant-name { display: flex; align-items: baseline; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
     .plant-name::before { content: ''; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--plant-color); }
     .plants li .detail { grid-column: 1 / -1; }
@@ -76,89 +70,105 @@
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
     .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
     .legend .predicted::before { border-top: 2px dashed var(--forecast); }
-    canvas { width: 100%; height: clamp(146px, 23vw, 204px); display: block; margin-top: 6px; }
+    canvas { width: 100%; height: clamp(138px, 24vw, 176px); display: block; margin-top: 3px; }
     #dailyCanvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
+    #dailyReadout { margin: 2px 0 0; }
     .empty { padding: 18px 0 8px; margin: 0; }
     .readout { font-variant-numeric: tabular-nums; }
-    footer { display: grid; gap: 4px; margin: 12px 2px 0; font-size: 12px; }
+    footer { display: grid; gap: 4px; margin: 6px 2px 0; font-size: 12px; }
+    @media (min-width: 760px) {
+        .dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        canvas { height: clamp(104px, 18vh, 184px); }
+        #plantsPanel canvas, #solarCanvas { height: clamp(96px, 15vh, 156px); }
+    }
     [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<main>
-    <header><h1>PV-Optimierung</h1><p id="status" aria-live="polite"></p></header>
-    <div class="control">
-        <button id="controlSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="controlLabel" disabled>
-            <span id="controlLabel">Automatische Regelung für alle Anlagen</span> · <strong id="controlValue" aria-hidden="true">—</strong>
-        </button>
-        <span id="controlFeedback" class="detail" role="status"></span>
-        <span id="storageRule" class="detail" hidden></span>
-    </div>
+<main aria-label="PV-Optimierung">
+    <header>
+        <div class="control">
+            <button id="controlSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="controlLabel" disabled>
+                <span id="controlLabel">Automatische Regelung für alle Anlagen</span> · <strong id="controlValue" aria-hidden="true">—</strong>
+            </button>
+            <span id="controlFeedback" class="detail" role="status"></span>
+            <span id="storageRule" class="detail" hidden></span>
+        </div>
+        <p id="status" aria-live="polite"></p>
+    </header>
     <div class="metrics">
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
         <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
         <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
     </div>
-    <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
-        <div class="heading"><h2 id="plantsTitle">PV-Anlagen</h2><span class="detail">Letzte 6 Stunden · kW</span></div>
-        <canvas id="plantHistoryCanvas" role="img" aria-label="Leistungsverlauf je PV-Anlage in Kilowatt"></canvas>
-        <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
-        <ul id="plants" class="plants"></ul>
-    </section>
-    <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
-        <h2 id="batteryTitle">Batterie · Netzladung</h2>
-        <dl class="battery-prices">
-            <div><dt>Aktueller Bezugspreis</dt><dd id="purchasePrice">—</dd></div>
-            <div><dt>Maximalpreis im Energie Manager</dt><dd id="batteryMaximumPrice">—</dd></div>
-        </dl>
-        <div class="control" id="batteryControls" hidden>
-            <button id="batterySwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryLabel" disabled>
-                <span id="batteryLabel">Günstiges Laden im Energie Manager</span> · <strong id="batteryValue" aria-hidden="true">—</strong>
-            </button>
-            <span id="batteryFeedback" class="detail" role="status"></span>
-        </div>
-    </section>
-    <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
-        <h2 id="integrationTitle">Energie Manager</h2>
-        <dl class="battery-prices">
-            <div><dt>Netzbezug</dt><dd id="gridImport">—</dd></div>
-            <div><dt>Netzeinspeisung</dt><dd id="gridExport">—</dd></div>
-            <div id="importLimitItem" hidden><dt>Bezugsgrenze</dt><dd id="importLimit">—</dd></div>
-            <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
-        </dl>
-        <p id="buyBreakdown" class="detail" hidden></p>
-        <ul id="integrationStatus" class="energy-status"></ul>
-    </section>
-    <section class="panel" aria-labelledby="solarTitle">
-        <div class="heading">
-            <h2 id="solarTitle">Solarleistung</h2>
-            <div class="legend"><span>Gemessen</span><span class="predicted" id="forecastLegend">Solcast-Prognose</span></div>
-        </div>
-        <canvas id="solarCanvas" role="img" aria-label="Zeitverlauf der gemessenen und prognostizierten Solarleistung in Kilowatt"></canvas>
-        <p id="solarEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Solarleistung vor.</p>
-    </section>
-    <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
-        <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail">Tagesertrag · kWh</span></div>
-        <div class="control" role="group" aria-label="Prognosezeitraum auswählen">
-            <button id="forecastDays3" type="button" aria-pressed="false">3 Tage</button>
-            <button id="forecastDays5" type="button" aria-pressed="false">5 Tage</button>
-            <button id="forecastDays7" type="button" aria-pressed="false">7 Tage</button>
-        </div>
-        <div id="forecastSeries" class="control forecast-series" role="group" aria-label="Prognosekurven ein- und ausblenden"></div>
-        <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
-        <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
-        <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
-    </section>
-    <section class="panel" aria-labelledby="priceTitle">
-        <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
-        <div class="control" role="group" aria-label="Preisreihe auswählen">
-            <button id="tariffView" type="button" aria-pressed="true">Einspeisevergütung</button>
-            <button id="spotView" type="button" aria-pressed="false">Börsenpreis · EUR/MWh</button>
-        </div>
-        <p id="peakHint" class="detail" hidden></p>
-        <canvas id="priceCanvas" role="img" aria-label="Preisverlauf nach Handelsintervall"></canvas>
-        <p id="priceEmpty" class="empty" hidden>Für diese Ansicht liegen keine Preise vor.</p>
-    </section>
+    <div class="dashboard">
+        <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
+            <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail" id="forecastUnit">Tagesertrag · kWh</span></div>
+            <div id="forecastDailyRanges" class="control" role="group" aria-label="Prognosezeitraum auswählen">
+                <button id="forecastDays2" type="button" aria-pressed="false">Heute und morgen</button>
+                <button id="forecastDays3" type="button" aria-pressed="false">3 Tage</button>
+                <button id="forecastDays5" type="button" aria-pressed="false">5 Tage</button>
+                <button id="forecastDays7" type="button" aria-pressed="false">7 Tage</button>
+            </div>
+            <div id="forecastHourlyRanges" class="control" role="group" aria-label="Stundenprognose auswählen" hidden>
+                <button id="forecastHoursBoth" type="button" aria-pressed="true">Heute und morgen</button>
+                <button id="forecastHoursToday" type="button" aria-pressed="false">Heute</button>
+                <button id="forecastHoursTomorrow" type="button" aria-pressed="false">Morgen</button>
+            </div>
+            <div id="forecastSeries" class="control forecast-series" role="group" aria-label="Prognosekurven ein- und ausblenden"></div>
+            <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
+            <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
+            <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
+        </section>
+        <section class="panel" aria-labelledby="priceTitle">
+            <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
+            <div class="control" role="group" aria-label="Preisreihe auswählen">
+                <button id="tariffView" type="button" aria-pressed="true">Einspeisevergütung</button>
+                <button id="spotView" type="button" aria-pressed="false">Börsenpreis · EUR/MWh</button>
+            </div>
+            <p id="peakHint" class="detail" hidden></p>
+            <canvas id="priceCanvas" role="img" aria-label="Preisverlauf nach Handelsintervall"></canvas>
+            <p id="priceEmpty" class="empty" hidden>Für diese Ansicht liegen keine Preise vor.</p>
+        </section>
+        <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
+            <div class="heading"><h2 id="plantsTitle">PV-Anlagen</h2><span class="detail">Letzte 6 Stunden · kW</span></div>
+            <canvas id="plantHistoryCanvas" role="img" aria-label="Leistungsverlauf je PV-Anlage in Kilowatt"></canvas>
+            <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
+            <ul id="plants" class="plants"></ul>
+        </section>
+        <section class="panel" aria-labelledby="solarTitle">
+            <div class="heading">
+                <h2 id="solarTitle">Solarleistung</h2>
+                <div class="legend"><span>Gemessen</span><span class="predicted" id="forecastLegend">Solcast-Prognose</span></div>
+            </div>
+            <canvas id="solarCanvas" role="img" aria-label="Zeitverlauf der gemessenen und prognostizierten Solarleistung in Kilowatt"></canvas>
+            <p id="solarEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Solarleistung vor.</p>
+        </section>
+        <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
+            <h2 id="integrationTitle">Energie Manager</h2>
+            <dl class="battery-prices">
+                <div><dt>Netzbezug</dt><dd id="gridImport">—</dd></div>
+                <div><dt>Netzeinspeisung</dt><dd id="gridExport">—</dd></div>
+                <div id="importLimitItem" hidden><dt>Bezugsgrenze</dt><dd id="importLimit">—</dd></div>
+                <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
+            </dl>
+            <p id="buyBreakdown" class="detail" hidden></p>
+            <ul id="integrationStatus" class="energy-status"></ul>
+        </section>
+        <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
+            <h2 id="batteryTitle">Batterie · Netzladung</h2>
+            <dl class="battery-prices">
+                <div><dt>Aktueller Bezugspreis</dt><dd id="purchasePrice">—</dd></div>
+                <div><dt>Maximalpreis im Energie Manager</dt><dd id="batteryMaximumPrice">—</dd></div>
+            </dl>
+            <div class="control" id="batteryControls" hidden>
+                <button id="batterySwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryLabel" disabled>
+                    <span id="batteryLabel">Günstiges Laden im Energie Manager</span> · <strong id="batteryValue" aria-hidden="true">—</strong>
+                </button>
+                <span id="batteryFeedback" class="detail" role="status"></span>
+            </div>
+        </section>
+    </div>
     <footer>
         <div id="quota"></div>
         <div id="marketError" hidden></div>
@@ -169,10 +179,12 @@
     let state = {};
     let priceView = 'tariff';
     let forecastRange;
+    let forecastHourDay = -1;
     let forecastDay;
     let forecastButtons = '';
     const hiddenForecast = new Set();
-    const forecastRanges = [3, 5, 7];
+    const forecastRanges = [2, 3, 5, 7];
+    const forecastHourButtons = ['forecastHoursBoth', 'forecastHoursToday', 'forecastHoursTomorrow'];
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
     const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
@@ -416,13 +428,26 @@
         return configured.mixed ? [{...configured.mixed, color: 'forecast'}, ...sources] : sources;
     }
 
+    function hasHourlyForecast(series) {
+        return series.some(item => item.hours?.some(row => Number.isFinite(row.value)));
+    }
+
     function updateForecastControls() {
         const series = forecastSeries();
+        const hourly = hasHourlyForecast(series);
         get('dailyPanel').hidden = series.length === 0;
         const days = forecastRange ?? state.forecastChart?.days ?? 5;
+        get('forecastDailyRanges').hidden = hourly || state.forecastChart?.days === 2;
+        get('forecastHourlyRanges').hidden = !hourly;
+        get('forecastSeries').hidden = series.length < 2;
+        get('forecastUnit').textContent = hourly ? 'Stundenleistung · kW' : 'Tagesertrag · kWh';
+        get('dailyCanvas').setAttribute('aria-label', hourly
+            ? 'Stündliche Solarleistung. Mit den Pfeiltasten zwischen Stunden wechseln.'
+            : 'Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln.');
         for (const range of forecastRanges) {
             get('forecastDays' + range).setAttribute('aria-pressed', String(range === days));
         }
+        forecastHourButtons.forEach((id, index) => get(id).setAttribute('aria-pressed', String(index === forecastHourDay + 1)));
         const signature = JSON.stringify(series.map(item => [item.id, item.label]));
         if (signature === forecastButtons) return;
         forecastButtons = signature;
@@ -446,45 +471,61 @@
     function drawForecast() {
         if (get('dailyPanel').hidden) return;
         const range = forecastRange ?? state.forecastChart.days;
-        const series = forecastSeries().filter(item => !hiddenForecast.has(item.id));
-        const days = (series[0]?.rows || []).slice(0, range);
-        const values = series.flatMap(item => item.rows.slice(0, range).map(row => row.value).filter(Number.isFinite));
-        get('dailyEmpty').textContent = series.length ? 'Für diesen Zeitraum liegt keine Tagesprognose vor.' : 'Wähle eine Prognosekurve aus.';
+        const configured = forecastSeries();
+        const hourly = hasHourlyForecast(configured);
+        const dayLines = (configured[0]?.rows || []).slice(0, hourly ? 2 : range);
+        const selectedDay = hourly && forecastHourDay >= 0 ? dayLines[forecastHourDay] : null;
+        const from = selectedDay?.start ?? dayLines[0]?.start;
+        const to = selectedDay?.end ?? dayLines.at(-1)?.end;
+        const series = configured.filter(item => !hiddenForecast.has(item.id)).map(item => ({
+            ...item,
+            displayed: (hourly ? item.hours || [] : item.rows).filter(row => row.start >= from && row.end <= to),
+        }));
+        const intervals = series[0]?.displayed || [];
+        const values = series.flatMap(item => item.displayed.map(row => row.value).filter(Number.isFinite));
+        get('dailyEmpty').textContent = series.length ? 'Für diesen Zeitraum liegt keine Prognose vor.' : 'Wähle eine Prognosekurve aus.';
         const daily = view('daily', values.length > 0);
         if (!daily) {
             get('dailyReadout').textContent = '';
             return;
         }
         const {canvas, ctx, left, right} = daily;
-        const from = days[0].start;
-        const to = days.at(-1).end;
-        const midpoints = days.map(day => (day.start + day.end) / 2);
-        const stride = Math.max(1, Math.ceil(40 * midpoints.length / (right - left)));
-        const chart = frame(daily, values, from, to, 'kWh', date, midpoints.filter((_, index) => index % stride === 0));
+        const unit = hourly ? 'kW' : 'kWh';
+        const ticks = intervals.map(row => hourly ? row.start : (row.start + row.end) / 2);
+        const stride = Math.max(hourly ? 2 : 1, Math.ceil((hourly ? 67 : 40) * ticks.length / Math.max(1, right - left)));
+        const tickLabel = hourly ? time => hour(time) === '00:00' ? date(time) + ' ' + hour(time) : hour(time) : date;
+        const chart = frame(daily, values, from, to, unit, tickLabel, ticks.filter((_, index) => index % stride === 0));
+        if (hourly && state.now >= from && state.now < to) {
+            marker(ctx, chart.x(state.now), daily.top, daily.bottom);
+        }
         for (const item of [...series].reverse()) {
-            const rows = item.rows.slice(0, range).filter(row => Number.isFinite(row.value));
+            const rows = item.displayed.filter(row => Number.isFinite(row.value));
             steps(ctx, rows, chart, from, to, item.color, item.id === 'mix');
         }
-        function showDay(index) {
-            forecastDay = days[index].start;
-            const details = series.map(item => item.label + ' ' + display(item.rows[index]?.value, 'kWh', 1));
-            const readout = [date(forecastDay), ...details].join(' · ');
+        function showInterval(index) {
+            const row = intervals[index];
+            forecastDay = row.start;
+            const details = series.map(item => item.label + ' ' + display(item.displayed[index]?.value, unit, hourly ? 2 : 1));
+            const time = hourly ? date(row.start) + ' ' + hour(row.start) + '–' + hour(row.end) : date(row.start);
+            const readout = [time, ...details].join(' · ');
             const output = get('dailyReadout');
             if (output.textContent !== readout) output.textContent = readout;
         }
-        const selected = days.findIndex(day => day.start === forecastDay);
-        showDay(selected >= 0 ? selected : Math.min(1, days.length - 1));
+        const selected = intervals.findIndex(row => row.start === forecastDay);
+        const suggested = hourly ? intervals.findIndex(row => row.start <= state.now && state.now < row.end)
+            : Math.min(1, intervals.length - 1);
+        showInterval(selected >= 0 ? selected : Math.max(0, suggested));
         canvas.onpointermove = canvas.onpointerdown = event => {
             const time = from + (event.clientX - canvas.getBoundingClientRect().left - left) / (right - left) * (to - from);
-            const index = days.findIndex(day => day.start <= time && time < day.end);
-            if (index >= 0 && days[index].start !== forecastDay) showDay(index);
+            const index = intervals.findIndex(row => row.start <= time && time < row.end);
+            if (index >= 0 && intervals[index].start !== forecastDay) showInterval(index);
         };
         canvas.onkeydown = event => {
             const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
             if (step === 0) return;
             event.preventDefault();
-            const index = days.findIndex(day => day.start === forecastDay);
-            showDay(Math.max(0, Math.min(days.length - 1, index + step)));
+            const index = intervals.findIndex(row => row.start === forecastDay);
+            showInterval(Math.max(0, Math.min(intervals.length - 1, index + step)));
         };
     }
 
@@ -542,6 +583,11 @@
             draw();
         });
     }
+    forecastHourButtons.forEach((id, index) => get(id).addEventListener('click', () => {
+        forecastHourDay = index - 1;
+        updateForecastControls();
+        draw();
+    }));
     for (const [id, viewName] of [['tariffView', 'tariff'], ['spotView', 'spot']]) {
         get(id).addEventListener('click', () => {
             priceView = viewName;

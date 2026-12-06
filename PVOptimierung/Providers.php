@@ -117,6 +117,9 @@ final class Providers
         }
         $rows = [];
         foreach ($days['time'] as $i => $date) {
+            if (self::instant($date) !== null) {
+                $date = substr($date, 0, 10);
+            }
             $day = is_string($date) ? DateTimeImmutable::createFromFormat('!Y-m-d', $date, $zone) : false;
             $energy = self::number($days[$field][$i] ?? null);
             if ($day !== false && $day->format('Y-m-d') === $date && $energy !== null && $energy >= 0) {
@@ -131,15 +134,59 @@ final class Providers
     {
         $start = $day->getTimestamp();
         $end = $day->add(new DateInterval('P1D'))->getTimestamp();
+        if (!$daily) {
+            return self::intervalEnergy($rows, $start, $end);
+        }
+        foreach ($rows as $row) {
+            if ($row['start'] === $start && $row['end'] === $end) {
+                return $row['value'];
+            }
+        }
+        return null;
+    }
+
+    public static function meteoblueHourly(string $body, DateTimeZone $zone): array
+    {
+        $data = json_decode($body, true);
+        $hours = $data['data_1h'] ?? [];
+        $field = 'pvpower_backwards';
+        if (!is_array($hours['time'] ?? null) || !is_array($hours[$field] ?? null)) {
+            throw new RuntimeException('Meteoblue liefert keine stündliche PV-Prognose. Zugriff auf PV Pro Hourly prüfen.');
+        }
+        $unit = strtolower(trim((string) ($data['units'][$field] ?? $data['units']['power'] ?? 'kWh')));
+        $factor = ['wh' => 0.001, 'kwh' => 1.0, 'mwh' => 1000.0, 'w' => 0.001, 'kw' => 1.0, 'mw' => 1000.0][$unit] ?? null;
+        if ($factor === null) {
+            throw new RuntimeException('Meteoblue liefert Stundenwerte in einer unbekannten Einheit.');
+        }
+        $rows = [];
+        $offset = $data['metadata']['utc_timeoffset'] ?? null;
+        if (is_numeric($offset) && abs((float) $offset) <= 14 * 3600 && (int) $offset % 60 === 0) {
+            $offsetMinutes = (int) $offset / 60;
+            $zone = new DateTimeZone(sprintf('%s%02d:%02d', $offsetMinutes < 0 ? '-' : '+', intdiv(abs((int) $offsetMinutes), 60), abs((int) $offsetMinutes) % 60));
+        }
+        foreach ($hours['time'] as $i => $point) {
+            $end = self::instant($point);
+            if (is_int($point) || (is_string($point) && preg_match('/^\d{1,10}$/D', $point))) {
+                $end = (int) $point;
+            } elseif ($end === null && is_string($point)) {
+                $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $point, $zone);
+                $end = $date !== false && $date->format('Y-m-d H:i') === $point ? $date->getTimestamp() : null;
+            }
+            $energy = self::number($hours[$field][$i] ?? null);
+            if ($end !== null && $end > 0 && $end < 10_000_000_000 && $energy !== null && $energy >= 0) {
+                $start = $end - 3600;
+                $rows[$start] = ['start' => $start, 'end' => $end, 'value' => $energy * $factor];
+            }
+        }
+        ksort($rows);
+        return self::nonEmpty(array_values($rows), 'Meteoblue liefert keine gültigen PV-Stundenwerte.');
+    }
+
+    public static function intervalEnergy(array $rows, int $start, int $end): ?float
+    {
         $cursor = $start;
         $total = 0.0;
         foreach ($rows as $row) {
-            if ($daily) {
-                if ($row['start'] === $start && $row['end'] === $end) {
-                    return $row['value'];
-                }
-                continue;
-            }
             if ($row['end'] <= $cursor) {
                 continue;
             }

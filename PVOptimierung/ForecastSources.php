@@ -82,6 +82,7 @@ final class ForecastSources
         return [
             'provider' => $provider, 'label' => $name !== '' ? $name : (self::PROVIDERS[$provider] ?? 'Solarprognose'),
             'area' => strcasecmp($area, 'Gesamtanlage') === 0 ? '' : $area,
+            'hourly' => $provider === 'meteoblue' && ($row['MeteoblueResolution'] ?? 'day') === 'hour',
             'token' => $token, 'site' => $site, 'field' => $field, 'unit' => $unit, 'parameters' => $parameters,
             'weight' => (float) ($row['Weight'] ?? 100), 'limit' => max(1, min(1440, (int) ($row['Limit'] ?? 4))),
             'key' => hash('sha256', serialize([$provider, $token, $input])),
