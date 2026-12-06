@@ -9,6 +9,12 @@ final class PlantBindings
     private const GOODWE = '{D1086D5A-8D52-4E19-AAAD-EFADC81633BD}';
     private const HOYMILES_OPENDTU = '{3CEA9993-1F13-9C04-E421-5A3DB44431C3}';
 
+    public static function isGoodWe(int $instance): bool
+    {
+        return $instance > 0 && IPS_InstanceExists($instance)
+            && IPS_GetInstance($instance)['ModuleInfo']['ModuleID'] === self::GOODWE;
+    }
+
     public static function discover(): array
     {
         $instances = [];
@@ -75,6 +81,7 @@ final class PlantBindings
             $plants[] = [
                 'name' => $hasInstance ? IPS_GetName($instance) : ($power > 0 ? IPS_GetName($power) : 'PV-Anlage'),
                 'instance' => $hasInstance ? $instance : 0,
+                'goodWe' => $module === self::GOODWE,
                 'power' => $power,
                 'unit' => $unit,
                 'mode' => $mode,

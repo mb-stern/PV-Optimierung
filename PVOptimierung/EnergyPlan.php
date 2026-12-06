@@ -1,0 +1,137 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PVOptimization;
+
+final class EnergyPlan
+{
+    /**
+     * Positive watts charge the battery; negative watts discharge it.
+     */
+    public static function battery(array $data, array $prices, ?float $sellPrice, array $options, int $now, bool $owned): array
+    {
+        $battery = $data['battery'];
+        if (!$options['enabled']) {
+            return [0, 'Batterie-Preisregelung aus'];
+        }
+        if ($battery === null || $battery['soc'] === null || $battery['capacity'] <= 0
+            || $battery['chargeMax'] === null || $battery['dischargeMax'] === null || $battery['power'] === null) {
+            return [0, 'GoodWe-Speicher, Ladezustand, Kapazität und Leistungsgrenzen prüfen'];
+        }
+        if ($battery['direct']) {
+            return [0, 'Der Energie Manager steuert den GoodWe-Speicher bereits direkt'];
+        }
+        if ($options['cost'] === null || $options['cost'] <= 0 || $options['efficiency'] <= 0 || $options['target'] <= $options['reserve']) {
+            return [0, 'Bezugspreis, Wirkungsgrad, Ziel und Speicherreserve prüfen'];
+        }
+        if ($sellPrice === null) {
+            return [0, 'Aktuelle Einspeisevergütung fehlt'];
+        }
+
+        $minimumSale = max($options['minimumSale'], $options['cost'] / $options['efficiency'] + $options['margin']);
+        $dischargeSale = max($options['minimumSale'], $options['saleCost'] / $options['efficiency'] + $options['margin']);
+        $recent = $options['recentCharge'] ?? null;
+        $recentFloor = max($options['reserve'], $recent['startSoc'] ?? 100);
+        $recentPrice = $recent === null ? INF : max($options['minimumSale'], $recent['price'] / $options['efficiency'] + $options['margin']);
+        $useRecent = $recent !== null && $sellPrice >= $recentPrice && min($battery['soc'], $recent['chargedUpTo']) > $recentFloor;
+        if (($sellPrice >= $dischargeSale && $battery['soc'] > $options['reserve']) || $useRecent) {
+            $watts = self::roundPower(min($options['maxDischarge'], $battery['dischargeMax']));
+            if ($sellPrice < $dischargeSale) {
+                $energyRemaining = (min($battery['soc'], $recent['chargedUpTo']) - $recentFloor) / 100 * $battery['capacity'] * 1000;
+                $watts = min($watts, self::roundPower($energyRemaining * 3600 / 30));
+            }
+            return [-$watts, $watts > 0 ? 'Hohe Einspeisevergütung · Entladen' : 'Batterie meldet keine verfügbare Entladeleistung'];
+        }
+        if ($battery['soc'] >= $options['target']) {
+            return [0, 'Vorgesehener Ladezustand erreicht'];
+        }
+        if ($sellPrice >= $minimumSale) {
+            return [0, 'Hochpreisfenster läuft · Speicherreserve erreicht'];
+        }
+
+        $peak = null;
+        foreach ($prices as $slot) {
+            if ($slot['value'] !== null && $slot['start'] > $now
+                && $slot['start'] <= $now + $options['lookahead'] * 3600 && $slot['value'] >= $minimumSale) {
+                $peak = $slot['start'];
+                break;
+            }
+        }
+        if ($peak === null) {
+            return [0, 'Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
+        }
+
+        $maximum = min($options['maxCharge'], $battery['chargeMax']);
+        if ($maximum <= 0) {
+            return [0, 'Batterie meldet keine verfügbare Ladeleistung'];
+        }
+        $available = $maximum;
+        if ($options['importLimit'] !== null) {
+            if ($data['import'] === null || $data['export'] === null) {
+                return [0, 'Netzzähler fehlt für die Begrenzung des Netzbezugs'];
+            }
+            $currentCharge = $owned ? max(0, $battery['power']) : 0;
+            $baseImport = ($data['import'] > 0 ? $data['import'] : -$data['export']) - $currentCharge;
+            $available = min($available, $options['importLimit'] - $options['headroom'] - $baseImport);
+        }
+        $secondsToCharge = $battery['capacity'] * 1000 * ($options['target'] - $battery['soc']) / 100
+            / (max(100, $available) * $options['efficiency']) * 3600;
+        if ($options['nextCheaper'] !== null && $options['nextCheaper'] + $secondsToCharge + 15 * 60 < $peak) {
+            return [0, 'Niedertarif vor dem Hochpreisfenster abwarten'];
+        }
+        if ($peak - $now > $secondsToCharge + 15 * 60) {
+            return [0, 'Hochpreisfenster liegt vor · Vorladen beginnt später'];
+        }
+        $watts = self::roundPower($available);
+        return [$watts, $watts > 0 ? 'Vor einem Hochpreisfenster laden' : 'Netzbezugsgrenze lässt keine Ladeleistung frei'];
+    }
+
+    public static function loads(array $data, array $selection, array $owned, array $options, ?float $price): array
+    {
+        $import = $data['import'];
+        $export = $data['export'];
+        $limit = $options['limit'];
+        $over = $import !== null && $limit !== null && $import > $limit;
+        $surplus = $options['surplus'] && $price !== null && $price < 0 && $export !== null && $export > $options['headroom'];
+
+        foreach ($owned as $id => $previous) {
+            $load = $data['loads'][$id] ?? null;
+            if ($load === null || $load['mode'] !== $previous['set']) {
+                continue;
+            }
+            $selected = $selection[$id] ?? [];
+            if ($previous['set'] === 1) {
+                $spare = $import !== null && $limit !== null && $import + max($previous['watts'], $selected['watts'] ?? 0)
+                    <= $limit - $options['headroom'];
+                if ($limit === null || !($selected['shed'] ?? false) || $spare) {
+                    return ['id' => $id, 'mode' => $previous['restore'], 'reason' => 'Verbraucher wieder freigeben', 'restore' => true];
+                }
+            } elseif (!$options['surplus'] || !($selected['surplus'] ?? false) || $price === null || $price >= 0) {
+                return ['id' => $id, 'mode' => $previous['restore'], 'reason' => 'Überschussfreigabe zurücknehmen', 'restore' => true];
+            }
+        }
+
+        foreach ($selection as $id => $choice) {
+            $load = $data['loads'][$id] ?? null;
+            if ($load === null || $load['mode'] === null) {
+                continue;
+            }
+            if ($over && $choice['shed'] && $load['mode'] !== 1 && ($load['power'] ?? 0) > 50) {
+                return ['id' => $id, 'mode' => 1, 'reason' => 'Netzbezugsgrenze überschritten', 'restore' => false];
+            }
+            $fits = $limit === null || ($import !== null && $export !== null
+                && $import - $export + $choice['watts'] <= $limit - $options['headroom']);
+            if (!$over && $surplus && $choice['surplus'] && $load['mode'] === 1 && !isset($owned[$id])
+                && $choice['watts'] > 0 && $choice['watts'] <= $export - $options['headroom'] && $fits) {
+                return ['id' => $id, 'mode' => 0, 'reason' => 'PV-Überschuss bei negativer Vergütung zur Nutzung freigeben', 'restore' => false];
+            }
+        }
+        return [];
+    }
+
+    private static function roundPower(float $power): int
+    {
+        return (int) (floor(max(0, $power) / 100) * 100);
+    }
+}

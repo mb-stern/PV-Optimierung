@@ -65,6 +65,8 @@
     .battery-prices { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 10px 0 0; }
     .battery-prices dt { color: var(--muted); font-size: 12px; }
     .battery-prices dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .energy-status { margin: 10px 0 0; padding-left: 18px; }
+    .energy-status li { margin: 4px 0; }
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
     .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
@@ -111,6 +113,17 @@
             <span id="batteryFeedback" class="detail" role="status"></span>
         </div>
     </section>
+    <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
+        <h2 id="integrationTitle">Energie Manager</h2>
+        <dl class="battery-prices">
+            <div><dt>Netzbezug</dt><dd id="gridImport">—</dd></div>
+            <div><dt>Netzeinspeisung</dt><dd id="gridExport">—</dd></div>
+            <div id="importLimitItem" hidden><dt>Bezugsgrenze</dt><dd id="importLimit">—</dd></div>
+            <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
+        </dl>
+        <p id="buyBreakdown" class="detail" hidden></p>
+        <ul id="integrationStatus" class="energy-status"></ul>
+    </section>
     <section class="panel" aria-labelledby="solarTitle">
         <div class="heading">
             <h2 id="solarTitle">Solarleistung</h2>
@@ -125,9 +138,14 @@
         <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
     </section>
     <section class="panel" aria-labelledby="priceTitle">
-        <div class="heading"><h2 id="priceTitle">Vergütungsverlauf</h2><span class="detail readout" id="priceReadout"></span></div>
-        <canvas id="priceCanvas" role="img" aria-label="Vergütung pro Kilowattstunde nach Handelsintervall"></canvas>
-        <p id="priceEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Vergütung vor.</p>
+        <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
+        <div class="control" role="group" aria-label="Preisreihe auswählen">
+            <button id="tariffView" type="button" aria-pressed="true">Einspeisevergütung</button>
+            <button id="spotView" type="button" aria-pressed="false">Börsenpreis · EUR/MWh</button>
+        </div>
+        <p id="peakHint" class="detail" hidden></p>
+        <canvas id="priceCanvas" role="img" aria-label="Preisverlauf nach Handelsintervall"></canvas>
+        <p id="priceEmpty" class="empty" hidden>Für diese Ansicht liegen keine Preise vor.</p>
     </section>
     <footer>
         <div id="quota"></div>
@@ -137,6 +155,7 @@
 </main>
 <script>
     let state = {};
+    let priceView = 'tariff';
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
     const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
@@ -178,6 +197,29 @@
             storageRule.textContent = 'Speicher ' + level + ' · Vollgrenze ' + threshold;
         }
         const unit = (state.currency || 'EUR') + '/kWh';
+        get('tariffView').textContent = 'Einspeisevergütung · ' + unit;
+        get('peakHint').hidden = !state.peakHint;
+        get('peakHint').textContent = state.peakHint || '';
+        const integration = state.integration;
+        get('integrationPanel').hidden = !integration;
+        if (integration) {
+            get('gridImport').textContent = display(integration.import, 'W', 0);
+            get('gridExport').textContent = display(integration.export, 'W', 0);
+            get('importLimitItem').hidden = !Number.isFinite(integration.importLimit);
+            get('importLimit').textContent = display(integration.importLimit, 'W', 0);
+            const purchase = integration.purchase;
+            get('buyTariffItem').hidden = !purchase;
+            get('buyTariffLabel').textContent = purchase ? purchase.period + ' Bezug' : 'Bezugstarif';
+            get('buyTariff').textContent = display(purchase?.total, unit, 4);
+            const breakdown = get('buyBreakdown');
+            breakdown.hidden = !purchase?.split;
+            breakdown.textContent = purchase?.split ? 'Energie ' + display(purchase.energy, unit, 4) + ' · Netz ' + display(purchase.grid, unit, 4) : '';
+            get('integrationStatus').replaceChildren(...integration.status.map(text => {
+                const row = document.createElement('li');
+                row.textContent = text;
+                return row;
+            }));
+        }
         get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
         const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;
         get('batteryMaximumPrice').textContent = display(batteryMaximum, unit, 4);
@@ -205,7 +247,7 @@
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2);
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status || 'Daten werden vorbereitet';
-        get('source').textContent = ({solcast: 'Solcast', meteoblue: 'Meteoblue'})[state.source] || 'Keine Prognosequelle';
+        get('source').textContent = state.forecastLabel || ({solcast: 'Solcast', meteoblue: 'Meteoblue'})[state.source] || 'Keine Prognosequelle';
         get('dailyPanel').hidden = state.source !== 'meteoblue';
         get('forecastLegend').hidden = state.source !== 'solcast';
         get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC): ' + state.quota.used + ' / ' + state.quota.limit : '';
@@ -402,12 +444,13 @@
             }
         }
 
-        const rows = state.prices || [];
+        const from = Math.floor((now - 2 * 3600) / 3600) * 3600;
+        const to = from + 50 * 3600;
+        const rows = (state.prices || []).map(row => ({...row, value: priceView === 'spot' ? row.spot : row.value}))
+            .filter(row => Number.isFinite(row.value) && row.end > from && row.start < to);
         const price = view('price', rows.length > 0);
         if (price) {
-            const from = Math.floor((now - 2 * 3600) / 3600) * 3600;
-            const to = from + 33 * 3600;
-            const unit = (state.currency || 'EUR') + '/kWh';
+            const unit = priceView === 'spot' ? 'EUR/MWh' : (state.currency || 'EUR') + '/kWh';
             const chart = frame(price, rows.map(row => row.value), from, to, unit, time => date(time) + ' ' + hour(time));
             marker(price.ctx, chart.x(now), price.top, price.bottom);
             steps(price.ctx, rows, chart, from, to, 'price');
@@ -415,6 +458,14 @@
         }
     }
 
+    for (const [id, viewName] of [['tariffView', 'tariff'], ['spotView', 'spot']]) {
+        get(id).addEventListener('click', () => {
+            priceView = viewName;
+            get('tariffView').setAttribute('aria-pressed', String(priceView === 'tariff'));
+            get('spotView').setAttribute('aria-pressed', String(priceView === 'spot'));
+            draw();
+        });
+    }
     handleMessage(__PV_INITIAL_DATA__);
     let pending;
     new ResizeObserver(() => {

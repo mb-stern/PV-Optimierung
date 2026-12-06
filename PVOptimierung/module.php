@@ -4,13 +4,22 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Providers.php';
 require_once __DIR__ . '/PlantBindings.php';
+require_once __DIR__ . '/EnergyManager.php';
+require_once __DIR__ . '/EnergyPlan.php';
+require_once __DIR__ . '/GoodWeBattery.php';
+require_once __DIR__ . '/PurchaseTariff.php';
+require_once __DIR__ . '/ForecastVerification.php';
 
+use PVOptimization\EnergyManager;
+use PVOptimization\EnergyPlan;
+use PVOptimization\GoodWeBattery;
+use PVOptimization\ForecastVerification;
 use PVOptimization\PlantBindings;
 use PVOptimization\Providers;
+use PVOptimization\PurchaseTariff;
 
 class PVOptimierung extends IPSModule
 {
-    private const ENERGY_MANAGER = '{2E863560-5434-7166-C3F6-111D5D471A43}';
     private const PRICE_RULE_FIELDS = ['MinimumPrice', 'UseForecast', 'MinimumForecast', 'OnMissingData'];
     private const STORAGE_RULE_FIELDS = ['BatteryLevelVariable', 'BatteryFullLevel'];
 
@@ -27,6 +36,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyFloat('PriceFee', 0);
 
         $this->RegisterPropertyString('ForecastSource', 'none');
+        $this->RegisterPropertyString('ForecastProviders', '[{"Provider":"solcast","Enabled":true,"Weight":50},{"Provider":"meteoblue","Enabled":true,"Weight":50}]');
         $this->RegisterPropertyString('MeteoblueToken', '');
         $this->RegisterPropertyInteger('MeteoblueLimit', 4);
         $this->RegisterPropertyFloat('Latitude', 0);
@@ -59,10 +69,41 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyFloat('PurchasePriceAdder', 0);
         $this->RegisterPropertyInteger('BatteryActionVariable', 0);
         $this->RegisterPropertyInteger('BatteryMaximumPriceVariable', 0);
+        $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
+        $this->RegisterPropertyBoolean('UseEnergyManagerPrices', true);
+        $this->RegisterPropertyBoolean('BatteryArbitrage', false);
+        $this->RegisterPropertyString('PurchaseTariffInput', 'total');
+        $this->RegisterPropertyFloat('PurchaseTotalPrice', 0);
+        $this->RegisterPropertyFloat('OffPeakTotalPrice', 0);
+        $this->RegisterPropertyFloat('FixedPurchasePrice', 0);
+        $this->RegisterPropertyFloat('FixedGridPrice', 0);
+        $this->RegisterPropertyBoolean('DualTariff', false);
+        $this->RegisterPropertyFloat('OffPeakPurchasePrice', 0);
+        $this->RegisterPropertyFloat('OffPeakGridPrice', 0);
+        $this->RegisterPropertyString('OffPeakStart', '22:00');
+        $this->RegisterPropertyString('OffPeakEnd', '06:00');
+        $this->RegisterPropertyBoolean('OffPeakWeekends', false);
+        $this->RegisterPropertyFloat('BatteryEfficiency', 90);
+        $this->RegisterPropertyFloat('MinimumSalePrice', 0);
+        $this->RegisterPropertyFloat('MinimumBatteryMargin', 0.03);
+        $this->RegisterPropertyInteger('BatteryChargeMaximum', 2000);
+        $this->RegisterPropertyInteger('BatteryDischargeMaximum', 2000);
+        $this->RegisterPropertyFloat('BatteryReserve', 20);
+        $this->RegisterPropertyFloat('BatteryTarget', 90);
+        $this->RegisterPropertyInteger('BatteryLookahead', 12);
+        $this->RegisterPropertyBoolean('ImportLimitEnabled', false);
+        $this->RegisterPropertyInteger('MaximumGridImport', 0);
+        $this->RegisterPropertyInteger('ImportHeadroom', 200);
+        $this->RegisterPropertyBoolean('AllowSurplusLoads', false);
+        $this->RegisterPropertyString('ManagedLoads', '[]');
+        $this->RegisterPropertyBoolean('PeakPushEnabled', false);
+        $this->RegisterPropertyInteger('PeakPushVisualization', 0);
+        $this->RegisterPropertyInteger('PeakPushHours', 3);
 
         $this->RegisterAttributeString('State', '{}');
         $this->RegisterAttributeString('Tile', '{}');
         $this->RegisterAttributeInteger('AutomaticControlState', -1);
+        $this->RegisterAttributeString('ForecastCalibration', '{}');
         $this->RegisterVariableFloat('MarketPrice', 'Börsenpreis (EUR/MWh)', '', 10);
         $this->RegisterVariableFloat('Compensation', 'Vergütung pro kWh', '', 20);
         $this->RegisterVariableString('CurrencyCode', 'Vergütungswährung', '', 30);
@@ -74,6 +115,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterVariableBoolean('RecommendationValid', 'Einspeiseempfehlung verfügbar', '', 90);
         $this->RegisterVariableString('ControlStatus', 'Regelungsstatus', '', 100);
         $this->RegisterVariableString('PurchaseMarketData', 'Bezugspreise für Energie Manager', '', 110);
+        $this->RegisterVariableString('IntegrationStatus', 'Energie-Manager-Regelung', '', 120);
         $this->RegisterTimer('Update', 0, 'PVOPT_Update($_IPS["TARGET"]);');
         $this->SetVisualizationType(1);
     }
@@ -89,11 +131,23 @@ class PVOptimierung extends IPSModule
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
         $source = $this->ReadPropertyString('ForecastSource');
         $storageRule = $this->usesStorageRule();
+        $tariffFields = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'));
         foreach ($form['elements'] as &$element) {
             if (($element['name'] ?? '') === 'MeteoblueSettings') {
-                $element['visible'] = $source === 'meteoblue';
+                $element['visible'] = $source === 'meteoblue' || $source === 'weighted';
             } elseif (($element['name'] ?? '') === 'SolcastSettings') {
-                $element['visible'] = $source === 'solcast';
+                $element['visible'] = $source === 'solcast' || $source === 'weighted';
+            } elseif (($element['name'] ?? '') === 'ForecastProviders') {
+                $element['visible'] = $source === 'weighted';
+            } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
+                foreach ($element['items'] as &$item) {
+                    if (isset($tariffFields[$item['name'] ?? ''])) {
+                        $item['visible'] = $tariffFields[$item['name']];
+                    }
+                }
+                unset($item);
+            } elseif (($element['name'] ?? '') === 'ForecastCalibrationSettings') {
+                $element['items'][0]['caption'] = $this->forecastCalibrationSummary();
             } elseif (($element['name'] ?? '') === 'ControlSettings') {
                 foreach ($element['items'] as &$item) {
                     if (in_array($item['name'] ?? '', self::PRICE_RULE_FIELDS, true)) {
@@ -117,8 +171,26 @@ class PVOptimierung extends IPSModule
 
     public function UpdateForecastFields(string $source): void
     {
-        $this->UpdateFormField('MeteoblueSettings', 'visible', $source === 'meteoblue');
-        $this->UpdateFormField('SolcastSettings', 'visible', $source === 'solcast');
+        $this->UpdateFormField('MeteoblueSettings', 'visible', $source === 'meteoblue' || $source === 'weighted');
+        $this->UpdateFormField('SolcastSettings', 'visible', $source === 'solcast' || $source === 'weighted');
+        $this->UpdateFormField('ForecastProviders', 'visible', $source === 'weighted');
+    }
+
+    public function UpdateTariffFields(string $mode, bool $dual): void
+    {
+        foreach ($this->tariffVisibility($mode, $dual) as $field => $visible) {
+            $this->UpdateFormField($field, 'visible', $visible);
+        }
+    }
+
+    private function tariffVisibility(string $mode, bool $dual): array
+    {
+        $split = $mode === 'split';
+        return [
+            'PurchaseTotalPrice' => !$split, 'FixedPurchasePrice' => $split, 'FixedGridPrice' => $split,
+            'OffPeakTotalPrice' => $dual && !$split, 'OffPeakPurchasePrice' => $dual && $split, 'OffPeakGridPrice' => $dual && $split,
+            'OffPeakStart' => $dual, 'OffPeakEnd' => $dual, 'OffPeakWeekends' => $dual,
+        ];
     }
 
     public function UpdateCurtailmentFields(string $mode): void
@@ -200,6 +272,175 @@ class PVOptimierung extends IPSModule
         return $instances === [] ? 'Keine GoodWe- oder Hoymiles-OpenDTU-Instanz gefunden.' : implode("\n", $instances);
     }
 
+    public function EvaluateForecast(bool $apply): string
+    {
+        try {
+            $zone = new DateTimeZone($this->ReadPropertyString('TimeZone'));
+        } catch (Exception) {
+            return 'Zeitzone prüfen.';
+        }
+        $today = new DateTimeImmutable('today', $zone);
+        $energy = EnergyManager::read($this->ReadPropertyInteger('EnergyManagerInstance'));
+        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
+        $meters = $this->forecastMeters($plants);
+        $key = $this->forecastCalibrationKey($meters, $zone);
+        $state = json_decode($this->ReadAttributeString('State'), true) ?? [];
+        $result = ForecastVerification::compare($state, $meters, $key, $today);
+        if ($result['factor'] === null) {
+            return $result['message'] . "\nFür eine Korrektur braucht es mindestens drei vergleichbare Tage.";
+        }
+        $before = $this->forecastCorrection($key);
+        $message = sprintf('Bisheriger Faktor %.3f · Vorschlag %.3f anhand von %d Tagen.', $before, $result['factor'], $result['count']);
+        if ($apply) {
+            $this->WriteAttributeString('ForecastCalibration', json_encode(
+                ['key' => $key, 'factor' => $result['factor'], 'count' => $result['count'], 'date' => $today->format('Y-m-d')],
+                JSON_THROW_ON_ERROR
+            ));
+            $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary());
+            $message = sprintf('Faktor von %.3f auf %.3f geändert · %d Vergleichstage.', $before, $result['factor'], $result['count']);
+        }
+        return $message . "\n" . $result['message'];
+    }
+
+    public function ResetForecastCalibration(): void
+    {
+        $this->WriteAttributeString('ForecastCalibration', '{}');
+        $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary());
+    }
+
+    public function FindEnergyManagerDevices(): string
+    {
+        $energy = EnergyManager::read($this->ReadPropertyInteger('EnergyManagerInstance'));
+        if (!$energy['available']) {
+            return 'Eine Energie-Manager-Instanz auswählen und die Konfiguration speichern.';
+        }
+        $list = [];
+        foreach ($energy['plants'] as $plant) {
+            $list[] = ($plant['Name'] ?? 'PV-Anlage') . ' · Messvariable #' . (int) ($plant['VariableID'] ?? 0);
+        }
+        foreach ($energy['loads'] as $id => $load) {
+            $list[] = $load['name'] . ' · Modusvariable #' . $id;
+        }
+        return $list === [] ? 'Keine PV-Anlagen oder Verbraucher zugeordnet.' : implode("\n", $list);
+    }
+
+    public function ImportEnergyManagerPlants(): string
+    {
+        $energy = EnergyManager::read($this->ReadPropertyInteger('EnergyManagerInstance'));
+        $rows = $this->plantSettings($energy, true);
+        if ($energy['plants'] === [] || $rows === []) {
+            return 'Keine PV-Messvariablen im ausgewählten Energie Manager gefunden.';
+        }
+        $this->UpdateFormField('Plants', 'values', $rows);
+        return 'Anlagenliste geladen. Betriebsart und Grenzwerte prüfen und speichern.';
+    }
+
+    public function TestEnergyIntegration(string $scenario): string
+    {
+        $manager = $this->ReadPropertyInteger('EnergyManagerInstance');
+        $energy = EnergyManager::read($manager);
+        if (!$energy['available']) {
+            return 'Simulation · Energie-Manager-Instanz auswählen und speichern.';
+        }
+        $now = time();
+        try {
+            $zone = new DateTimeZone($this->ReadPropertyString('TimeZone'));
+        } catch (Exception) {
+            return 'Simulation · Zeitzone prüfen.';
+        }
+        $options = $this->energyOptions($now, $zone);
+        $selection = $this->selectedLoads($energy);
+        $currency = $this->ReadPropertyString('Currency');
+        $setups = match ($scenario) {
+            'all' => ['charge', 'sell', 'curtail', 'import', 'missing'],
+            'charge', 'sell', 'curtail', 'import', 'missing' => [$scenario],
+            default => throw new InvalidArgumentException('Unbekanntes Testszenario.'),
+        };
+        $lines = ['Simulation mit gespeicherten Einstellungen'];
+        $lines[] = 'Bezug / Einspeisung · ' . ($energy['import'] === null ? 'fehlend' : round($energy['import']) . ' / ' . round($energy['export']) . ' W');
+        $lines[] = 'Marktdaten · ' . ($energy['market'] > 0 ? '#' . $energy['market'] : 'keine Preisvariable');
+        if ($this->usesManagerPrices()) {
+            try {
+                $rows = EnergyManager::prices($energy['market']);
+                $future = array_filter($rows, static fn(array $row): bool => $row['end'] > $now);
+                $lines[] = 'Gültige Preisintervalle ab jetzt · ' . count($future);
+            } catch (RuntimeException $error) {
+                $lines[] = $error->getMessage();
+            }
+        }
+        $lines[] = 'GoodWe-Aktionen · ' . (GoodWeBattery::available($energy['battery']['instance'] ?? 0) ? 'vorhanden' : 'fehlen');
+        if ($options['purchase'] !== null) {
+            $lines[] = sprintf('Bezugstarif · %.4f %s/kWh', $options['purchase']['total'], $currency);
+        }
+
+        $threshold = $options['efficiency'] > 0
+            ? max($options['minimumSale'], $options['saleCost'] / $options['efficiency'] + $options['margin']) + 0.10 : 0.50;
+        foreach ($setups as $setup) {
+            $example = $energy;
+            $example['import'] = 0.0;
+            $example['export'] = 0.0;
+            if ($example['battery'] !== null) {
+                $example['battery']['soc'] = max(0, $options['reserve'] - 1);
+            }
+            $price = 0.0;
+            $future = [];
+            $label = match ($setup) {
+                'charge' => 'Vorladen vor Hochpreisfenster',
+                'sell' => 'Entladen bei hoher Vergütung',
+                'curtail' => 'Voller Speicher und negative Vergütung',
+                'import' => 'Netzbezugsgrenze überschritten',
+                'missing' => 'Preis und Netzzähler fehlen',
+            };
+            if ($setup === 'charge') {
+                $future[] = ['start' => $now + 900, 'end' => $now + 1800, 'value' => $threshold];
+            } elseif ($setup === 'sell') {
+                $price = $threshold;
+                if ($example['battery'] !== null) {
+                    $example['battery']['soc'] = 100;
+                }
+            } elseif ($setup === 'curtail') {
+                $price = -0.05;
+                $example['export'] = 4000.0;
+                if ($example['battery'] !== null) {
+                    $example['battery']['soc'] = 100;
+                }
+                foreach ($selection as $id => $selected) {
+                    if ($selected['surplus']) {
+                        $example['loads'][$id]['mode'] = 1;
+                    }
+                }
+            } elseif ($setup === 'import') {
+                $example['import'] = ($options['importLimit'] ?? 4000) + 500;
+                foreach ($selection as $id => $selected) {
+                    if ($selected['shed']) {
+                        $example['loads'][$id]['mode'] = 0;
+                        $example['loads'][$id]['power'] = max(100.0, $selected['watts']);
+                    }
+                }
+            } else {
+                $price = null;
+                $example['import'] = $example['export'] = null;
+            }
+            [$watts, $batteryStatus] = EnergyPlan::battery($example, $future, $price, $options, $now, false);
+            $loadPlan = EnergyPlan::loads($example, $selection, [], [
+                'limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus'],
+            ], $price);
+            $level = $setup === 'curtail' ? 100.0 : ($example['battery']['soc'] ?? null);
+            $decision = $this->recommendation($price, $this->ReadPropertyFloat('MinimumForecast'), $level);
+            $lines[] = '';
+            $lines[] = $label;
+            $lines[] = 'Batterie · ' . $batteryStatus . ($watts !== 0 ? ' · ' . abs($watts) . ' W' : '');
+            $lines[] = $loadPlan === [] ? 'Verbraucher · keine Aktion' : $example['loads'][$loadPlan['id']]['name'] . ' · ' . $loadPlan['reason'];
+            $lines[] = 'PV · ' . (!$this->automaticControlEnabled() ? 'Automatik aus'
+                : ($decision === false ? 'Reduziertes Limit · bei eingebundenem GoodWe zuerst dort' : ($decision === true ? 'Normales Limit' : 'Zustand halten')));
+            if ($setup === 'charge') {
+                $hint = $this->peakHint($future, $options, $zone, $now);
+                $lines[] = $hint === null ? 'Push · kein Hochpreishinweis' : 'Push-Vorschau · ' . $hint['text'];
+            }
+        }
+        return implode("\n", $lines);
+    }
+
     public function TestControl(string $scenario): string
     {
         $storageRule = $this->usesStorageRule();
@@ -266,11 +507,12 @@ class PVOptimierung extends IPSModule
         try {
             $stored = $this->ReadAttributeString('State');
             $state = json_decode($stored, true) ?? [];
+            $energy = EnergyManager::read($this->ReadPropertyInteger('EnergyManagerInstance'));
             $zoneName = trim($this->ReadPropertyString('TimeZone'));
             try {
                 $zone = new DateTimeZone($zoneName);
                 $today = (new DateTimeImmutable('now', $zone))->setTime(0, 0);
-                $this->updateMarket($state, $today, $manual);
+                $this->updateMarket($state, $today, $manual, $energy);
                 $this->updateForecast($state, $today, $manual);
             } catch (Exception $error) {
                 $zone = new DateTimeZone('UTC');
@@ -278,7 +520,10 @@ class PVOptimierung extends IPSModule
                 $state['market'] = ['error' => 'Ungültige Zeitzone.'];
                 $state['forecast'] = ['error' => 'Ungültige Zeitzone.'];
             }
-            $this->publish($state, $today);
+            $this->publish($state, $today, $energy);
+            if ($this->usesManagerPrices()) {
+                unset($state['market']);
+            }
             $updated = json_encode($state, JSON_THROW_ON_ERROR);
             if ($updated !== $stored) {
                 $this->WriteAttributeString('State', $updated);
@@ -288,8 +533,16 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function updateMarket(array &$state, DateTimeImmutable $today, bool $manual): void
+    private function updateMarket(array &$state, DateTimeImmutable $today, bool $manual, array $energy): void
     {
+        if ($this->usesManagerPrices()) {
+            try {
+                $state['market'] = ['rows' => EnergyManager::prices($energy['market'])];
+            } catch (RuntimeException $error) {
+                $state['market'] = ['error' => $error->getMessage()];
+            }
+            return;
+        }
         $source = $this->ReadPropertyString('PriceSource');
         $token = trim($this->ReadPropertyString('EntsoeToken'));
         $area = strtoupper(trim($this->ReadPropertyString('MarketArea')));
@@ -337,10 +590,42 @@ class PVOptimierung extends IPSModule
     private function updateForecast(array &$state, DateTimeImmutable $today, bool $manual): void
     {
         $source = $this->ReadPropertyString('ForecastSource');
-        if ($source === 'none') {
+        if ($source === 'weighted') {
             $state['forecast'] = [];
-            return;
+            foreach ($this->forecastWeights() as $provider => $weight) {
+                $state['forecastByProvider'][$provider] ??= [];
+                $cache = &$state['forecastByProvider'][$provider];
+                $this->updateForecastProvider($state, $cache, $today, $manual, $provider);
+                unset($cache);
+            }
+        } elseif ($source === 'none') {
+            $state['forecast'] = [];
+        } else {
+            $state['forecast'] ??= [];
+            $cache = &$state['forecast'];
+            $this->updateForecastProvider($state, $cache, $today, $manual, $source);
         }
+    }
+
+    private function forecastWeights(): array
+    {
+        $settings = json_decode($this->ReadPropertyString('ForecastProviders'), true);
+        $active = [];
+        foreach (is_array($settings) ? $settings : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $provider = $row['Provider'] ?? '';
+            $weight = (float) ($row['Weight'] ?? 0);
+            if (($row['Enabled'] ?? false) && in_array($provider, ['solcast', 'meteoblue'], true) && $weight > 0 && is_finite($weight)) {
+                $active[$provider] = $weight;
+            }
+        }
+        return $active;
+    }
+
+    private function updateForecastProvider(array &$state, array &$cache, DateTimeImmutable $today, bool $manual, string $source): void
+    {
         $daily = $source === 'meteoblue';
         $token = trim($this->ReadPropertyString($daily ? 'MeteoblueToken' : 'SolcastToken'));
         $site = trim($this->ReadPropertyString('SolcastSite'));
@@ -358,10 +643,9 @@ class PVOptimierung extends IPSModule
         $field = trim($this->ReadPropertyString('MeteoblueField'));
         $unit = $this->ReadPropertyString('MeteoblueUnit');
         $key = hash('sha256', serialize([$source, $token, $daily ? [$parameters, $field, $unit, $today->getTimezone()->getName()] : $site]));
-        if (($state['forecast']['key'] ?? null) !== $key) {
-            $state['forecast'] = ['key' => $key];
+        if (($cache['key'] ?? null) !== $key) {
+            $cache = ['key' => $key];
         }
-        $cache = &$state['forecast'];
         if (!in_array($source, ['meteoblue', 'solcast'], true) || $token === '' || (!$daily && !preg_match('/^[a-zA-Z0-9-]+$/D', $site))) {
             $cache['error'] = 'Prognosequelle, API-Schlüssel und ggf. Solcast Resource ID prüfen.';
             return;
@@ -399,7 +683,7 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function publish(array &$state, DateTimeImmutable $today): void
+    private function publish(array &$state, DateTimeImmutable $today, array $energy): void
     {
         $now = time();
         $currency = $this->ReadPropertyString('Currency');
@@ -425,8 +709,8 @@ class PVOptimierung extends IPSModule
             if ($purchase !== null && $row['end'] > $now) {
                 $purchasePrices[] = ['start' => $row['start'], 'end' => $row['end'], 'price' => round($purchase * 100, 4)];
             }
-            if ($converted !== null && $row['end'] > $now - 7200 && $row['start'] < $now + 30 * 3600) {
-                $graphPrices[] = ['start' => $row['start'], 'end' => $row['end'], 'value' => $converted];
+            if ($row['end'] > $now - 7200 && $row['start'] < $now + 48 * 3600) {
+                $graphPrices[] = ['start' => $row['start'], 'end' => $row['end'], 'value' => $converted, 'spot' => $row['value']];
             }
         }
 
@@ -435,12 +719,69 @@ class PVOptimierung extends IPSModule
         $forecast = $state['forecast'] ?? [];
         $forecastRows = $now - ($forecast['updated'] ?? 0) <= 36 * 3600 ? $forecast['rows'] ?? [] : [];
         $tomorrow = Providers::dayEnergy($forecastRows, $today->modify('+1 day'), $daily);
-        $plants = PlantBindings::resolve($this->ReadPropertyString('Plants'), $this->InstanceID);
+        $forecastLabel = '';
+        if ($source === 'weighted') {
+            $providers = $this->forecastWeights();
+            $total = $weightSum = 0.0;
+            $errors = [];
+            $source = 'none';
+            $forecastRows = [];
+            foreach ($providers as $provider => $weight) {
+                $cache = $state['forecastByProvider'][$provider] ?? [];
+                $rows = $now - ($cache['updated'] ?? 0) <= 36 * 3600 ? $cache['rows'] ?? [] : [];
+                $estimate = Providers::dayEnergy($rows, $today->modify('+1 day'), $provider === 'meteoblue');
+                if ($estimate !== null) {
+                    $total += $estimate * $weight;
+                    $weightSum += $weight;
+                }
+                if ($rows !== [] && ($source === 'none' || $provider === 'solcast')) {
+                    $source = $provider;
+                    $forecastRows = $rows;
+                }
+                if (!empty($cache['error'])) {
+                    $errors[] = $cache['error'];
+                }
+            }
+            $tomorrow = $weightSum > 0 ? $total / $weightSum : null;
+            $forecastLabel = $tomorrow === null ? 'Gewichtete Prognose fehlt' : 'Gewichtete Tagesprognose';
+            $daily = $source === 'meteoblue';
+            $forecast['error'] = implode(' · ', $errors);
+        }
+        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
+        $calibrationKey = $this->forecastCalibrationKey($this->forecastMeters($plants), $today->getTimezone());
+        if ($tomorrow !== null) {
+            $date = $today->modify('+1 day')->format('Y-m-d');
+            $state['forecastJournal'][$date] = ['key' => $calibrationKey, 'value' => $tomorrow];
+        }
+        $correction = $this->forecastCorrection($calibrationKey);
+        if ($correction !== 1.0) {
+            $tomorrow = $tomorrow === null ? null : $tomorrow * $correction;
+            foreach ($forecastRows as &$row) {
+                $row['value'] *= $correction;
+            }
+            unset($row);
+            $forecastLabel = ($forecastLabel ?: ucfirst($source)) . ' · korrigiert';
+        }
         $power = $this->measure($state, $plants, $now);
         $storageRule = $this->usesStorageRule();
-        $batteryLevel = $storageRule ? $this->batteryLevel() : null;
+        $batteryLevel = $storageRule ? $this->batteryLevel($energy) : null;
         $decision = $this->recommendation($compensation, $tomorrow, $batteryLevel);
-        [$status, $plantStatuses] = $this->control($state, $plants, $decision, $now);
+        $energyOptions = $this->energyOptions($now, $today->getTimezone());
+        $integration = $this->coordinateEnergy($state, $energy, $graphPrices, $compensation, $now, $energyOptions);
+        $peakHint = $this->peakHint($graphPrices, $energyOptions, $today->getTimezone(), $now);
+        $this->notifyPeak($state, $peakHint, $now);
+        [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $integration['surplusChanging']);
+        [$status, $plantStatuses] = $this->control($state, $plants, $pvDecision, $now, onlyGoodWe: $goodWeFirst);
+        if ($pvWait !== '') {
+            $status = $pvWait;
+        }
+        if ($pvDecision === false && $this->automaticControlEnabled() && $plants !== []) {
+            $state['forecastCurtailment'][$today->format('Y-m-d')] = true;
+        }
+        $oldestForecast = $today->modify('-14 days')->format('Y-m-d');
+        foreach (['forecastJournal', 'forecastCurtailment'] as $key) {
+            $state[$key] = array_filter($state[$key] ?? [], static fn(string $date): bool => $date >= $oldestForecast, ARRAY_FILTER_USE_KEY);
+        }
         $batteryTarget = $this->batteryControlTarget($plants);
         $plantReadings = [];
         foreach ($plants as $index => $plant) {
@@ -464,6 +805,7 @@ class PVOptimierung extends IPSModule
         $this->SetValue('RecommendationValid', $decision !== null);
         $details = array_map(static fn(array $plant): string => $plant['name'] . ' · ' . $plant['status'], $plantReadings);
         $this->SetValue('ControlStatus', implode("\n", [$status, ...$details]));
+        $this->SetValue('IntegrationStatus', implode("\n", $integration['status']));
         $marketData = json_encode($purchasePrices, JSON_THROW_ON_ERROR);
         if ($marketData !== $this->GetValue('PurchaseMarketData')) {
             $this->SetValue('PurchaseMarketData', $marketData);
@@ -486,9 +828,18 @@ class PVOptimierung extends IPSModule
             'showBattery' => $purchaseEnabled || $this->ReadPropertyInteger('BatteryActionVariable') > 0,
             'purchasePrice' => $purchasePrice,
             'batteryMaximumPrice' => $this->batteryMaximumPrice(),
+            'integration' => $this->ReadPropertyInteger('EnergyManagerInstance') > 0 ? [
+                'import' => $energy['import'],
+                'export' => $energy['export'],
+                'importLimit' => $energyOptions['importLimit'],
+                'purchase' => $energyOptions['purchase'],
+                'status' => $integration['status'],
+            ] : null,
+            'peakHint' => $peakHint['text'] ?? null,
             'source' => $source,
             'actual' => array_values($state['samples'] ?? []),
             'forecast' => $forecastRows,
+            'forecastLabel' => $forecastLabel,
             'prices' => $graphPrices,
             'marketError' => $rate > 0 ? ($state['market']['error'] ?? '') : 'Wechselkurs in der Konfiguration fehlt.',
             'forecastError' => $forecast['error'] ?? '',
@@ -511,6 +862,362 @@ class PVOptimierung extends IPSModule
     private function updateLock(): string
     {
         return 'PVOptimierung.' . $this->InstanceID;
+    }
+
+    private function usesManagerPrices(): bool
+    {
+        return $this->ReadPropertyInteger('EnergyManagerInstance') > 0 && $this->ReadPropertyBoolean('UseEnergyManagerPrices');
+    }
+
+    private function forecastMeters(array $plants): array
+    {
+        $meters = [];
+        if ($plants === []) {
+            $id = $this->ReadPropertyInteger('PowerVariable');
+            return $id > 0 ? [$id => $this->ReadPropertyString('PowerUnit')] : [];
+        }
+        foreach ($plants as $plant) {
+            $id = $plant['power'];
+            if ($id <= 0 || ($meters[$id] ?? $plant['unit']) !== $plant['unit']) {
+                return [];
+            }
+            $meters[$id] = $plant['unit'];
+        }
+        ksort($meters);
+        return $meters;
+    }
+
+    private function forecastCalibrationKey(array $meters, DateTimeZone $zone): string
+    {
+        return hash('sha256', serialize([
+            $meters, $zone->getName(), $this->ReadPropertyString('ForecastSource'), $this->forecastWeights(),
+            $this->ReadPropertyString('SolcastSite'), $this->ReadPropertyString('MeteoblueField'),
+            $this->ReadPropertyString('MeteoblueUnit'), $this->ReadPropertyFloat('Latitude'),
+            $this->ReadPropertyFloat('Longitude'), $this->ReadPropertyFloat('Capacity'),
+            $this->ReadPropertyInteger('Altitude'), $this->ReadPropertyFloat('Tilt'), $this->ReadPropertyFloat('Facing'),
+            $this->ReadPropertyFloat('Efficiency'), $this->ReadPropertyInteger('Tracker'),
+        ]));
+    }
+
+    private function forecastCorrection(string $key): float
+    {
+        $current = json_decode($this->ReadAttributeString('ForecastCalibration'), true) ?? [];
+        return ($current['key'] ?? '') === $key ? (float) ($current['factor'] ?? 1.0) : 1.0;
+    }
+
+    private function forecastCalibrationSummary(): string
+    {
+        $current = json_decode($this->ReadAttributeString('ForecastCalibration'), true) ?? [];
+        return isset($current['date']) ? sprintf('Korrekturfaktor %.3f · %s · %d Vergleichstage', $current['factor'], $current['date'], $current['count'])
+            : 'Korrekturfaktor 1,00';
+    }
+
+    private function plantSettings(array $energy, bool $merge = false): array
+    {
+        $configuration = $this->ReadPropertyString('Plants');
+        $decoded = json_decode($configuration, true);
+        $rows = is_array($decoded) ? $decoded : [];
+        if ($rows !== [] && !$merge) {
+            return $rows;
+        }
+        $used = array_column(PlantBindings::resolve($configuration, $this->InstanceID), 'power');
+        foreach ($energy['plants'] as $plant) {
+            $power = (int) ($plant['VariableID'] ?? 0);
+            if ($power > 0 && !in_array($power, $used, true) && IPS_VariableExists($power) && IPS_GetParent($power) !== $this->InstanceID) {
+                $rows[] = ['Instance' => IPS_GetParent($power), 'Mode' => 'monitor', 'Power' => $power, 'Unit' => 'w', 'Target' => 0, 'Normal' => 0, 'Restricted' => 0];
+                $used[] = $power;
+            }
+        }
+        return $rows;
+    }
+
+    private function energyOptions(int $now, DateTimeZone $zone): array
+    {
+        $split = $this->ReadPropertyString('PurchaseTariffInput') === 'split';
+        $tariff = [
+            'highEnergy' => $this->ReadPropertyFloat($split ? 'FixedPurchasePrice' : 'PurchaseTotalPrice'),
+            'highGrid' => $split ? $this->ReadPropertyFloat('FixedGridPrice') : 0,
+            'lowEnergy' => $this->ReadPropertyFloat($split ? 'OffPeakPurchasePrice' : 'OffPeakTotalPrice'),
+            'lowGrid' => $split ? $this->ReadPropertyFloat('OffPeakGridPrice') : 0,
+            'dual' => $this->ReadPropertyBoolean('DualTariff'),
+            'start' => trim($this->ReadPropertyString('OffPeakStart')),
+            'end' => trim($this->ReadPropertyString('OffPeakEnd')),
+            'weekends' => $this->ReadPropertyBoolean('OffPeakWeekends'),
+        ];
+        $purchase = PurchaseTariff::at($now, $zone, $tariff);
+        $nextCheaper = $purchase === null ? null : PurchaseTariff::nextCheaper($now, $zone, $tariff, $purchase['total']);
+        if ($purchase !== null) {
+            $purchase['split'] = $split;
+        }
+        $fixed = $tariff['highEnergy'] + $tariff['highGrid'];
+        $low = $tariff['lowEnergy'] + $tariff['lowGrid'];
+        return [
+            'enabled' => $this->ReadPropertyBoolean('BatteryArbitrage'),
+            'purchase' => isset($purchase['total']) ? $purchase : null,
+            'cost' => $purchase['total'] ?? null,
+            'saleCost' => $tariff['dual'] ? max($fixed, $low) : $fixed,
+            'nextCheaper' => $nextCheaper,
+            'efficiency' => min(1.0, $this->ReadPropertyFloat('BatteryEfficiency') / 100),
+            'minimumSale' => $this->ReadPropertyFloat('MinimumSalePrice'),
+            'margin' => max(0, $this->ReadPropertyFloat('MinimumBatteryMargin')),
+            'maxCharge' => max(0, min(10000, $this->ReadPropertyInteger('BatteryChargeMaximum'))),
+            'maxDischarge' => max(0, min(10000, $this->ReadPropertyInteger('BatteryDischargeMaximum'))),
+            'reserve' => max(0, min(100, $this->ReadPropertyFloat('BatteryReserve'))),
+            'target' => max(0, min(100, $this->ReadPropertyFloat('BatteryTarget'))),
+            'lookahead' => max(1, min(48, $this->ReadPropertyInteger('BatteryLookahead'))),
+            'importLimit' => $this->ReadPropertyBoolean('ImportLimitEnabled') ? max(0, $this->ReadPropertyInteger('MaximumGridImport')) : null,
+            'headroom' => max(0, $this->ReadPropertyInteger('ImportHeadroom')),
+            'surplus' => $this->ReadPropertyBoolean('AllowSurplusLoads'),
+        ];
+    }
+
+    private function selectedLoads(array $energy): array
+    {
+        $rows = json_decode($this->ReadPropertyString('ManagedLoads'), true);
+        $selected = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $id = (int) ($row['ModeVariable'] ?? 0);
+            if (!isset($energy['loads'][$id])) {
+                continue;
+            }
+            $power = (float) ($row['RatedPower'] ?? 0);
+            $selected[$id] = [
+                'shed' => (bool) ($row['Shed'] ?? false),
+                'surplus' => (bool) ($row['Surplus'] ?? false),
+                'watts' => $power > 0 ? $power : $energy['loads'][$id]['nominal'],
+            ];
+        }
+        return $selected;
+    }
+
+    private function peakHint(array $prices, array $options, DateTimeZone $zone, int $now): ?array
+    {
+        if ($options['cost'] === null || $options['efficiency'] <= 0) {
+            return null;
+        }
+        $minimum = max($options['minimumSale'], $options['cost'] / $options['efficiency'] + $options['margin']);
+        $window = null;
+        foreach ($prices as $row) {
+            if ($row['start'] <= $now || $row['start'] > $now + $options['lookahead'] * 3600) {
+                continue;
+            }
+            if ($row['value'] === null || $row['value'] < $minimum || ($window !== null && $row['start'] !== $window['end'])) {
+                if ($window !== null) {
+                    break;
+                }
+                continue;
+            }
+            $window = $window === null ? $row : [
+                'start' => $window['start'], 'end' => $row['end'], 'value' => max($window['value'], $row['value']),
+            ];
+        }
+        if ($window === null) {
+            return null;
+        }
+        $from = (new DateTimeImmutable('@' . $window['start']))->setTimezone($zone)->format('d.m. H:i');
+        $to = (new DateTimeImmutable('@' . $window['end']))->setTimezone($zone)->format('H:i');
+        return [
+            'start' => $window['start'],
+            'end' => $window['end'],
+            'text' => sprintf(
+                '%s bis %s Uhr · Vergütung bis %.4f %s/kWh · berechnete Schwelle %.4f',
+                $from, $to, $window['value'], $this->ReadPropertyString('Currency'), $minimum
+            ),
+        ];
+    }
+
+    private function notifyPeak(array &$state, ?array $hint, int $now): void
+    {
+        $visualization = $this->ReadPropertyInteger('PeakPushVisualization');
+        if ($hint === null || !$this->ReadPropertyBoolean('PeakPushEnabled') || $visualization <= 0
+            || $hint['start'] - $now > $this->ReadPropertyInteger('PeakPushHours') * 3600
+            || $hint['start'] < ($state['pushUntil'] ?? 0) || $now - ($state['pushAttempt'] ?? 0) < 900
+            || !IPS_InstanceExists($visualization) || !function_exists('VISU_PostNotification')) {
+            return;
+        }
+        $state['pushAttempt'] = $now;
+        try {
+            if (@VISU_PostNotification($visualization, 'PV-Preisfenster', $hint['text'], 'Info', $this->InstanceID) !== false) {
+                $state['pushUntil'] = $hint['end'];
+            }
+        } catch (Throwable $error) {
+            $this->SendDebug('PV-Preisfenster', $error->getMessage(), 0);
+        }
+    }
+
+    private function coordinateEnergy(array &$state, array $energy, array $prices, ?float $price, int $now, array $options): array
+    {
+        $owner = $state['batteryCommand'] ?? [];
+        $battery = $energy['battery'];
+        $cost = $state['recentBatteryCharge'] ?? [];
+        $currency = $this->ReadPropertyString('Currency');
+        if ($battery !== null && $battery['soc'] !== null) {
+            if (($cost['instance'] ?? 0) !== $battery['instance'] || ($cost['currency'] ?? '') !== $currency
+                || $battery['soc'] < ($cost['startSoc'] ?? 0)) {
+                $cost = [];
+            }
+            if ($cost !== [] && ($owner['watts'] ?? 0) > 0 && $battery['power'] > 0 && $options['cost'] !== null
+                && GoodWeBattery::currentMode($battery['instance']) === 11) {
+                $cost['price'] = max($cost['price'], $options['cost']);
+                $cost['chargedUpTo'] = max($cost['chargedUpTo'], $battery['soc']);
+            }
+        }
+        $options['recentCharge'] = $cost === [] ? null : $cost;
+        [$watts, $batteryStatus] = EnergyPlan::battery($energy, $prices, $price, $options, $now, ($owner['watts'] ?? 0) > 0);
+        $actionStatus = $this->applyBatteryPlan($state, $energy, $watts, $now);
+        if ($cost === [] && $watts > 0 && ($state['batteryCommand']['watts'] ?? 0) > 0 && $battery !== null) {
+            $cost = [
+                'instance' => $battery['instance'], 'currency' => $currency, 'price' => $options['cost'],
+                'startSoc' => $battery['soc'], 'chargedUpTo' => $battery['soc'],
+            ];
+        }
+        if ($cost !== [] && $watts <= 0 && $battery !== null && $battery['soc'] !== null
+            && $battery['soc'] <= $cost['startSoc']) {
+            $cost = [];
+        }
+        $state['recentBatteryCharge'] = $cost;
+        $status = [$batteryStatus . ($actionStatus === '' ? '' : ' · ' . $actionStatus)];
+
+        $selection = $this->selectedLoads($energy);
+        $owned = $state['managedLoads'] ?? [];
+        foreach ($owned as $id => $record) {
+            if (!isset($energy['loads'][$id]) && isset($record['manager']) && IPS_VariableExists($id)
+                && IPS_GetParent($id) === $record['manager']) {
+                $mode = EnergyManager::number($id);
+                $energy['loads'][$id] = ['name' => IPS_GetName($id), 'mode' => $mode === null ? null : (int) $mode, 'power' => null];
+            }
+            $current = $energy['loads'][$id]['mode'] ?? null;
+            if ($current !== null && $current !== $record['set'] && $now - $record['at'] >= 45) {
+                unset($owned[$id]);
+            } elseif ($current !== null && $current !== $record['set']) {
+                unset($selection[$id]);
+            }
+        }
+        $loadOptions = ['limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus']];
+        $loadPlan = EnergyPlan::loads($energy, $selection, $owned, $loadOptions, $price);
+        $surplusChanging = false;
+        if ($loadPlan !== []) {
+            $id = $loadPlan['id'];
+            $name = $energy['loads'][$id]['name'];
+            if (GoodWeBattery::actionAvailable($id, 1) && @RequestAction($id, $loadPlan['mode'])) {
+                $status[] = $name . ' · ' . $loadPlan['reason'];
+                $surplusChanging = $loadPlan['mode'] === 0 && !$loadPlan['restore'];
+                if ($loadPlan['restore']) {
+                    unset($owned[$id]);
+                } else {
+                    $restore = $owned[$id]['restore'] ?? $energy['loads'][$id]['mode'];
+                    if ($restore === $loadPlan['mode']) {
+                        unset($owned[$id]);
+                    } else {
+                        $owned[$id] = [
+                            'restore' => $restore,
+                            'set' => $loadPlan['mode'],
+                            'manager' => IPS_GetParent($id),
+                            'watts' => max($selection[$id]['watts'], $energy['loads'][$id]['power'] ?? 0),
+                            'at' => $now,
+                        ];
+                    }
+                }
+            } else {
+                $status[] = $name . ' · Energie Manager hat die Aktion nicht angenommen';
+            }
+        }
+        $state['managedLoads'] = $owned;
+
+        if ($options['importLimit'] !== null && $energy['import'] === null) {
+            $status[] = 'Netzbezugsgrenze · Netzzähler fehlt';
+        } elseif ($options['importLimit'] !== null && $energy['import'] > $options['importLimit']) {
+            $status[] = 'Netzbezugsgrenze überschritten';
+        }
+        foreach ($energy['loads'] as $load) {
+            if (($load['power'] ?? 0) > 50) {
+                $status[] = $load['name'] . ' · ' . round($load['power']) . ' W';
+            }
+        }
+        return ['status' => $status, 'surplusChanging' => $surplusChanging];
+    }
+
+    private function applyBatteryPlan(array &$state, array $energy, int $watts, int $now): string
+    {
+        $previous = $state['batteryCommand'] ?? [];
+        $bound = $energy['battery']['instance'] ?? 0;
+        $instance = $previous['instance'] ?? $bound;
+        if ($instance !== $bound) {
+            $watts = 0;
+        }
+        if ($previous === [] && $watts === 0) {
+            return '';
+        }
+        if (!GoodWeBattery::available($instance)) {
+            return 'GoodWe-Aktionsvariablen fehlen';
+        }
+        $currentMode = GoodWeBattery::currentMode($instance);
+        if ($currentMode !== 1 && !in_array($currentMode, $previous['modes'] ?? [], true)) {
+            unset($state['batteryCommand']);
+            return 'Anderer GoodWe-Modus hat Vorrang';
+        }
+        $message = $watts === 0 ? 'GoodWe Auto' : abs($watts) . ' W am GoodWe angefordert';
+        if (($previous['watts'] ?? null) === $watts && $now - ($previous['attempt'] ?? 0) < 30) {
+            return $previous['status'];
+        }
+
+        $state['batteryCommand'] = [
+            'instance' => $instance,
+            'watts' => $watts,
+            'modes' => array_unique([$currentMode, GoodWeBattery::mode($watts)]),
+            'attempt' => $now,
+            'status' => $message,
+        ];
+        try {
+            GoodWeBattery::apply($instance, $watts);
+            if ($watts === 0) {
+                unset($state['batteryCommand']);
+            }
+            return $message;
+        } catch (Throwable $error) {
+            $state['batteryCommand']['status'] = $error->getMessage();
+            return $error->getMessage();
+        }
+    }
+
+    private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now, bool $surplusChanging): array
+    {
+        $linked = $this->ReadPropertyInteger('EnergyManagerInstance') > 0;
+        if ($decision !== false || !$this->usesStorageRule() || !$linked || !$this->automaticControlEnabled()) {
+            unset($state['pvCurtailment'], $state['surplusAt']);
+            return [$decision, false, ''];
+        }
+        if ($energy['export'] === null) {
+            return [null, false, 'PV-Abregelung wartet auf den Netzzähler'];
+        }
+        if ($surplusChanging) {
+            $state['surplusAt'] = $now;
+        }
+        $stage = $state['pvCurtailment'] ?? [];
+        if ($stage === []) {
+            if ($energy['export'] <= 50) {
+                return [null, false, 'Keine relevante Netzeinspeisung zum Abregeln'];
+            }
+            if ($now - ($state['surplusAt'] ?? 0) < 45) {
+                return [null, false, 'Energie Manager erhält Zeit für zusätzliche Überschussnutzung'];
+            }
+            foreach ($plants as $plant) {
+                if ($plant['goodWe'] && $plant['mode'] === 'native' && $plant['target'] > 0 && $plant['guard'] > 0
+                    && IPS_VariableExists($plant['guard']) && GetValue($plant['guard']) === true) {
+                    $stage = ['start' => $now, 'all' => false];
+                    break;
+                }
+            }
+            $stage = $stage === [] ? ['start' => $now, 'all' => true] : $stage;
+        }
+        if ($now - $stage['start'] >= 45 && $energy['export'] > 50) {
+            $stage['all'] = true;
+        }
+        $state['pvCurtailment'] = $stage;
+        return [false, !$stage['all'], ''];
     }
 
     private function automaticControlEnabled(): bool
@@ -556,7 +1263,7 @@ class PVOptimierung extends IPSModule
             return false;
         }
         $parent = IPS_GetParent($id);
-        return $parent > 0 && IPS_InstanceExists($parent) && IPS_GetInstance($parent)['ModuleInfo']['ModuleID'] === self::ENERGY_MANAGER;
+        return $parent > 0 && IPS_InstanceExists($parent) && IPS_GetInstance($parent)['ModuleInfo']['ModuleID'] === EnergyManager::MODULE_ID;
     }
 
     private function measure(array &$state, array &$plants, int $now): ?float
@@ -630,10 +1337,13 @@ class PVOptimierung extends IPSModule
         return max(1.0, min(100.0, $this->ReadPropertyFloat('BatteryFullLevel')));
     }
 
-    private function batteryLevel(): ?float
+    private function batteryLevel(array $energy): ?float
     {
         $id = $this->ReadPropertyInteger('BatteryLevelVariable');
-        if ($id <= 0 || !IPS_VariableExists($id) || IPS_GetParent($id) === $this->InstanceID) {
+        if ($id <= 0) {
+            return $energy['battery']['soc'] ?? null;
+        }
+        if (!IPS_VariableExists($id) || IPS_GetParent($id) === $this->InstanceID) {
             return null;
         }
         $level = GetValue($id);
@@ -657,7 +1367,7 @@ class PVOptimierung extends IPSModule
             && (!$usesForecast || $tomorrow >= $this->ReadPropertyFloat('MinimumForecast'));
     }
 
-    private function control(array &$state, array $plants, ?bool $decision, int $now, bool $simulate = false): array
+    private function control(array &$state, array $plants, ?bool $decision, int $now, bool $simulate = false, bool $onlyGoodWe = false): array
     {
         $description = match ($decision) {
             true => 'Einspeisung empfohlen',
@@ -685,6 +1395,11 @@ class PVOptimierung extends IPSModule
             $target = $plant['target'];
             if ($plant['mode'] === 'monitor') {
                 $statuses[$index] = 'Nur Anzeige';
+            } elseif ($onlyGoodWe && !$plant['goodWe']) {
+                $statuses[$index] = 'GoodWe begrenzt zuerst';
+                if (isset($previous[$target])) {
+                    $commands[$target] = $previous[$target];
+                }
             } elseif ($target > 0 && $targets[$target] > 1) {
                 $statuses[$index] = 'Aktionsvariable mehrfach zugeordnet';
             } else {

@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PVOptimization;
+
+final class EnergyManager
+{
+    public const MODULE_ID = '{2E863560-5434-7166-C3F6-111D5D471A43}';
+    private const POWER_PRICE = '{9354E28B-4E62-AEE5-8F88-BECA9F3F4F8F}';
+
+    public static function read(int $instance): array
+    {
+        $settings = self::settings($instance, self::MODULE_ID);
+        if ($settings === null) {
+            return ['available' => false, 'import' => null, 'export' => null, 'battery' => null, 'loads' => [], 'plants' => [], 'market' => 0];
+        }
+        $import = $export = null;
+        if (($settings['SourceMode'] ?? '') === 'relative') {
+            $source = self::number((int) ($settings['SourceID'] ?? 0));
+            if ($settings['IndividualDeficitVariable'] ?? false) {
+                $deficit = self::number((int) ($settings['DeficitID'] ?? 0));
+                if ($source !== null && $source >= 0 && $deficit !== null && $deficit >= 0) {
+                    [$import, $export] = [$deficit, $source];
+                }
+            } elseif ($source !== null) {
+                $balance = $source * ((int) ($settings['SourceInvert'] ?? 1) === -1 ? -1 : 1);
+                [$import, $export] = [max(0, -$balance), max(0, $balance)];
+            }
+        }
+
+        $batteries = [];
+        foreach (self::rows($settings, 'Batteries') as $row) {
+            $id = (int) ($row['InstanceID'] ?? 0);
+            if (!PlantBindings::isGoodWe($id)) {
+                continue;
+            }
+            $soc = self::number((int) ($row['LevelVariableID'] ?? 0));
+            $power = self::number((int) ($row['CurrentUsageVariableID'] ?? 0));
+            $batteries[] = [
+                'instance' => $id,
+                'direct' => (bool) ($row['Active'] ?? false),
+                'capacity' => (float) ($row['Capacity'] ?? 0),
+                'soc' => $soc !== null && $soc >= 0 && $soc <= 100 ? $soc : null,
+                'power' => $power === null ? null : $power * ((int) ($row['CurrentUsageInvert'] ?? 1) === -1 ? -1 : 1),
+                'chargeMax' => self::number(self::ident($id, 'MaxLaden')),
+                'dischargeMax' => self::number(self::ident($id, 'MaxEntladen')),
+            ];
+        }
+
+        $loads = [];
+        foreach (['Consumers', 'EVs'] as $group) {
+            foreach (self::rows($settings, $group) as $row) {
+                $id = (int) ($row['VariableID'] ?? 0);
+                $meter = (int) ($row['CurrentUsageVariableID'] ?? 0);
+                $mode = $id > 1 ? self::ident($instance, 'Mode' . $id) : 0;
+                $power = self::number($meter);
+                $modeValue = self::number($mode);
+                if ($mode > 0) {
+                    $loads[$mode] = [
+                        'name' => $row['Name'] ?? IPS_GetName($mode),
+                        'mode' => $modeValue === null ? null : (int) $modeValue,
+                        'power' => $power,
+                        'nominal' => (float) ($row['Usage'] ?? 0),
+                    ];
+                }
+            }
+        }
+
+        return [
+            'available' => true,
+            'import' => $import,
+            'export' => $export,
+            'battery' => count($batteries) === 1 ? $batteries[0] : null,
+            'loads' => $loads,
+            'plants' => self::rows($settings, 'EnergyProductionVariables'),
+            'market' => (int) ($settings['EnergyPricesID'] ?? 0),
+        ];
+    }
+
+    public static function prices(int $variable): array
+    {
+        if ($variable <= 0 || !IPS_VariableExists($variable)) {
+            throw new \RuntimeException('Im Energie Manager ist keine Marktpreisvariable ausgewählt.');
+        }
+        $value = GetValue($variable);
+        $slots = is_string($value) ? json_decode($value, true) : null;
+        if (!is_array($slots)) {
+            throw new \RuntimeException('Die Marktpreisvariable enthält keine lesbaren Zeitintervalle.');
+        }
+
+        $base = 0.0;
+        $factor = 1.0;
+        $settings = self::settings(IPS_GetParent($variable), self::POWER_PRICE);
+        if ($settings !== null) {
+            if (($settings['Provider'] ?? '') !== 'EPEXSpot' || ($settings['EPEXSpotMarket'] ?? '') !== 'CH') {
+                throw new \RuntimeException('Für die Einspeisevergütung Schweizer EPEX-Marktdaten auswählen.');
+            }
+            $base = (float) ($settings['PriceBase'] ?? 0);
+            $factor = (1 + (float) ($settings['PriceSurcharge'] ?? 0) / 100)
+                * (1 + (float) ($settings['PriceTax'] ?? 0) / 100);
+        }
+        if (!is_finite($base) || !is_finite($factor) || $factor <= 0) {
+            throw new \RuntimeException('Preisaufschläge der Strompreis-Instanz prüfen.');
+        }
+        $rows = [];
+        foreach ($slots as $slot) {
+            if (!is_array($slot) || !isset($slot['start'], $slot['end'], $slot['price'])
+                || !is_numeric($slot['start']) || !is_numeric($slot['end']) || !is_numeric($slot['price'])) {
+                continue;
+            }
+            $start = (int) $slot['start'];
+            $end = (int) $slot['end'];
+            $price = ((float) $slot['price'] - $base) * 10 / $factor;
+            if ($start > 0 && $end > $start && $end - $start <= 3600 && is_finite($price)) {
+                $rows[$start] = ['start' => $start, 'end' => $end, 'value' => $price];
+            }
+        }
+        if ($rows === []) {
+            throw new \RuntimeException('Die Marktpreisvariable enthält keine gültigen Zeitintervalle.');
+        }
+        ksort($rows);
+        return array_values($rows);
+    }
+
+    private static function settings(int $instance, string $module): ?array
+    {
+        if ($instance <= 0 || !IPS_InstanceExists($instance)
+            || IPS_GetInstance($instance)['ModuleInfo']['ModuleID'] !== $module) {
+            return null;
+        }
+        $settings = json_decode(IPS_GetConfiguration($instance), true);
+        return is_array($settings) ? $settings : null;
+    }
+
+    private static function rows(array $settings, string $key): array
+    {
+        $value = $settings[$key] ?? [];
+        $rows = is_string($value) ? json_decode($value, true) : $value;
+        return is_array($rows) ? array_filter($rows, 'is_array') : [];
+    }
+
+    public static function ident(int $parent, string $ident): int
+    {
+        return $parent > 0 ? (int) @IPS_GetObjectIDByIdent($ident, $parent) : 0;
+    }
+
+    public static function number(int $id): ?float
+    {
+        if ($id <= 0 || !IPS_VariableExists($id)) {
+            return null;
+        }
+        $value = GetValue($id);
+        return (is_int($value) || is_float($value)) && is_finite($value) ? (float) $value : null;
+    }
+}

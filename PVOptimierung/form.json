@@ -2,6 +2,87 @@
     "elements": [
         {
             "type": "ExpansionPanel",
+            "caption": "Push-Hinweise",
+            "items": [
+                {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
+                {"type": "SelectInstance", "name": "PeakPushVisualization", "caption": "Kachel-Visualisierung für die Benachrichtigung"},
+                {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Energie Manager und Netzanschluss",
+            "items": [
+                {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle"},
+                {"type": "CheckBox", "name": "UseEnergyManagerPrices", "caption": "Zugeordnete Schweizer Marktdaten verwenden"},
+                {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
+                {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
+                {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"},
+                {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Ausgewählte Verbraucher bei negativer Vergütung für PV-Überschuss freigeben"},
+                {
+                    "type": "List",
+                    "name": "ManagedLoads",
+                    "caption": "Zusätzlich steuerbare Verbraucher",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {"name": "ModeVariable", "caption": "Modusvariable aus dem Energie Manager", "width": "270px", "add": 0, "save": true, "edit": {"type": "SelectVariable", "validVariableTypes": [1]}},
+                        {"name": "Shed", "caption": "Bei zu hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                        {"name": "Surplus", "caption": "Für PV-Überschuss freigeben", "width": "205px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                        {"name": "RatedPower", "caption": "Leistung für Wiederfreigabe (W)", "width": "210px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
+                    ],
+                    "values": []
+                },
+                {"type": "Label", "caption": "Die Reihenfolge bestimmt, welcher ausgewählte Verbraucher zuerst gesperrt wird. Beim Freigeben bleibt die Automatik des Energie Managers mit ihren Gerätevoraussetzungen zuständig."}
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "PurchaseTariffSettings",
+            "caption": "Bezugstarif",
+            "items": [
+                {
+                    "type": "Select",
+                    "name": "PurchaseTariffInput",
+                    "caption": "Preisangabe",
+                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);",
+                    "options": [
+                        {"value": "total", "caption": "Gesamtpreis je kWh"},
+                        {"value": "split", "caption": "Energie- und Netzpreis getrennt"}
+                    ]
+                },
+                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif, Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
+                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);"},
+                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
+                {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
+                {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
+                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."}
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "GoodWe-Speicher nach Einspeisevergütung",
+            "items": [
+                {"type": "CheckBox", "name": "BatteryArbitrage", "caption": "Vorladen aus dem Netz und spätere Rückspeisung freigeben"},
+                {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
+                {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
+                {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
+                {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
+                {"type": "Label", "caption": "Der GoodWe-Speicher wird dem Energie Manager indirekt zugeordnet. Für die Rückspeisung aus dem Netz sind die vereinbarten Vergütungsbedingungen massgebend."}
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "name": "MarketSettings",
             "caption": "Strommarkt und Vergütung",
             "items": [
@@ -117,9 +198,39 @@
                 {
                     "value": "solcast",
                     "caption": "Solcast Rooftop"
+                },
+                {
+                    "value": "weighted",
+                    "caption": "Gewichtete Tagesprognose"
                 }
             ],
             "onChange": "PVOPT_UpdateForecastFields($id, $ForecastSource);"
+        },
+        {
+            "type": "List",
+            "name": "ForecastProviders",
+            "caption": "Anbieter für die gewichtete Prognose",
+            "visible": false,
+            "rowCount": 2,
+            "add": false,
+            "delete": false,
+            "columns": [
+                {"name": "Provider", "caption": "Anbieter", "width": "185px", "save": true, "edit": {"type": "Select", "options": [{"value": "solcast", "caption": "Solcast"}, {"value": "meteoblue", "caption": "Meteoblue"}]}},
+                {"name": "Enabled", "caption": "Aktiv", "width": "100px", "save": true, "edit": {"type": "CheckBox"}},
+                {"name": "Weight", "caption": "Gewicht", "width": "110px", "save": true, "edit": {"type": "NumberSpinner", "minimum": 0, "maximum": 100, "digits": 0}}
+            ],
+            "values": []
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "ForecastCalibrationSettings",
+            "caption": "Solarprognose prüfen und korrigieren",
+            "items": [
+                {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Korrekturfaktor 1,00"},
+                {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
+                {"type": "Button", "caption": "Vorgeschlagenen Faktor übernehmen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, true);"},
+                {"type": "Button", "caption": "Korrekturfaktor zurücksetzen", "onClick": "PVOPT_ResetForecastCalibration($id);"}
+            ]
         },
         {
             "type": "ExpansionPanel",
@@ -491,6 +602,38 @@
         }
     ],
     "actions": [
+        {
+            "type": "Button",
+            "caption": "Messwerte und Verbraucher im Energie Manager finden",
+            "link": false,
+            "onClick": "echo PVOPT_FindEnergyManagerDevices($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "PV-Anlagen aus dem Energie Manager übernehmen",
+            "link": false,
+            "onClick": "echo PVOPT_ImportEnergyManagerPlants($id);"
+        },
+        {
+            "type": "Select",
+            "name": "IntegrationTestScenario",
+            "caption": "Szenario für den Gesamttest",
+            "value": "all",
+            "options": [
+                {"value": "all", "caption": "Alle Szenarien"},
+                {"value": "charge", "caption": "Vorladen"},
+                {"value": "sell", "caption": "Hohe Vergütung"},
+                {"value": "curtail", "caption": "Voller Speicher und negative Vergütung"},
+                {"value": "import", "caption": "Netzbezugsgrenze"},
+                {"value": "missing", "caption": "Daten fehlen"}
+            ]
+        },
+        {
+            "type": "Button",
+            "caption": "Regelung simulieren",
+            "link": false,
+            "onClick": "echo PVOPT_TestEnergyIntegration($id, $IntegrationTestScenario);"
+        },
         {
             "type": "Button",
             "caption": "Unterstützte Wechselrichter finden",
