@@ -178,13 +178,8 @@ class PVOptimierung extends IPSModule
         $storageRule = $this->usesStorageRule();
         $tariffFields = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'));
         foreach ($this->formFields($form['elements']) as &$element) {
-            if (($element['name'] ?? '') === 'EnergyManagerSettings') {
-                foreach ($element['items'] as &$item) {
-                    if (($item['name'] ?? '') === 'ManagedLoads') {
-                        $item['columns'][0]['edit']['options'] = $this->managedLoadChoices($energy);
-                    }
-                }
-                unset($item);
+            if (($element['name'] ?? '') === 'ManagedLoads') {
+                $element['columns'][0]['edit']['options'] = $this->managedLoadChoices($energy);
             } elseif (($element['name'] ?? '') === 'Plants') {
                 $plants = json_decode($this->ReadPropertyString('Plants'), true);
                 $element['values'] = $this->plantFormRows(is_array($plants) ? array_values(array_filter($plants, 'is_array')) : []);
@@ -210,6 +205,14 @@ class PVOptimierung extends IPSModule
                 $element['form'] = 'return json_decode(PVOPT_GetBatteryRowForm($id, (int) ($Batteries["BatterySource"] ?? 0), $Batteries["BatteryControlMode"] ?? "monitor"), true);';
             } elseif (($element['name'] ?? '') === 'BatterySelection') {
                 $element['options'] = $this->batteryChoices($energy);
+                $element['visible'] = count($energy['batteries']) > 1 || $this->ReadPropertyInteger('BatterySelection') !== 0;
+            } elseif (($element['name'] ?? '') === 'StorageSetupStatus') {
+                $battery = $energy['battery'];
+                $element['visible'] = $battery !== null && !$battery['direct'] && $battery['configurationCount'] === 0
+                    && BatteryControl::available($battery['nativeBinding']);
+                if ($element['visible']) {
+                    $element['caption'] = $this->batteryLabel($battery) . ' · GoodWe automatisch zugeordnet';
+                }
             } elseif (($element['name'] ?? '') === 'CompensationSettings' && $this->ReadPropertyString('Currency') !== 'EUR') {
                 $currency = $this->ReadPropertyString('Currency');
                 $rate = $this->exchangeRate($exchange, $currency, time());
@@ -231,14 +234,6 @@ class PVOptimierung extends IPSModule
                 unset($item);
             }
         }
-        foreach ($form['actions'] as &$action) {
-            if (($action['name'] ?? '') === 'AutomaticControlToggle') {
-                $action['value'] = $this->automaticControlEnabled();
-            } elseif (($action['name'] ?? '') === 'BatteryArbitrageToggle') {
-                $action['value'] = $this->batteryArbitrageEnabled();
-                $action['enabled'] = $action['value'] || $this->batteryArbitrageReady($energy);
-            }
-        }
         $issues = $this->configurationIssues($energy, $exchange);
         if ($issues !== []) {
             $hints = [['type' => 'Label', 'caption' => 'Hinweise zur gespeicherten Konfiguration']];
@@ -255,11 +250,8 @@ class PVOptimierung extends IPSModule
         $fields = [];
         foreach ($elements as &$element) {
             $fields[] = &$element;
-            if (in_array($element['name'] ?? '', ['SolarSection', 'PlantSection', 'StorageSection'], true)) {
-                foreach ($element['items'] as &$item) {
-                    $fields[] = &$item;
-                }
-                unset($item);
+            if (isset($element['items'])) {
+                $fields = array_merge($fields, $this->formFields($element['items']));
             }
         }
         return $fields;
@@ -341,8 +333,8 @@ class PVOptimierung extends IPSModule
                 if (!is_finite($battery['capacity']) || $battery['capacity'] <= 0 || $battery['soc'] === null || $battery['power'] === null) {
                     $issues[] = 'Für den Speicher im Energie Manager Kapazität, Ladezustand und aktuelle Batterieleistung hinterlegen.';
                 }
-                if ($battery['configurationCount'] !== 1) {
-                    $issues[] = 'Für den ausgewählten Speicher genau eine Zeile in der Tabelle Batteriespeicher anlegen.';
+                if ($battery['configurationCount'] > 1 || ($battery['configurationCount'] === 0 && $battery['nativeBinding'] === null)) {
+                    $issues[] = 'Für den ausgewählten Speicher genau eine Zeile in der Tabelle Batteriespeicher zuordnen.';
                 } elseif (!$battery['ready']) {
                     $issues[] = 'In der Tabelle Batteriespeicher die Betriebsart und die schaltbaren Stellvariablen des ausgewählten Speichers prüfen.';
                 } elseif ($battery['chargeMax'] === null || $battery['dischargeMax'] === null
@@ -357,11 +349,11 @@ class PVOptimierung extends IPSModule
         if ($peakPush) {
             $targets = $this->peakPushTargets();
             if ($targets === []) {
-                $issues[] = 'Unter Push-Hinweise mindestens eine Symcon-Kachel-Visualisierung in der Tabelle auswählen und aktivieren.';
+                $issues[] = 'Unter Einspeisevergütung → Push-Hinweise mindestens eine Symcon-Kachel-Visualisierung auswählen und aktivieren.';
             }
             foreach ($targets as $target) {
                 if (!$this->peakVisualizationAvailable($target)) {
-                    $issues[] = 'Unter Push-Hinweise die aktive Kachel-Visualisierung #' . $target . ' prüfen.';
+                    $issues[] = 'Unter Einspeisevergütung → Push-Hinweise die aktive Kachel-Visualisierung #' . $target . ' prüfen.';
                 }
             }
         }
@@ -1438,7 +1430,7 @@ class PVOptimierung extends IPSModule
             $battery['configurationCount'] = count($matches);
             $instance = $battery['instance'];
             $goodWe = PlantBindings::isGoodWe($instance);
-            $battery['nativeBinding'] = $goodWe && count($matches) === 1 && ($settings['BatteryControlMode'] ?? 'monitor') === 'monitor'
+            $battery['nativeBinding'] = $goodWe && count($matches) <= 1 && ($settings['BatteryControlMode'] ?? 'monitor') === 'monitor'
                 ? GoodWeBattery::binding($instance) : null;
             $battery['binding'] = $this->batteryBinding($battery, $settings);
             if ($battery['binding'] === null && $this->ReadAttributeInteger('BatteryArbitrageState') === 1) {
@@ -2479,7 +2471,7 @@ class PVOptimierung extends IPSModule
     private function batteryArbitrageReady(array $energy): bool
     {
         $battery = $energy['battery'];
-        return $battery !== null && !$battery['direct'] && $battery['configurationCount'] === 1
+        return $battery !== null && !$battery['direct'] && $battery['configurationCount'] <= 1
             && ($battery['ready'] || BatteryControl::available($battery['nativeBinding']));
     }
 

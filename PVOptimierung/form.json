@@ -4,30 +4,132 @@
             "type": "ExpansionPanel",
             "name": "EnergyManagerSettings",
             "caption": "Energie Manager und Netzanschluss",
+            "expanded": true,
             "items": [
                 {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle", "validModules": ["{2E863560-5434-7166-C3F6-111D5D471A43}"]},
                 {"type": "Button", "caption": "Energie Manager finden", "onClick": "echo PVOPT_FindEnergyManager($id);", "link": false},
-                {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
-                {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
-                {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"},
-                {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Ausgewählte Verbraucher bei negativer Vergütung mit PV-Überschuss einschalten"},
                 {
-                    "type": "List",
-                    "name": "ManagedLoads",
-                    "caption": "Zusätzlich steuerbare Verbraucher",
-                    "rowCount": 4,
-                    "add": true,
-                    "delete": true,
-                    "columns": [
-                        {"name": "ModeVariable", "caption": "Verbraucher aus dem Energie Manager", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
-                        {"name": "Shed", "caption": "Bei zu hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                        {"name": "Surplus", "caption": "Bei negativem Preis einschalten", "width": "215px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                        {"name": "RatedPower", "caption": "Maximalleistung (W, 0 = aus Energie Manager)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
-                    ],
-                    "values": []
+                    "type": "ExpansionPanel",
+                    "caption": "Optional · Netzbezug begrenzen",
+                    "items": [
+                        {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
+                        {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
+                        {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"}
+                    ]
                 },
-                {"type": "Button", "caption": "Verbraucher aus dem Energie Manager übernehmen", "onClick": "$rows = []; foreach ($ManagedLoads as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerLoads($id, json_encode($rows));", "link": false},
-                {"type": "Label", "caption": "Die PV-Optimierung setzt den Gerätemodus im Energie Manager vorübergehend auf Aktiv oder Inaktiv und danach auf Automatisch."}
+                {
+                    "type": "ExpansionPanel",
+                    "caption": "Optional · Steuerbare Verbraucher",
+                    "items": [
+                        {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Ausgewählte Verbraucher bei negativer Vergütung mit PV-Überschuss einschalten"},
+                        {
+                            "type": "List",
+                            "name": "ManagedLoads",
+                            "caption": "Verbraucher",
+                            "rowCount": 4,
+                            "add": true,
+                            "delete": true,
+                            "columns": [
+                                {"name": "ModeVariable", "caption": "Verbraucher aus dem Energie Manager", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
+                                {"name": "Shed", "caption": "Bei zu hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                                {"name": "Surplus", "caption": "Bei negativem Preis einschalten", "width": "215px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                                {"name": "RatedPower", "caption": "Maximalleistung (W, 0 = aus Energie Manager)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
+                            ],
+                            "values": []
+                        },
+                        {"type": "Button", "caption": "Verbraucher übernehmen", "onClick": "$rows = []; foreach ($ManagedLoads as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerLoads($id, json_encode($rows));", "link": false}
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "CompensationSettings",
+            "caption": "Einspeisevergütung",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "Select",
+                    "name": "Currency",
+                    "caption": "Vergütungswährung",
+                    "options": [
+                        {
+                            "value": "EUR",
+                            "caption": "EUR"
+                        },
+                        {
+                            "value": "CHF",
+                            "caption": "CHF"
+                        },
+                        {
+                            "value": "GBP",
+                            "caption": "GBP"
+                        },
+                        {
+                            "value": "USD",
+                            "caption": "USD"
+                        },
+                        {
+                            "value": "DKK",
+                            "caption": "DKK"
+                        },
+                        {
+                            "value": "NOK",
+                            "caption": "NOK"
+                        },
+                        {
+                            "value": "SEK",
+                            "caption": "SEK"
+                        },
+                        {
+                            "value": "PLN",
+                            "caption": "PLN"
+                        },
+                        {
+                            "value": "CZK",
+                            "caption": "CZK"
+                        },
+                        {
+                            "value": "HUF",
+                            "caption": "HUF"
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "name": "ExchangeRateStatus",
+                    "caption": "Für Fremdwährungen wird der EZB-Referenzkurs verwendet."
+                },
+                {
+                    "type": "ExpansionPanel",
+                    "caption": "Optional · Anteil und Abzug",
+                    "items": [
+                        {"type": "NumberSpinner", "name": "PriceFactor", "caption": "Anteil am umgerechneten Börsenpreis", "digits": 2, "suffix": " %", "minimum": 0},
+                        {"type": "NumberSpinner", "name": "PriceFee", "caption": "Abzug in Vergütungswährung pro kWh", "digits": 5}
+                    ]
+                },
+                {
+                    "type": "ExpansionPanel",
+                    "caption": "Optional · Push-Hinweise",
+                    "items": [
+                        {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
+                        {
+                            "type": "List",
+                            "name": "PeakPushVisualizations",
+                            "caption": "Kachel-Visualisierungen für Push-Hinweise",
+                            "rowCount": 4,
+                            "add": true,
+                            "delete": true,
+                            "multiAdd": true,
+                            "columns": [
+                                {"name": "Instance", "caption": "Kachel-Visualisierung", "width": "auto", "add": 0, "save": true, "edit": {"type": "SelectInstance", "validModules": ["{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}"]}},
+                                {"name": "Enabled", "caption": "Aktiv", "width": "90px", "add": true, "save": true, "edit": {"type": "CheckBox"}}
+                            ],
+                            "values": []
+                        },
+                        {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
+                    ]
+                }
             ]
         },
         {
@@ -152,9 +254,16 @@
                 "values": []
             },
             {
+                "type": "RowLayout",
+                "items": [
+                    {"type": "Button", "caption": "PV-Anlagen aus dem Energie Manager übernehmen", "link": false, "onClick": "echo PVOPT_ImportEnergyManagerPlants($id);"},
+                    {"type": "Button", "caption": "Unterstützte Wechselrichter finden", "link": false, "onClick": "echo PVOPT_FindSupportedPlants($id);"}
+                ]
+            },
+            {
                 "type": "ExpansionPanel",
                 "name": "ControlSettings",
-                "caption": "Gemeinsame Abregelungsregel",
+                "caption": "Optional · Abregelungsregel anpassen",
                 "items": [
                     {
                         "type": "Select",
@@ -229,7 +338,7 @@
             {
                 "type": "List",
                 "name": "Batteries",
-                "caption": "Speicher",
+                "caption": "Speicherzuordnungen",
                 "rowCount": 4,
                 "add": true,
                 "delete": true,
@@ -266,14 +375,14 @@
                     {"type": "Label", "name": "GoodWeBatteryInfo", "caption": "GoodWe erkannt", "visible": false},
                     {"type": "SelectVariable", "name": "BatteryPowerAction", "caption": "Aktionsvariable für Leistung in Watt", "validVariableTypes": [1, 2]},
                     {
-                        "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Vorzeichen des Stellwerts",
+                        "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Optional · Vorzeichen des Stellwerts ändern",
                         "items": [
                             {"type": "Label", "caption": "Die Leistungsaktion muss mit 0 W den externen Sollwert freigeben. Standardmässig ist Laden positiv und Entladen negativ."},
                             {"type": "CheckBox", "name": "BatteryPowerInvert", "caption": "Laden negativ, Entladen positiv"}
                         ]
                     },
                     {
-                        "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts",
+                        "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts", "expanded": true,
                         "items": [
                             {"type": "SelectVariable", "name": "BatteryModeAction", "caption": "Aktionsvariable für Betriebsart", "validVariableTypes": [1]},
                             {"type": "NumberSpinner", "name": "BatteryIdleMode", "caption": "Wert für Normalbetrieb", "digits": 0},
@@ -282,7 +391,7 @@
                         ]
                     },
                     {
-                        "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optionale Leistungsgrenzen aus dem Gerät",
+                        "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optional · Leistungsgrenzen aus dem Gerät",
                         "items": [
                             {"type": "SelectVariable", "name": "BatteryChargeLimitVariable", "caption": "Variable für maximal verfügbare Ladeleistung in Watt", "validVariableTypes": [1, 2]},
                             {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]}
@@ -297,11 +406,12 @@
                 "onClick": "$rows = []; foreach ($Batteries as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerBatteries($id, json_encode($rows));",
                 "link": false
             },
+            {"type": "Label", "name": "StorageSetupStatus", "caption": "", "visible": false},
             {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
             {
                 "type": "ExpansionPanel",
                 "name": "BatterySettings",
-                "caption": "Vorladen für hohe Einspeisevergütung",
+                "caption": "Optional · Vorladen für hohe Einspeisevergütung anpassen",
                 "items": [
                     {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
@@ -310,16 +420,60 @@
                     {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
                     {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
                     {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                    {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
-                    {"type": "Label", "caption": "Speicher im Energie Manager indirekt zuordnen. Von dort kommen Kapazität, Ladezustand in Prozent und Istleistung in Watt."}
+                    {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"}
+                ]
+            },
+            {
+                "type": "ExpansionPanel",
+                "caption": "Optional · Günstiges Laden im Energie Manager",
+                "items": [
+                    {"type": "SelectVariable", "name": "BatteryActionVariable", "caption": "Energie Manager: Günstiges Laden (Aktiv)"},
+                    {"type": "SelectVariable", "name": "BatteryMaximumPriceVariable", "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"}
                 ]
             }
             ]
         },
         {
             "type": "ExpansionPanel",
+            "name": "PurchaseTariffSettings",
+            "caption": "Bezugstarif",
+            "items": [
+                {
+                    "type": "Select",
+                    "name": "PurchaseTariffInput",
+                    "caption": "Preisangabe",
+                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);",
+                    "options": [
+                        {"value": "total", "caption": "Gesamtpreis je kWh"},
+                        {"value": "split", "caption": "Energie- und Netzpreis getrennt"}
+                    ]
+                },
+                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif, Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
+                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);"},
+                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
+                {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
+                {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
+                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."},
+                {
+                    "type": "ExpansionPanel",
+                    "caption": "Optional · Dynamischer Bezugstarif",
+                    "items": [
+                        {"type": "CheckBox", "name": "PurchasePriceEnabled", "caption": "Spotbasierten Bezugspreis berechnen"},
+                        {"type": "NumberSpinner", "name": "PurchasePriceAdder", "caption": "Aufschlag für den Bezug (Währung/kWh)", "digits": 5},
+                        {"type": "Label", "caption": "Der Aufschlag umfasst die zusätzlichen Kosten pro kWh zum Spotpreis. Als Quelle dienen die Marktdaten des gewählten Energie Managers."}
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "name": "SolarSection",
-            "caption": "Solarprognose",
+            "caption": "Optional · Solarprognose",
             "items": [
             {
                 "type": "List",
@@ -740,7 +894,7 @@
             {
                 "type": "ExpansionPanel",
                 "name": "ForecastCalibrationSettings",
-                "caption": "Solarprognose prüfen und korrigieren",
+                "caption": "Optional · Prognose mit Messung vergleichen",
                 "items": [
                     {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Korrekturfaktor 1,00"},
                     {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
@@ -749,170 +903,15 @@
                 ]
             }
             ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "CompensationSettings",
-            "caption": "Einspeisevergütung",
-            "items": [
-                {
-                    "type": "Select",
-                    "name": "Currency",
-                    "caption": "Vergütungswährung",
-                    "options": [
-                        {
-                            "value": "EUR",
-                            "caption": "EUR"
-                        },
-                        {
-                            "value": "CHF",
-                            "caption": "CHF"
-                        },
-                        {
-                            "value": "GBP",
-                            "caption": "GBP"
-                        },
-                        {
-                            "value": "USD",
-                            "caption": "USD"
-                        },
-                        {
-                            "value": "DKK",
-                            "caption": "DKK"
-                        },
-                        {
-                            "value": "NOK",
-                            "caption": "NOK"
-                        },
-                        {
-                            "value": "SEK",
-                            "caption": "SEK"
-                        },
-                        {
-                            "value": "PLN",
-                            "caption": "PLN"
-                        },
-                        {
-                            "value": "CZK",
-                            "caption": "CZK"
-                        },
-                        {
-                            "value": "HUF",
-                            "caption": "HUF"
-                        }
-                    ]
-                },
-                {
-                    "type": "Label",
-                    "name": "ExchangeRateStatus",
-                    "caption": "Für Fremdwährungen wird der EZB-Referenzkurs verwendet."
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "PriceFactor",
-                    "caption": "Anteil am umgerechneten Börsenpreis",
-                    "digits": 2,
-                    "suffix": "% ",
-                    "minimum": 0
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "PriceFee",
-                    "caption": "Abzug in Vergütungswährung pro kWh",
-                    "digits": 5
-                }
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "PurchaseTariffSettings",
-            "caption": "Bezugstarif",
-            "items": [
-                {
-                    "type": "Select",
-                    "name": "PurchaseTariffInput",
-                    "caption": "Preisangabe",
-                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);",
-                    "options": [
-                        {"value": "total", "caption": "Gesamtpreis je kWh"},
-                        {"value": "split", "caption": "Energie- und Netzpreis getrennt"}
-                    ]
-                },
-                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif, Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
-                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
-                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);"},
-                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif (Währung/kWh)", "digits": 5},
-                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif (Währung/kWh)", "digits": 5},
-                {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
-                {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
-                {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
-                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."},
-                {
-                    "type": "ExpansionPanel",
-                    "caption": "Dynamischer Bezugstarif und günstiges Laden",
-                    "items": [
-                        {"type": "CheckBox", "name": "PurchasePriceEnabled", "caption": "Spotbasierten Bezugspreis berechnen"},
-                        {"type": "NumberSpinner", "name": "PurchasePriceAdder", "caption": "Aufschlag für den Bezug (Währung/kWh)", "digits": 5},
-                        {"type": "Label", "caption": "Der Aufschlag umfasst die zusätzlichen Kosten pro kWh zum Spotpreis. Als Quelle dienen die Marktdaten des gewählten Energie Managers."},
-                        {"type": "SelectVariable", "name": "BatteryActionVariable", "caption": "Energie Manager: Günstiges Laden (Aktiv)"},
-                        {"type": "SelectVariable", "name": "BatteryMaximumPriceVariable", "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"}
-                    ]
-                }
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "caption": "Push-Hinweise",
-            "items": [
-                {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
-                {
-                    "type": "List",
-                    "name": "PeakPushVisualizations",
-                    "caption": "Kachel-Visualisierungen für Push-Hinweise",
-                    "rowCount": 4,
-                    "add": true,
-                    "delete": true,
-                    "multiAdd": true,
-                    "columns": [
-                        {"name": "Instance", "caption": "Kachel-Visualisierung", "width": "auto", "add": 0, "save": true, "edit": {"type": "SelectInstance", "validModules": ["{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}"]}},
-                        {"name": "Enabled", "caption": "Aktiv", "width": "90px", "add": true, "save": true, "edit": {"type": "CheckBox"}}
-                    ],
-                    "values": []
-                },
-                {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
-            ]
         }
     ],
     "actions": [
-        {
-            "type": "CheckBox",
-            "name": "AutomaticControlToggle",
-            "caption": "Automatische PV-Abregelung",
-            "onChange": "PVOPT_SetAutomaticControl($id, $AutomaticControlToggle);"
-        },
-        {
-            "type": "CheckBox",
-            "name": "BatteryArbitrageToggle",
-            "caption": "Automatische Batterieregelung",
-            "onChange": "PVOPT_SetBatteryArbitrage($id, $BatteryArbitrageToggle);"
-        },
         {
             "type": "RowLayout",
             "items": [
                 {"type": "Button", "caption": "Konfiguration prüfen", "onClick": "echo PVOPT_CheckConfiguration($id);", "link": false},
                 {"type": "Button", "caption": "Aktualisieren", "onClick": "PVOPT_Refresh($id);"},
                 {"type": "Button", "caption": "Geräte testen", "onClick": "echo PVOPT_TestConfiguredDevices($id);", "link": false}
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "caption": "Geräte und Messwerte",
-            "items": [
-                {"type": "Button", "caption": "Zuordnungen im Energie Manager anzeigen", "link": false, "onClick": "echo PVOPT_FindEnergyManagerDevices($id);"},
-                {"type": "Button", "caption": "PV-Anlagen aus dem Energie Manager übernehmen", "link": false, "onClick": "echo PVOPT_ImportEnergyManagerPlants($id);"},
-                {"type": "Button", "caption": "Unterstützte Wechselrichter finden", "link": false, "onClick": "echo PVOPT_FindSupportedPlants($id);"}
             ]
         }
     ]
