@@ -28,6 +28,11 @@ class PVOptimierung extends IPSModule
     private const STORAGE_RULE_FIELDS = ['BatteryLevelVariable', 'BatteryFullLevel'];
     private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
     private const ECB_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
+    private const FORECAST_DAYS = [
+        ['heute', 'TodayForecast', 'TodayForecastAvailable', 130],
+        ['morgen', 'TomorrowForecast', 'ForecastAvailable', 60],
+        ['übermorgen', 'DayAfterTomorrowForecast', 'DayAfterTomorrowForecastAvailable', 150],
+    ];
     private const LEGACY_BATTERY_SETTINGS = [
         'BatteryControlMode' => 'auto', 'BatteryPowerAction' => 0, 'BatteryPowerInvert' => false,
         'BatteryModeAction' => 0, 'BatteryIdleMode' => 0, 'BatteryChargeMode' => 0, 'BatteryDischargeMode' => 0,
@@ -42,6 +47,8 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyFloat('PriceFee', 0);
 
         $this->RegisterPropertyString('SolarForecasts', '[]');
+        $this->RegisterPropertyBoolean('ShowForecastMix', true);
+        $this->RegisterPropertyInteger('ForecastChartDays', 5);
 
         $this->RegisterPropertyString('Plants', '[]');
         $this->RegisterPropertyInteger('PowerVariable', 0);
@@ -95,13 +102,16 @@ class PVOptimierung extends IPSModule
         $this->RegisterAttributeString('Tile', '{}');
         $this->RegisterAttributeInteger('AutomaticControlState', -1);
         $this->RegisterAttributeString('ForecastCalibration', '{}');
+        $this->RegisterAttributeString('ForecastVariableSources', '{}');
         $this->RegisterVariableFloat('MarketPrice', 'Börsenpreis (EUR/MWh)', '', 10);
         $this->RegisterVariableFloat('Compensation', 'Vergütung pro kWh', '', 20);
         $this->RegisterVariableString('CurrencyCode', 'Vergütungswährung', '', 30);
         $this->RegisterVariableBoolean('PriceAvailable', 'Aktuelle Vergütung verfügbar', '', 40);
         $this->RegisterVariableFloat('CurrentPower', 'PV-Leistung (kW)', '', 50);
-        $this->RegisterVariableFloat('TomorrowForecast', 'Solarprognose morgen (kWh)', '', 60);
-        $this->RegisterVariableBoolean('ForecastAvailable', 'Solarprognose für morgen verfügbar', '', 70);
+        foreach (self::FORECAST_DAYS as [$day, $valueIdent, $availableIdent, $position]) {
+            $this->RegisterVariableFloat($valueIdent, 'Solarprognose ' . $day . ' (kWh)', '', $position);
+            $this->RegisterVariableBoolean($availableIdent, 'Solarprognose für ' . $day . ' verfügbar', '', $position + 10);
+        }
         $this->RegisterVariableBoolean('FeedInRecommended', 'Einspeiseempfehlung', '', 80);
         $this->RegisterVariableBoolean('RecommendationValid', 'Einspeiseempfehlung verfügbar', '', 90);
         $this->RegisterVariableString('ControlStatus', 'Regelungsstatus', '', 100);
@@ -419,9 +429,10 @@ class PVOptimierung extends IPSModule
     private function forecastConfigurationIssues(): array
     {
         $zone = new DateTimeZone(date_default_timezone_get());
-        $sources = $this->forecastSources($zone, false);
+        $sources = $this->forecastSources($zone);
         $issues = [];
-        if (!$this->usesStorageRule() && $this->ReadPropertyBoolean('UseForecast') && $this->forecastSources($zone) === []) {
+        $weighted = array_filter($sources, static fn(array $source): bool => is_finite($source['weight']) && $source['weight'] > 0);
+        if (!$this->usesStorageRule() && $this->ReadPropertyBoolean('UseForecast') && $weighted === []) {
             $issues[] = 'Für die Regelung mit Mindestprognose eine Solarprognose mit positivem Gewicht aktivieren.';
         }
         foreach ($sources as $source) {
@@ -1241,32 +1252,35 @@ class PVOptimierung extends IPSModule
         return (float) $this->ReadPropertyInteger($charge ? 'BatteryChargeMaximum' : 'BatteryDischargeMaximum');
     }
 
-    private function forecastSources(DateTimeZone $zone, bool $positiveOnly = true): array
+    private function forecastSources(DateTimeZone $zone, bool $includeDisabled = false): array
     {
         $sources = [];
         $limits = [];
+        $duplicates = [];
         $location = ForecastSources::symconLocation();
         foreach (ForecastSources::rows($this->ReadPropertyString('SolarForecasts')) as $row) {
-            if (!($row['Enabled'] ?? false)) {
-                continue;
-            }
             $source = ForecastSources::fromRow($row, $zone, $location);
-            if ($positiveOnly && ($source['weight'] <= 0 || !is_finite($source['weight']))) {
+            $identity = substr($source['identity'], 0, 20);
+            $duplicates[$identity] = ($duplicates[$identity] ?? 0) + 1;
+            $source['ident'] = 'Forecast' . $identity . 'Source' . $duplicates[$identity];
+            if (!$source['enabled'] && !$includeDisabled) {
                 continue;
             }
-            $account = $source['account'];
-            $limits[$account] = min($limits[$account] ?? $source['limit'], $source['limit']);
+            if ($source['enabled']) {
+                $account = $source['account'];
+                $limits[$account] = min($limits[$account] ?? $source['limit'], $source['limit']);
+            }
             $sources[] = $source;
         }
         foreach ($sources as &$source) {
-            $source['limit'] = $limits[$source['account']];
+            $source['limit'] = $limits[$source['account']] ?? $source['limit'];
         }
         return $sources;
     }
 
     private function updateForecast(array &$state, DateTimeImmutable $today, bool $manual, bool $test = false): array
     {
-        $sources = $this->forecastSources($today->getTimezone(), !$test);
+        $sources = $this->forecastSources($today->getTimezone());
         $now = time();
         if (isset($state['forecastSources'])) {
             $state['forecastSources'] = array_filter($state['forecastSources'], static fn(array $cache): bool =>
@@ -1387,9 +1401,8 @@ class PVOptimierung extends IPSModule
         }
 
         $forecast = $this->forecastView($state, $today, $now);
-        $source = $forecast['source'];
-        $forecastRows = $forecast['rows'];
-        $tomorrow = $forecast['tomorrow'];
+        $mixedForecast = $forecast['mixed'];
+        $tomorrow = $mixedForecast[1]['value'];
         $forecastLabel = $forecast['label'];
         $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
         $calibrationKey = $this->forecastCalibrationKey($this->forecastMeters($plants), $today->getTimezone(), $state);
@@ -1399,12 +1412,14 @@ class PVOptimierung extends IPSModule
         }
         $correction = $this->forecastCorrection($calibrationKey);
         if ($correction !== 1.0) {
-            $tomorrow = $tomorrow === null ? null : $tomorrow * $correction;
-            foreach ($forecastRows as &$row) {
-                $row['value'] *= $correction;
+            foreach ($mixedForecast as &$row) {
+                if ($row['value'] !== null) {
+                    $row['value'] *= $correction;
+                }
             }
             unset($row);
-            $forecastLabel = ($forecastLabel ?: ucfirst($source)) . ' · korrigiert';
+            $tomorrow = $mixedForecast[1]['value'];
+            $forecastLabel .= ' · korrigiert';
         }
         $power = $this->measure($state, $plants, $now);
         $storageRule = $this->usesStorageRule();
@@ -1443,8 +1458,7 @@ class PVOptimierung extends IPSModule
         $this->SetValue('CurrencyCode', $currency);
         $this->SetValue('PriceAvailable', $compensation !== null);
         $this->SetValue('CurrentPower', $power ?? 0.0);
-        $this->SetValue('TomorrowForecast', $tomorrow ?? 0.0);
-        $this->SetValue('ForecastAvailable', $tomorrow !== null);
+        $this->publishForecastVariables($mixedForecast, $forecast['series']);
         $this->SetValue('FeedInRecommended', $decision ?? false);
         $this->SetValue('RecommendationValid', $decision !== null);
         $details = array_map(static fn(array $plant): string => $plant['name'] . ' · ' . $plant['status'], $plantReadings);
@@ -1454,6 +1468,7 @@ class PVOptimierung extends IPSModule
         if ($marketData !== $this->GetValue('PurchaseMarketData')) {
             $this->SetValue('PurchaseMarketData', $marketData);
         }
+        $forecastChartDays = $this->ReadPropertyInteger('ForecastChartDays');
 
         $this->updateTile([
             'now' => $now,
@@ -1479,10 +1494,19 @@ class PVOptimierung extends IPSModule
                 'status' => $integration['status'],
             ] : null,
             'peakHint' => $peakHint['text'] ?? null,
-            'source' => $source,
             'actual' => array_values($state['samples'] ?? []),
-            'forecast' => $forecastRows,
+            'forecastPower' => $forecast['power'],
             'forecastLabel' => $forecastLabel,
+            'forecastChart' => [
+                'days' => in_array($forecastChartDays, [3, 5, 7], true) ? $forecastChartDays : 5,
+                'mixed' => $forecast['hasMix'] && $this->ReadPropertyBoolean('ShowForecastMix') ? [
+                    'id' => 'mix', 'label' => 'Mischprognose', 'rows' => $mixedForecast,
+                ] : null,
+                'sources' => array_values(array_map(
+                    static fn(array $series): array => ['id' => $series['id'], 'label' => $series['label'], 'rows' => $series['rows']],
+                    array_filter($forecast['series'], static fn(array $series): bool => $series['visible'])
+                )),
+            ],
             'prices' => $graphPrices,
             'marketError' => $market['error'] ?? ($rate !== null ? '' : $this->exchangeMessage($exchange, $currency)),
             'forecastError' => $forecast['error'] ?? '',
@@ -1492,40 +1516,108 @@ class PVOptimierung extends IPSModule
 
     private function forecastView(array $state, DateTimeImmutable $today, int $now): array
     {
-        $sources = $this->forecastSources($today->getTimezone());
-        $day = $today->modify('+1 day');
-        $total = $weightSum = 0.0;
-        $preferred = null;
-        $preferredRows = [];
+        $days = [];
+        for ($offset = 0; $offset < 7; $offset++) {
+            $days[] = $today->modify('+' . $offset . ' days');
+        }
+        $sources = $this->forecastSources($today->getTimezone(), true);
+        $series = [];
+        $power = ['label' => '', 'rows' => []];
+        $selected = null;
+        $weightedLabels = [];
         $errors = [];
         foreach ($sources as $source) {
+            $enabled = $source['enabled'];
+            $visible = $enabled && $source['chart'];
             $cache = $state['forecastSources'][$source['key']] ?? [];
-            $rows = $now - ($cache['updated'] ?? 0) <= 36 * 3600 ? $cache['rows'] ?? [] : [];
-            $estimate = Providers::dayEnergy($rows, $day, $source['provider'] === 'meteoblue');
-            if ($estimate !== null) {
-                $total += $estimate * $source['weight'];
-                $weightSum += $source['weight'];
+            $rows = $enabled && $now - ($cache['updated'] ?? 0) <= 36 * 3600 ? $cache['rows'] ?? [] : [];
+            $weight = $enabled && is_finite($source['weight']) && $source['weight'] > 0 ? $source['weight'] : 0.0;
+            $daily = $source['provider'] === 'meteoblue';
+            $series[] = [
+                'id' => $source['ident'], 'label' => $source['label'], 'visible' => $visible, 'weight' => $weight,
+                'rows' => array_map(static fn(DateTimeImmutable $day): array => [
+                    'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
+                    'value' => Providers::dayEnergy($rows, $day, $daily),
+                ], $days),
+            ];
+            if ($weight > 0) {
+                $weightedLabels[] = $source['label'];
             }
-            if ($rows !== [] && ($preferred === null || ($preferred['provider'] !== 'solcast' && $source['provider'] === 'solcast'))) {
-                $preferred = $source;
-                $preferredRows = $rows;
+            if ($enabled) {
+                $selected ??= $source;
             }
-            if (!empty($cache['error'])) {
+            if ($visible && $source['provider'] === 'solcast' && $rows !== [] && $power['rows'] === []) {
+                $power = ['label' => $source['label'], 'rows' => $rows];
+                $selected = $source;
+            }
+            if ($enabled && !empty($cache['error'])) {
                 $errors[] = $source['label'] . ' · ' . $cache['error'];
             }
         }
-        $tomorrow = $weightSum > 0 ? $total / $weightSum : null;
-        $selected = $preferred ?? $sources[0] ?? null;
+        $mixed = [];
+        foreach ($days as $offset => $day) {
+            $total = $weights = 0.0;
+            foreach ($series as $source) {
+                $value = $source['rows'][$offset]['value'];
+                if ($value !== null && $source['weight'] > 0) {
+                    $total += $value * $source['weight'];
+                    $weights += $source['weight'];
+                }
+            }
+            $mixed[] = [
+                'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
+                'value' => $weights > 0 ? $total / $weights : null,
+            ];
+        }
         $quota = $state['quota'][$selected['account'] ?? ''] ?? [];
         return [
-            'source' => $selected['provider'] ?? 'none', 'rows' => $preferredRows, 'tomorrow' => $tomorrow,
-            'label' => count($sources) > 1 ? ($tomorrow === null ? 'Gewichtete Prognose fehlt' : 'Gewichtete Tagesprognose') : '',
+            'mixed' => $mixed, 'series' => $series, 'power' => $power, 'hasMix' => $weightedLabels !== [],
+            'label' => match (count($weightedLabels)) {
+                0 => 'Keine aktive Quelle für die Mischprognose',
+                1 => $weightedLabels[0],
+                default => 'Gewichtete Mischprognose',
+            },
             'error' => implode(' · ', $errors),
             'quota' => $selected === null ? null : [
                 'used' => ($quota['day'] ?? '') === gmdate('Y-m-d', $now) ? $quota['count'] : 0,
                 'limit' => $selected['limit'],
             ],
         ];
+    }
+
+    private function publishForecastVariables(array $mixed, array $series): void
+    {
+        $previous = json_decode($this->ReadAttributeString('ForecastVariableSources'), true) ?? [];
+        $registered = [];
+        foreach ($series as $index => $source) {
+            $registered[$source['id']] = [$source['label'], $index];
+        }
+        // A removed source's outputs stay available to existing links and archive queries.
+        foreach (array_keys(array_diff_key($previous, $registered)) as $id) {
+            foreach (self::FORECAST_DAYS as [,, $availableIdent]) {
+                $this->SetValue($id . $availableIdent, false);
+            }
+        }
+        foreach (self::FORECAST_DAYS as $offset => [$day, $valueIdent, $availableIdent]) {
+            $value = $mixed[$offset]['value'];
+            $this->SetValue($valueIdent, $value ?? 0.0);
+            $this->SetValue($availableIdent, $value !== null);
+            foreach ($series as $index => $source) {
+                $id = $source['id'];
+                if (($previous[$id] ?? null) !== $registered[$id]) {
+                    $position = 200 + $index * 60 + $offset * 20;
+                    $label = $source['label'] . ' · ' . $day;
+                    $this->RegisterVariableFloat($id . $valueIdent, $label . ' (kWh)', '', $position);
+                    $this->RegisterVariableBoolean($id . $availableIdent, $label . ' verfügbar', '', $position + 10);
+                }
+                $value = $source['rows'][$offset]['value'];
+                $this->SetValue($id . $valueIdent, $value ?? 0.0);
+                $this->SetValue($id . $availableIdent, $value !== null);
+            }
+        }
+        if ($previous !== $registered) {
+            $this->WriteAttributeString('ForecastVariableSources', json_encode($registered, JSON_THROW_ON_ERROR));
+        }
     }
 
     private function updateTile(array $tile): void

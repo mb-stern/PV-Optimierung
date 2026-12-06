@@ -49,6 +49,11 @@
     .control button[aria-checked="true"] { border-color: var(--solar); }
     .control button:focus-visible { outline: 2px solid var(--solar); outline-offset: 2px; }
     .control button:not(:disabled) { cursor: pointer; }
+    .control button[aria-pressed="true"] { border-color: var(--series-color, var(--price)); }
+    .forecast-series button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+    .forecast-series button::before { content: ''; display: inline-block; width: 14px; margin-right: 7px; border-top: 2px solid var(--series-color); vertical-align: 3px; }
+    .forecast-series button.mixed::before { border-top-style: dashed; }
+    .forecast-series button[aria-pressed="false"]::before { border-color: var(--muted); }
     .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; margin: 16px 0; }
     .metric, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .metric { padding: 14px; }
@@ -72,7 +77,7 @@
     .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
     .legend .predicted::before { border-top: 2px dashed var(--forecast); }
     canvas { width: 100%; height: clamp(146px, 23vw, 204px); display: block; margin-top: 6px; }
-    #dailyCanvas { height: 140px; }
+    #dailyCanvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
     .empty { padding: 18px 0 8px; margin: 0; }
     .readout { font-variant-numeric: tabular-nums; }
     footer { display: grid; gap: 4px; margin: 12px 2px 0; font-size: 12px; }
@@ -133,9 +138,16 @@
         <p id="solarEmpty" class="empty" hidden>Für diesen Zeitraum liegt keine Solarleistung vor.</p>
     </section>
     <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
-        <div class="heading"><h2 id="dailyTitle">Meteoblue-Tagesprognose</h2><span class="detail readout" id="dailyReadout"></span></div>
-        <canvas id="dailyCanvas" role="img" aria-label="Prognostizierter Solarertrag je Tag in Kilowattstunden"></canvas>
+        <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail">Tagesertrag · kWh</span></div>
+        <div class="control" role="group" aria-label="Prognosezeitraum auswählen">
+            <button id="forecastDays3" type="button" aria-pressed="false">3 Tage</button>
+            <button id="forecastDays5" type="button" aria-pressed="false">5 Tage</button>
+            <button id="forecastDays7" type="button" aria-pressed="false">7 Tage</button>
+        </div>
+        <div id="forecastSeries" class="control forecast-series" role="group" aria-label="Prognosekurven ein- und ausblenden"></div>
+        <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
         <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
+        <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
     </section>
     <section class="panel" aria-labelledby="priceTitle">
         <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
@@ -156,6 +168,11 @@
 <script>
     let state = {};
     let priceView = 'tariff';
+    let forecastRange;
+    let forecastDay;
+    let forecastButtons = '';
+    const hiddenForecast = new Set();
+    const forecastRanges = [3, 5, 7];
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
     const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
@@ -247,9 +264,10 @@
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2);
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status || 'Daten werden vorbereitet';
-        get('source').textContent = state.forecastLabel || ({solcast: 'Solcast', meteoblue: 'Meteoblue'})[state.source] || 'Keine Prognosequelle';
-        get('dailyPanel').hidden = state.source !== 'meteoblue';
-        get('forecastLegend').hidden = state.source !== 'solcast';
+        get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
+        get('forecastLegend').hidden = !state.forecastPower?.rows?.length;
+        get('forecastLegend').textContent = state.forecastPower?.label || '';
+        updateForecastControls();
         get('quota').textContent = state.quota ? 'Prognoseabrufe heute (UTC): ' + state.quota.used + ' / ' + state.quota.limit : '';
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
@@ -392,6 +410,84 @@
         canvas.onpointerleave = () => { get(output).textContent = fallback; };
     }
 
+    function forecastSeries() {
+        const configured = state.forecastChart || {};
+        const sources = (configured.sources || []).map((source, index) => ({...source, color: plantColor(index)}));
+        return configured.mixed ? [{...configured.mixed, color: 'forecast'}, ...sources] : sources;
+    }
+
+    function updateForecastControls() {
+        const series = forecastSeries();
+        get('dailyPanel').hidden = series.length === 0;
+        const days = forecastRange ?? state.forecastChart?.days ?? 5;
+        for (const range of forecastRanges) {
+            get('forecastDays' + range).setAttribute('aria-pressed', String(range === days));
+        }
+        const signature = JSON.stringify(series.map(item => [item.id, item.label]));
+        if (signature === forecastButtons) return;
+        forecastButtons = signature;
+        get('forecastSeries').replaceChildren(...series.map(item => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = item.label;
+            button.className = item.id === 'mix' ? 'mixed' : '';
+            button.style.setProperty('--series-color', 'var(--' + item.color + ')');
+            button.setAttribute('aria-pressed', String(!hiddenForecast.has(item.id)));
+            button.addEventListener('click', () => {
+                if (hiddenForecast.has(item.id)) hiddenForecast.delete(item.id);
+                else hiddenForecast.add(item.id);
+                button.setAttribute('aria-pressed', String(!hiddenForecast.has(item.id)));
+                draw();
+            });
+            return button;
+        }));
+    }
+
+    function drawForecast() {
+        if (get('dailyPanel').hidden) return;
+        const range = forecastRange ?? state.forecastChart.days;
+        const series = forecastSeries().filter(item => !hiddenForecast.has(item.id));
+        const days = (series[0]?.rows || []).slice(0, range);
+        const values = series.flatMap(item => item.rows.slice(0, range).map(row => row.value).filter(Number.isFinite));
+        get('dailyEmpty').textContent = series.length ? 'Für diesen Zeitraum liegt keine Tagesprognose vor.' : 'Wähle eine Prognosekurve aus.';
+        const daily = view('daily', values.length > 0);
+        if (!daily) {
+            get('dailyReadout').textContent = '';
+            return;
+        }
+        const {canvas, ctx, left, right} = daily;
+        const from = days[0].start;
+        const to = days.at(-1).end;
+        const midpoints = days.map(day => (day.start + day.end) / 2);
+        const stride = Math.max(1, Math.ceil(40 * midpoints.length / (right - left)));
+        const chart = frame(daily, values, from, to, 'kWh', date, midpoints.filter((_, index) => index % stride === 0));
+        for (const item of [...series].reverse()) {
+            const rows = item.rows.slice(0, range).filter(row => Number.isFinite(row.value));
+            steps(ctx, rows, chart, from, to, item.color, item.id === 'mix');
+        }
+        function showDay(index) {
+            forecastDay = days[index].start;
+            const details = series.map(item => item.label + ' ' + display(item.rows[index]?.value, 'kWh', 1));
+            const readout = [date(forecastDay), ...details].join(' · ');
+            const output = get('dailyReadout');
+            if (output.textContent !== readout) output.textContent = readout;
+        }
+        const selected = days.findIndex(day => day.start === forecastDay);
+        showDay(selected >= 0 ? selected : Math.min(1, days.length - 1));
+        canvas.onpointermove = canvas.onpointerdown = event => {
+            const time = from + (event.clientX - canvas.getBoundingClientRect().left - left) / (right - left) * (to - from);
+            const index = days.findIndex(day => day.start <= time && time < day.end);
+            if (index >= 0 && days[index].start !== forecastDay) showDay(index);
+        };
+        canvas.onkeydown = event => {
+            const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+            if (step === 0) return;
+            event.preventDefault();
+            const index = days.findIndex(day => day.start === forecastDay);
+            showDay(Math.max(0, Math.min(days.length - 1, index + step)));
+        };
+    }
+
     function draw() {
         const now = state.now || Date.now() / 1000;
         const plantFrom = now - 6 * 3600;
@@ -410,11 +506,10 @@
         }
 
         const solarFrom = Math.floor((now - 8 * 3600) / 3600) * 3600;
-        const solarTo = solarFrom + (state.source === 'solcast' ? 26 : 9) * 3600;
+        const power = state.forecastPower?.rows || [];
+        const solarTo = solarFrom + (power.length ? 26 : 9) * 3600;
         const actual = (state.actual || []).filter(point => point.time >= solarFrom && point.time < solarTo);
-        const predicted = state.source === 'solcast'
-            ? (state.forecast || []).filter(row => row.end > now && row.start < solarTo)
-            : [];
+        const predicted = power.filter(row => row.end > now && row.start < solarTo);
         const solar = view('solar', actual.length + predicted.length > 0);
         if (solar) {
             const {ctx, top, bottom} = solar;
@@ -424,25 +519,7 @@
             measured(ctx, actual, chart, 'solar', 600);
         }
 
-        if (state.source === 'meteoblue') {
-            const rows = (state.forecast || []).filter(row => row.end > now).slice(0, 5);
-            const daily = view('daily', rows.length > 0);
-            if (daily) {
-                const from = rows[0].start;
-                const to = rows.at(-1).end;
-                const unit = 'kWh';
-                const chart = frame(daily, rows.map(row => row.value), from, to, unit, date, rows.map(row => (row.start + row.end) / 2));
-                daily.ctx.fillStyle = palette('forecast');
-                for (const row of rows) {
-                    const start = chart.x(row.start);
-                    const end = chart.x(row.end);
-                    const bar = Math.min((end - start) * .68, 70);
-                    const y = chart.y(row.value);
-                    daily.ctx.fillRect((start + end - bar) / 2, y, bar, Math.max(1, chart.y(0) - y));
-                }
-                readout(daily, rows, from, to, 'dailyReadout', unit, unit, 1, date);
-            }
-        }
+        drawForecast();
 
         const from = Math.floor((now - 2 * 3600) / 3600) * 3600;
         const to = from + 50 * 3600;
@@ -458,6 +535,13 @@
         }
     }
 
+    for (const range of forecastRanges) {
+        get('forecastDays' + range).addEventListener('click', () => {
+            forecastRange = range;
+            updateForecastControls();
+            draw();
+        });
+    }
     for (const [id, viewName] of [['tariffView', 'tariff'], ['spotView', 'spot']]) {
         get(id).addEventListener('click', () => {
             priceView = viewName;

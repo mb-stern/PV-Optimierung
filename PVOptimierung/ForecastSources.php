@@ -72,6 +72,10 @@ final class ForecastSources
             unset($parameters['asl']);
         }
         $input = $provider === 'meteoblue' ? [$parameters, $field, $unit, $zone->getName()] : $site;
+        $identity = $parameters;
+        if ($locationSource === 'symcon') {
+            unset($identity['lat'], $identity['lon']);
+        }
         $from = self::clockMinute($row['FetchFrom'] ?? '00:00');
         $until = self::clockMinute($row['FetchUntil'] ?? '00:00');
         return [
@@ -79,6 +83,9 @@ final class ForecastSources
             'token' => $token, 'site' => $site, 'field' => $field, 'unit' => $unit, 'parameters' => $parameters,
             'weight' => (float) ($row['Weight'] ?? 100), 'limit' => max(1, min(1440, (int) ($row['Limit'] ?? 4))),
             'key' => hash('sha256', serialize([$provider, $token, $input])),
+            'identity' => hash('sha256', serialize([$provider, $provider === 'meteoblue' ? [$identity, $field, $unit] : $site])),
+            'enabled' => (bool) ($row['Enabled'] ?? false),
+            'chart' => (bool) ($row['ShowInForecastChart'] ?? true),
             'account' => $provider . ':' . hash('sha256', $token),
             'input' => $input,
             'locationSource' => $locationSource,
