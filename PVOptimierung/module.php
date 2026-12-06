@@ -22,6 +22,7 @@ class PVOptimierung extends IPSModule
 {
     private const PRICE_RULE_FIELDS = ['MinimumPrice', 'UseForecast', 'MinimumForecast', 'OnMissingData'];
     private const STORAGE_RULE_FIELDS = ['BatteryLevelVariable', 'BatteryFullLevel'];
+    private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
 
     public function Create(): void
     {
@@ -166,7 +167,231 @@ class PVOptimierung extends IPSModule
                 $action['visible'] = $storageRule;
             }
         }
+        $issues = $this->configurationIssues();
+        if ($issues !== []) {
+            $hints = [['type' => 'Label', 'caption' => 'Hinweise zur gespeicherten Konfiguration']];
+            foreach ($issues as $issue) {
+                $hints[] = ['type' => 'Label', 'caption' => '• ' . $issue];
+            }
+            $form['elements'] = array_merge($hints, $form['elements']);
+        }
         return json_encode($form, JSON_THROW_ON_ERROR);
+    }
+
+    public function FindEnergyManager(): string
+    {
+        $instances = IPS_GetInstanceListByModuleID(EnergyManager::MODULE_ID);
+        if ($instances === []) {
+            return 'Kein Energie Manager gefunden. Lege zuerst die Instanz in Symcon an.';
+        }
+        if (count($instances) === 1) {
+            $instance = reset($instances);
+            $this->UpdateFormField('EnergyManagerInstance', 'value', $instance);
+            return IPS_GetLocation($instance) . ' (#' . $instance . ') wurde im Formular ausgewählt. Bitte übernehmen.';
+        }
+        $locations = [];
+        foreach ($instances as $instance) {
+            $locations[] = IPS_GetLocation($instance) . ' (#' . $instance . ')';
+        }
+        sort($locations, SORT_NATURAL | SORT_FLAG_CASE);
+        return "Mehrere Energie Manager gefunden. Wähle im Formular die passende Instanz.\n" . implode("\n", $locations);
+    }
+
+    public function CheckConfiguration(): string
+    {
+        $issues = $this->configurationIssues();
+        return $issues === [] ? 'Die gespeicherte Konfiguration ist vollständig.' : implode("\n", $issues);
+    }
+
+    private function configurationIssues(): array
+    {
+        $manager = $this->ReadPropertyInteger('EnergyManagerInstance');
+        $energy = EnergyManager::read($manager);
+        $batteryPricing = $this->ReadPropertyBoolean('BatteryArbitrage');
+        $peakPush = $this->ReadPropertyBoolean('PeakPushEnabled');
+        $limit = $this->ReadPropertyBoolean('ImportLimitEnabled');
+        $surplus = $this->ReadPropertyBoolean('AllowSurplusLoads');
+        $managerPrices = $this->ReadPropertyBoolean('UseEnergyManagerPrices');
+        $directPrices = $this->ReadPropertyString('PriceSource') === 'entsoe'
+            && trim($this->ReadPropertyString('EntsoeToken')) !== ''
+            && preg_match('/^[A-Z0-9-]{16}$/Di', trim($this->ReadPropertyString('MarketArea')));
+        $issues = [];
+        if (!$energy['available'] && ($manager > 0 || $batteryPricing || $limit || $surplus || ($managerPrices && !$directPrices))) {
+            $instances = IPS_GetInstanceListByModuleID(EnergyManager::MODULE_ID);
+            $issues[] = match (count($instances)) {
+                0 => 'Kein Energie Manager gefunden. Lege die Instanz in Symcon an und wähle sie hier aus.',
+                1 => 'Energie Manager gefunden: ' . IPS_GetLocation(reset($instances)) . '. Mit Energie Manager finden auswählen und übernehmen.',
+                default => 'Mehrere Energie Manager gefunden. Unter Energie Manager und Netzanschluss die passende Instanz auswählen und übernehmen.',
+            };
+        }
+        if ($energy['available'] && $managerPrices) {
+            $market = $energy['market'];
+            if (!$this->usesManagerPrices($energy)) {
+                $issues[] = 'Im Energie Manager sind die Bezugspreise der PV-Optimierung ausgewählt. Für die Einspeisevergütung dort die Marktdaten des Symcon-Strompreis-Moduls auswählen.';
+            } elseif ($market <= 0 || !IPS_VariableExists($market)) {
+                $issues[] = 'Im Energie Manager unter Energiepreise die Marktdaten des Symcon-Strompreis-Moduls auswählen.';
+            } else {
+                try {
+                    $rows = EnergyManager::prices($market);
+                    $now = time();
+                    if (!array_filter($rows, static fn(array $row): bool => $row['start'] <= $now && $now < $row['end'])) {
+                        $issues[] = 'Die Energiepreise im Energie Manager enthalten kein aktuelles Preisintervall. Die Strompreis-Instanz prüfen.';
+                    } elseif (($batteryPricing || $peakPush) && !array_filter($rows, static fn(array $row): bool => $row['start'] > $now)) {
+                        $issues[] = 'Die Energiepreise im Energie Manager enthalten noch keine künftigen Preisintervalle für die Planung.';
+                    }
+                } catch (RuntimeException $error) {
+                    $issues[] = 'Energiepreise im Energie Manager prüfen. ' . $error->getMessage();
+                }
+            }
+        } elseif (!$directPrices && !$managerPrices) {
+            $issues[] = 'Marktdaten aus dem Energie Manager aktivieren oder für ENTSO-E Token und Gebotszone eintragen.';
+        }
+        $currency = $this->ReadPropertyString('Currency');
+        $rate = $this->ReadPropertyFloat('ExchangeRate');
+        if ($currency !== 'EUR' && (!is_finite($rate) || $rate <= 0)) {
+            $issues[] = 'Unter Strommarkt und Vergütung den Wechselkurs in ' . $currency . ' je 1 EUR eintragen.';
+        }
+        try {
+            new DateTimeZone(trim($this->ReadPropertyString('TimeZone')));
+        } catch (Exception $error) {
+            $issues[] = 'Unter Strommarkt und Vergütung eine gültige Zeitzone eintragen, zum Beispiel Europe/Zurich.';
+        }
+
+        if ($batteryPricing || $peakPush) {
+            array_push($issues, ...PurchaseTariff::issues($this->purchaseTariff()));
+            $efficiency = $this->ReadPropertyFloat('BatteryEfficiency');
+            if (!is_finite($efficiency) || $efficiency <= 0 || $efficiency > 100) {
+                $issues[] = 'Für die Preisplanung einen Speicherwirkungsgrad zwischen 1 und 100 % eintragen.';
+            }
+        }
+        if ($batteryPricing) {
+            $battery = $energy['battery'];
+            if ($energy['available'] && $battery === null) {
+                $issues[] = 'Für die Speicher-Preisregelung genau einen GoodWe-Speicher im Energie Manager zuordnen.';
+            } elseif ($battery !== null) {
+                if ($battery['direct']) {
+                    $issues[] = 'Der Energie Manager steuert GoodWe direkt. Für die Preisregelung der PV-Optimierung den Speicher dort indirekt zuordnen.';
+                }
+                if ($battery['capacity'] <= 0 || $battery['soc'] === null || $battery['power'] === null) {
+                    $issues[] = 'Für GoodWe im Energie Manager Speicherkapazität, Ladezustand und aktuelle Batterieleistung hinterlegen.';
+                }
+                if ($battery['chargeMax'] === null || $battery['dischargeMax'] === null || !GoodWeBattery::available($battery['instance'])) {
+                    $issues[] = 'In der GoodWe-Instanz die BMS-Leistungsgrenzen und Aktionsvariablen für EMSPowerMode und EMSPowerSet prüfen.';
+                }
+            }
+            if ($this->ReadPropertyFloat('BatteryTarget') <= $this->ReadPropertyFloat('BatteryReserve')) {
+                $issues[] = 'Das Ladeziel muss über der Speicherreserve liegen.';
+            }
+        }
+        if ($peakPush && !$this->peakVisualizationAvailable()) {
+            $issues[] = 'Unter Push-Hinweise eine verfügbare Symcon-Kachel-Visualisierung auswählen.';
+        }
+        if ($energy['available'] && ($limit || $surplus)) {
+            if ($energy['import'] === null || $energy['export'] === null) {
+                $issues[] = 'Im Energie Manager den relativen Überschussmodus mit gültigen Netzbezugs- und Einspeisewerten einrichten.';
+            }
+            array_push($issues, ...$this->loadConfigurationIssues($energy, $limit, $surplus));
+        }
+        array_push($issues, ...$this->plantConfigurationIssues($energy), ...$this->forecastConfigurationIssues());
+        if ($this->ReadPropertyInteger('BatteryActionVariable') > 0 && $this->batteryControlTarget() === null) {
+            $issues[] = 'Für den Kachelschalter Netzladen eine gültige Boolesche Aktionsvariable des Energie Managers wählen.';
+        }
+        return $issues;
+    }
+
+    private function loadConfigurationIssues(array $energy, bool $limit, bool $surplus): array
+    {
+        $issues = [];
+        $rows = json_decode($this->ReadPropertyString('ManagedLoads'), true);
+        $selected = $this->selectedLoads($energy);
+        $surplusSelected = false;
+        foreach (is_array($rows) ? $rows : [] as $index => $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $shed = $limit && ($row['Shed'] ?? false);
+            $useSurplus = $surplus && ($row['Surplus'] ?? false);
+            if (!$shed && !$useSurplus) {
+                continue;
+            }
+            $surplusSelected = $surplusSelected || $useSurplus;
+            $id = (int) ($row['ModeVariable'] ?? 0);
+            $load = $energy['loads'][$id] ?? null;
+            $name = $load['name'] ?? 'Verbraucher in Zeile ' . ((int) $index + 1);
+            if ($load === null || $load['mode'] === null || !GoodWeBattery::actionAvailable($id, 1)) {
+                $issues[] = $name . ' benötigt eine schaltbare Modusvariable aus dem ausgewählten Energie Manager.';
+                continue;
+            }
+            if ($shed && $load['power'] === null) {
+                $issues[] = $name . ' benötigt einen aktuellen Leistungsmesswert im Energie Manager.';
+            }
+            if ($useSurplus && $selected[$id]['watts'] <= 0) {
+                $issues[] = 'Für ' . $name . ' die Leistung für die Freigabe bei Überschuss hinterlegen.';
+            }
+        }
+        if ($surplus && !$surplusSelected) {
+            $issues[] = 'Für die Überschussnutzung mindestens einen Verbraucher auswählen und die entsprechende Checkbox setzen.';
+        }
+        return $issues;
+    }
+
+    private function plantConfigurationIssues(array $energy): array
+    {
+        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
+        $issues = [];
+        foreach ($plants as $plant) {
+            if (EnergyManager::number($plant['power']) === null) {
+                $issues[] = 'Für ' . $plant['name'] . ' eine gültige PV-Leistungsvariable zuordnen.';
+            }
+        }
+        if ($plants === [] && ($energy['available'] || $this->ReadPropertyInteger('PowerVariable') > 0)
+            && EnergyManager::number($this->ReadPropertyInteger('PowerVariable')) === null) {
+            $issues[] = 'Für die PV-Anzeige die Leistung der Anlagen im Energie Manager oder unter PV-Anlagen zuordnen.';
+        }
+        if (!$this->automaticControlEnabled()) {
+            return $issues;
+        }
+        if ($this->usesStorageRule() && $this->batteryLevel($energy) === null) {
+            $issues[] = 'Für die Abregelung bei vollem Speicher den Ladezustand im Energie Manager oder unter Regelung zuordnen.';
+        }
+        if ($plants !== [] && array_unique(array_column($plants, 'mode')) === ['monitor']) {
+            $issues[] = 'Für die aktive PV-Regelung mindestens eine Anlage mit Stellbefehl und passenden Limits einrichten.';
+            return $issues;
+        }
+        $state = [];
+        [$status, $perPlant] = $this->control($state, $plants, false, time(), true);
+        if ($plants === [] && !str_ends_with($status, ' würde angefordert')) {
+            $issues[] = 'Für die aktive PV-Regelung eine PV-Anlage mit Stellbefehl oder eine gültige Freigabevariable konfigurieren.';
+        }
+        foreach ($perPlant as $index => $result) {
+            if ($plants[$index]['mode'] !== 'monitor' && !str_ends_with($result, ' würde angefordert')) {
+                $issues[] = $plants[$index]['name'] . ' · ' . $result . '.';
+            }
+        }
+        return $issues;
+    }
+
+    private function forecastConfigurationIssues(): array
+    {
+        $source = $this->ReadPropertyString('ForecastSource');
+        if ($source === 'none') {
+            return !$this->usesStorageRule() && $this->ReadPropertyBoolean('UseForecast')
+                ? ['Für die Regelung mit Mindestprognose eine Solarprognose auswählen.'] : [];
+        }
+        $providers = $source === 'weighted' ? array_keys($this->forecastWeights()) : [$source];
+        $issues = [];
+        if ($providers === []) {
+            $issues[] = 'Für die gewichtete Solarprognose mindestens einen Anbieter mit positivem Gewicht aktivieren.';
+        }
+        if (in_array('solcast', $providers, true) && (trim($this->ReadPropertyString('SolcastToken')) === ''
+            || !preg_match('/^[a-zA-Z0-9-]+$/D', trim($this->ReadPropertyString('SolcastSite'))))) {
+            $issues[] = 'Für Solcast API-Schlüssel und Rooftop Resource ID eintragen.';
+        }
+        if (in_array('meteoblue', $providers, true) && (trim($this->ReadPropertyString('MeteoblueToken')) === ''
+            || ($this->ReadPropertyFloat('Latitude') === 0.0 && $this->ReadPropertyFloat('Longitude') === 0.0))) {
+            $issues[] = 'Für Meteoblue API-Schlüssel und Standort der PV-Anlage eintragen.';
+        }
+        return $issues;
     }
 
     public function UpdateForecastFields(string $source): void
@@ -936,10 +1161,11 @@ class PVOptimierung extends IPSModule
         return $rows;
     }
 
-    private function energyOptions(int $now, DateTimeZone $zone): array
+    private function purchaseTariff(): array
     {
         $split = $this->ReadPropertyString('PurchaseTariffInput') === 'split';
-        $tariff = [
+        return [
+            'split' => $split,
             'highEnergy' => $this->ReadPropertyFloat($split ? 'FixedPurchasePrice' : 'PurchaseTotalPrice'),
             'highGrid' => $split ? $this->ReadPropertyFloat('FixedGridPrice') : 0,
             'lowEnergy' => $this->ReadPropertyFloat($split ? 'OffPeakPurchasePrice' : 'OffPeakTotalPrice'),
@@ -949,10 +1175,15 @@ class PVOptimierung extends IPSModule
             'end' => trim($this->ReadPropertyString('OffPeakEnd')),
             'weekends' => $this->ReadPropertyBoolean('OffPeakWeekends'),
         ];
+    }
+
+    private function energyOptions(int $now, DateTimeZone $zone): array
+    {
+        $tariff = $this->purchaseTariff();
         $purchase = PurchaseTariff::at($now, $zone, $tariff);
         $nextCheaper = $purchase === null ? null : PurchaseTariff::nextCheaper($now, $zone, $tariff, $purchase['total']);
         if ($purchase !== null) {
-            $purchase['split'] = $split;
+            $purchase['split'] = $tariff['split'];
         }
         $fixed = $tariff['highEnergy'] + $tariff['highGrid'];
         $low = $tariff['lowEnergy'] + $tariff['lowGrid'];
@@ -1034,15 +1265,22 @@ class PVOptimierung extends IPSModule
         ];
     }
 
+    private function peakVisualizationAvailable(): bool
+    {
+        $id = $this->ReadPropertyInteger('PeakPushVisualization');
+        return $id > 0 && IPS_InstanceExists($id) && function_exists('VISU_PostNotification')
+            && IPS_GetInstance($id)['ModuleInfo']['ModuleID'] === self::TILE_VISUALIZATION;
+    }
+
     private function notifyPeak(array &$state, ?array $hint, int $now): void
     {
-        $visualization = $this->ReadPropertyInteger('PeakPushVisualization');
-        if ($hint === null || !$this->ReadPropertyBoolean('PeakPushEnabled') || $visualization <= 0
+        if ($hint === null || !$this->ReadPropertyBoolean('PeakPushEnabled')
             || $hint['start'] - $now > $this->ReadPropertyInteger('PeakPushHours') * 3600
             || $hint['start'] < ($state['pushUntil'] ?? 0) || $now - ($state['pushAttempt'] ?? 0) < 900
-            || !IPS_InstanceExists($visualization) || !function_exists('VISU_PostNotification')) {
+            || !$this->peakVisualizationAvailable()) {
             return;
         }
+        $visualization = $this->ReadPropertyInteger('PeakPushVisualization');
         $state['pushAttempt'] = $now;
         try {
             if (@VISU_PostNotification($visualization, 'PV-Preisfenster', $hint['text'], 'Info', $this->InstanceID) !== false) {

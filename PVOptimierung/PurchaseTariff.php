@@ -9,6 +9,25 @@ use DateTimeZone;
 
 final class PurchaseTariff
 {
+    public static function issues(array $tariff): array
+    {
+        $issues = [];
+        if (self::valid(['energy' => $tariff['highEnergy'], 'grid' => $tariff['highGrid']]) === null) {
+            $issues[] = 'Unter Bezugstarif einen gültigen Einheitspreis oder Hochtarif pro kWh eingeben.';
+        }
+        if ($tariff['dual']) {
+            $start = self::minute($tariff['start']);
+            $end = self::minute($tariff['end']);
+            if ($start === null || $end === null || $start === $end) {
+                $issues[] = 'Für den Niedertarif unterschiedliche gültige Start- und Endzeiten (HH:MM) eintragen.';
+            }
+            if (self::valid(['energy' => $tariff['lowEnergy'], 'grid' => $tariff['lowGrid']]) === null) {
+                $issues[] = 'Unter Bezugstarif einen gültigen Niedertarif pro kWh eingeben.';
+            }
+        }
+        return $issues;
+    }
+
     public static function at(int $timestamp, DateTimeZone $zone, array $tariff): ?array
     {
         $high = ['energy' => $tariff['highEnergy'], 'grid' => $tariff['highGrid'], 'period' => $tariff['dual'] ? 'Hochtarif' : 'Einheitstarif'];

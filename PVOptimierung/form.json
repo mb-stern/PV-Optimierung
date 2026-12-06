@@ -2,18 +2,10 @@
     "elements": [
         {
             "type": "ExpansionPanel",
-            "caption": "Push-Hinweise",
-            "items": [
-                {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
-                {"type": "SelectInstance", "name": "PeakPushVisualization", "caption": "Kachel-Visualisierung für die Benachrichtigung"},
-                {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
             "caption": "Energie Manager und Netzanschluss",
             "items": [
-                {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle"},
+                {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle", "validModules": ["{2E863560-5434-7166-C3F6-111D5D471A43}"]},
+                {"type": "Button", "caption": "Energie Manager finden", "onClick": "echo PVOPT_FindEnergyManager($id);", "link": false},
                 {"type": "CheckBox", "name": "UseEnergyManagerPrices", "caption": "Zugeordnete Schweizer Marktdaten verwenden"},
                 {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
                 {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
@@ -79,6 +71,15 @@
                 {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
                 {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
                 {"type": "Label", "caption": "Der GoodWe-Speicher wird dem Energie Manager indirekt zugeordnet. Für die Rückspeisung aus dem Netz sind die vereinbarten Vergütungsbedingungen massgebend."}
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Push-Hinweise",
+            "items": [
+                {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
+                {"type": "SelectInstance", "name": "PeakPushVisualization", "caption": "Kachel-Visualisierung für die Benachrichtigung", "validModules": ["{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}"]},
+                {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
             ]
         },
         {
@@ -602,6 +603,12 @@
         }
     ],
     "actions": [
+        {
+            "type": "Button",
+            "caption": "Gespeicherte Konfiguration prüfen",
+            "onClick": "echo PVOPT_CheckConfiguration($id);",
+            "link": false
+        },
         {
             "type": "Button",
             "caption": "Messwerte und Verbraucher im Energie Manager finden",
