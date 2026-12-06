@@ -56,7 +56,7 @@
                     {
                         "name": "Mode",
                         "caption": "Betriebsart",
-                        "width": "235px",
+                        "visible": false,
                         "add": "monitor",
                         "save": true,
                         "edit": {
@@ -81,10 +81,11 @@
                             ]
                         }
                     },
+                    {"name": "PlantConnection", "caption": "Geräteanbindung", "width": "auto", "add": "", "save": false},
                     {
                         "name": "Power",
                         "caption": "Leistungsvariable (optional bei GoodWe / OpenDTU)",
-                        "width": "265px",
+                        "visible": false,
                         "add": 0,
                         "save": true,
                         "edit": {
@@ -96,7 +97,7 @@
                     {
                         "name": "Unit",
                         "caption": "Messeinheit",
-                        "width": "90px",
+                        "visible": false,
                         "add": "w",
                         "save": true,
                         "edit": {
@@ -116,7 +117,7 @@
                     {
                         "name": "Target",
                         "caption": "Aktionsvariable (benutzerdefiniert)",
-                        "width": "230px",
+                        "visible": false,
                         "add": 0,
                         "save": true,
                         "edit": {
@@ -234,7 +235,8 @@
                 "delete": true,
                 "columns": [
                     {"name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "width": "auto", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
-                    {"name": "BatteryControlMode", "caption": "Betriebsart", "width": "265px", "add": "monitor", "save": true, "edit": {"type": "Select", "options": []}},
+                    {"name": "BatteryControlMode", "visible": false, "add": "monitor", "save": true},
+                    {"name": "BatteryConnection", "caption": "Geräteanbindung", "width": "265px", "add": "", "save": false},
                     {"name": "BatteryPowerAction", "visible": false, "add": 0, "save": true},
                     {"name": "BatteryPowerInvert", "visible": false, "add": false, "save": true},
                     {"name": "BatteryModeAction", "visible": false, "add": 0, "save": true},
@@ -295,12 +297,12 @@
                 "onClick": "$rows = []; foreach ($Batteries as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerBatteries($id, json_encode($rows));",
                 "link": false
             },
+            {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
             {
                 "type": "ExpansionPanel",
                 "name": "BatterySettings",
-                "caption": "Preisregelung",
+                "caption": "Vorladen für hohe Einspeisevergütung",
                 "items": [
-                    {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
                     {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
@@ -310,37 +312,6 @@
                     {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
                     {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
                     {"type": "Label", "caption": "Speicher im Energie Manager indirekt zuordnen. Von dort kommen Kapazität, Ladezustand in Prozent und Istleistung in Watt."}
-                ]
-            },
-            {
-                "type": "ExpansionPanel",
-                "caption": "Netzladung und Energie Manager",
-                "items": [
-                    {
-                        "type": "CheckBox",
-                        "name": "PurchasePriceEnabled",
-                        "caption": "Spotbasierten Bezugspreis berechnen"
-                    },
-                    {
-                        "type": "NumberSpinner",
-                        "name": "PurchasePriceAdder",
-                        "caption": "Aufschlag für den Bezug (Währung/kWh)",
-                        "digits": 5
-                    },
-                    {
-                        "type": "Label",
-                        "caption": "Für einen dynamischen Bezugstarif die Kosten pro kWh zusätzlich zum Spotpreis eintragen. Die Berechnung verwendet die Marktdaten des oben gewählten Energie Managers."
-                    },
-                    {
-                        "type": "SelectVariable",
-                        "name": "BatteryActionVariable",
-                        "caption": "Energie Manager: Günstiges Laden (Aktiv)"
-                    },
-                    {
-                        "type": "SelectVariable",
-                        "name": "BatteryMaximumPriceVariable",
-                        "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"
-                    }
                 ]
             }
             ]
@@ -877,7 +848,18 @@
                 {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
                 {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
                 {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
-                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."}
+                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."},
+                {
+                    "type": "ExpansionPanel",
+                    "caption": "Dynamischer Bezugstarif und günstiges Laden",
+                    "items": [
+                        {"type": "CheckBox", "name": "PurchasePriceEnabled", "caption": "Spotbasierten Bezugspreis berechnen"},
+                        {"type": "NumberSpinner", "name": "PurchasePriceAdder", "caption": "Aufschlag für den Bezug (Währung/kWh)", "digits": 5},
+                        {"type": "Label", "caption": "Der Aufschlag umfasst die zusätzlichen Kosten pro kWh zum Spotpreis. Als Quelle dienen die Marktdaten des gewählten Energie Managers."},
+                        {"type": "SelectVariable", "name": "BatteryActionVariable", "caption": "Energie Manager: Günstiges Laden (Aktiv)"},
+                        {"type": "SelectVariable", "name": "BatteryMaximumPriceVariable", "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"}
+                    ]
+                }
             ]
         },
         {

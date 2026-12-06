@@ -186,6 +186,8 @@ class PVOptimierung extends IPSModule
                 }
                 unset($item);
             } elseif (($element['name'] ?? '') === 'Plants') {
+                $plants = json_decode($this->ReadPropertyString('Plants'), true);
+                $element['values'] = $this->plantFormRows(is_array($plants) ? array_values(array_filter($plants, 'is_array')) : []);
                 $element['form'] = 'return json_decode(PVOPT_GetPlantRowForm($id, (int) ($Plants["Instance"] ?? 0), $Plants["Mode"] ?? "monitor", (int) ($Plants["Power"] ?? 0), (bool) ($Plants["PowerAuto"] ?? false)), true);';
             } elseif (($element['name'] ?? '') === 'SolarForecasts') {
                 $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast", $SolarForecasts["LocationSource"] ?? "symcon", (bool) ($SolarForecasts["FetchDaylight"] ?? false)), true);';
@@ -204,15 +206,10 @@ class PVOptimierung extends IPSModule
                 $element['items'][0]['caption'] = $this->forecastCalibrationSummary();
             } elseif (($element['name'] ?? '') === 'Batteries') {
                 $element['columns'][0]['edit']['options'] = $this->batteryChoices($energy);
-                $element['columns'][1]['edit']['options'] = $element['form'][1]['options'];
+                $element['values'] = $this->batteryFormRows($this->batterySettings(), $energy);
                 $element['form'] = 'return json_decode(PVOPT_GetBatteryRowForm($id, (int) ($Batteries["BatterySource"] ?? 0), $Batteries["BatteryControlMode"] ?? "monitor"), true);';
-            } elseif (($element['name'] ?? '') === 'BatterySettings') {
-                foreach ($element['items'] as &$item) {
-                    if (($item['name'] ?? '') === 'BatterySelection') {
-                        $item['options'] = $this->batteryChoices($energy);
-                    }
-                }
-                unset($item);
+            } elseif (($element['name'] ?? '') === 'BatterySelection') {
+                $element['options'] = $this->batteryChoices($energy);
             } elseif (($element['name'] ?? '') === 'CompensationSettings' && $this->ReadPropertyString('Currency') !== 'EUR') {
                 $currency = $this->ReadPropertyString('Currency');
                 $rate = $this->exchangeRate($exchange, $currency, time());
@@ -594,6 +591,26 @@ class PVOptimierung extends IPSModule
         return GoodWeBattery::binding($energy['batteries'][$source]['instance'] ?? 0);
     }
 
+    private function batteryFormRows(array $rows, array $energy): array
+    {
+        $soleBattery = count($energy['batteries']) === 1 ? array_key_first($energy['batteries']) : 0;
+        foreach ($rows as &$row) {
+            $source = (int) ($row['BatterySource'] ?? 0) ?: $soleBattery;
+            $battery = $energy['batteries'][$source] ?? null;
+            $binding = GoodWeBattery::binding($battery['instance'] ?? 0);
+            $row['BatteryConnection'] = match (true) {
+                $battery === null => 'Speicherzuordnung fehlt',
+                $battery['direct'] => $binding === null ? 'Steuerung im Energie Manager' : 'GoodWe · Steuerung im Energie Manager',
+                in_array($row['BatteryControlMode'] ?? '', ['signed', 'mode'], true) => 'Manuell zugeordnet',
+                BatteryControl::available($binding) => 'GoodWe · Automatisch zugeordnet',
+                $binding !== null => 'GoodWe · EMS-Stellvariablen prüfen',
+                default => 'Nur Messwerte',
+            };
+        }
+        unset($row);
+        return $rows;
+    }
+
     private function batteryEditorFields(array $energy, int $source, string $mode): array
     {
         $binding = $this->goodWeEditorBinding($energy, $source);
@@ -753,6 +770,9 @@ class PVOptimierung extends IPSModule
             }
             foreach ($element['columns'] as $column) {
                 $name = $column['name'];
+                if ($name === 'PlantConnection') {
+                    continue;
+                }
                 if ($name === 'PowerAuto') {
                     $editor[] = ['name' => $name, 'type' => 'CheckBox', 'caption' => 'Leistung automatisch', 'visible' => false];
                     continue;
@@ -844,6 +864,34 @@ class PVOptimierung extends IPSModule
             'visible' => $detected || $mode === 'limit', 'suffix' => $detected ? $native['limitUnit'] : '',
         ];
         return $settings;
+    }
+
+    private function plantFormRows(array $rows): array
+    {
+        foreach ($rows as &$row) {
+            $native = PlantBindings::native((int) ($row['Instance'] ?? 0));
+            $mode = $row['Mode'] ?? 'monitor';
+            if (in_array($mode, ['binary', 'limit'], true)) {
+                $row['PlantConnection'] = 'Manuell zugeordnet';
+                continue;
+            }
+            if ($native === null) {
+                $row['PlantConnection'] = $mode === 'native' ? 'Gerätezuordnung prüfen' : 'Nur Messwerte';
+                continue;
+            }
+            $name = $native['goodWe'] ? 'GoodWe' : 'Hoymiles/OpenDTU';
+            $target = $native['variables']['target']['id'];
+            $guard = $native['variables']['guard']['id'] ?? null;
+            $limits = ['normal' => (float) ($row['Normal'] ?? 0), 'restricted' => (float) ($row['Restricted'] ?? 0)] + $native;
+            $row['PlantConnection'] = $name . ' · ' . match (true) {
+                !BatteryControl::actionAvailable($target, [1, 2]) => 'Stellvariable prüfen',
+                $mode === 'monitor' || !$this->validPVLimits($limits, IPS_GetVariable($target)['VariableType'] === 1) => 'Limits speichern',
+                $guard !== null && (!IPS_VariableExists($guard) || GetValue($guard) !== true) => 'Einspeisebegrenzung freigeben',
+                default => 'Automatisch zugeordnet',
+            };
+        }
+        unset($row);
+        return $rows;
     }
 
     public function EvaluateForecast(bool $apply): string
@@ -948,8 +996,8 @@ class PVOptimierung extends IPSModule
         if ($energy['plants'] === [] || $rows === []) {
             return 'Keine PV-Messvariablen im ausgewählten Energie Manager gefunden.';
         }
-        $this->UpdateFormField('Plants', 'values', $rows);
-        return 'Anlagenliste geladen. Betriebsart und Grenzwerte prüfen und speichern.';
+        $this->UpdateFormField('Plants', 'values', json_encode($this->plantFormRows($rows), JSON_THROW_ON_ERROR));
+        return 'Anlagenliste geladen. Geräteanbindung und Limits prüfen und speichern.';
     }
 
     public function FindEnergyManagerBatteries(): string
@@ -1001,7 +1049,7 @@ class PVOptimierung extends IPSModule
         if ($added === 0) {
             return 'Alle Speicher aus dem Energie Manager sind bereits in der Tabelle.';
         }
-        $this->UpdateFormField('Batteries', 'values', json_encode($rows, JSON_THROW_ON_ERROR));
+        $this->UpdateFormField('Batteries', 'values', json_encode($this->batteryFormRows($rows, $energy), JSON_THROW_ON_ERROR));
         return sprintf('%d Speicher in die Tabelle aufgenommen. Einstellungen prüfen und übernehmen.', $added);
     }
 
