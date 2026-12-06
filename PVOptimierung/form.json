@@ -431,6 +431,37 @@
                     "caption": "Die Meldevariable Einspeiseempfehlung kann auch ohne automatische Schaltbefehle ausgewertet werden."
                 }
             ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Netzladung und Energie Manager",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "PurchasePriceEnabled",
+                    "caption": "Spotbasierten Bezugspreis berechnen"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "PurchasePriceAdder",
+                    "caption": "Aufschlag für den Bezug (Währung/kWh)",
+                    "digits": 5
+                },
+                {
+                    "type": "Label",
+                    "caption": "Für einen dynamischen Bezugstarif die Kosten pro kWh zusätzlich zum Spotpreis eintragen. Die Ergebnisvariable Bezugspreise für Energie Manager lässt sich dort unter Energiepreise auswählen."
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "BatteryActionVariable",
+                    "caption": "Energie Manager: Günstiges Laden (Aktiv)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "BatteryMaximumPriceVariable",
+                    "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"
+                }
+            ]
         }
     ],
     "actions": [
@@ -468,6 +499,23 @@
             "caption": "Test: fehlende Regeldaten",
             "link": false,
             "onClick": "echo PVOPT_TestControl($id, 'missing');"
+        },
+        {
+            "type": "Select",
+            "name": "BatteryTestScenario",
+            "caption": "Szenario für den Batterietest",
+            "value": "cheap",
+            "options": [
+                {"caption": "Günstiger Bezug", "value": "cheap"},
+                {"caption": "Zu teurer Bezug", "value": "expensive"},
+                {"caption": "Bezugspreis fehlt", "value": "missing"}
+            ]
+        },
+        {
+            "type": "Button",
+            "caption": "Preisbedingung für Batterieladung simulieren",
+            "link": false,
+            "onClick": "echo PVOPT_TestBatteryControl($id, $BatteryTestScenario);"
         }
     ]
 }

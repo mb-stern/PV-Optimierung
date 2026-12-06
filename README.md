@@ -32,10 +32,17 @@ Solcast liefert zeitaufgelöste Leistung in kW. Die Kachel stellt sie zusammen m
 - Die drei Testschaltflächen im Instanzformular simulieren die Entscheidung bei ausreichender Vergütung, tiefer Vergütung und fehlenden Regeldaten. Sie zeigen mit den gespeicherten Einstellungen pro Anlage das vorgesehene Limit oder den Grund, weshalb kein Befehl möglich ist. Die Tests funktionieren auch bei ausgeschalteter Automatik und senden keine Schaltbefehle.
 - Bestehende Instanzen verwenden ihre bisherige Mess- und Schaltvariable, solange die Liste **PV-Anlagen** leer ist.
 
+### Optional: Günstiges Laden über den Energie Manager
+
+Unter **Netzladung und Energie Manager** lässt sich aus dem Day-Ahead-Preis ein Bezugspreis für einen dynamischen Tarif berechnen. Das Modul rechnet den Börsenpreis in die konfigurierte Währung pro kWh um und addiert den eingegebenen Bezugskostenaufschlag. Zum Aufschlag gehören die laut Vertrag zusätzlich anfallenden Kosten und Abgaben pro kWh. Die Einspeisevergütung verwendet weiterhin ihre eigenen Konditionen.
+
+Im Energie Manager **Bezugspreise für Energie Manager** als **Energiepreise** auswählen. Für **Günstiges Laden** muss der Speicher ab Symcon 8.1 als direkt schaltbarer Energiespeicher eingerichtet sein. Danach lassen sich im PV-Modul optional die Energie-Manager-Variablen **Günstiges Laden (Aktiv)** und **Günstiges Laden (Maximalpreis)** des Speichers auswählen. Der Schalter in der PV-Kachel bedient dann denselben Schalter im Energie Manager. Die Simulation vergleicht einen Beispielpreis mit dessen Maximalpreis und führt keine Aktion aus. Die Strategie und die Ladebefehle bleiben beim Energie Manager.
+
 ## Schnittstellen
 
 - [IP-Symcon Entwicklerdokumentation (llms.txt)](https://www.symcon.de/de/llms.txt)
 - [Symcon HTML-SDK](https://www.symcon.de/de/service/dokumentation/entwicklerbereich/sdk-tools/sdk-php/html-sdk/)
+- [Symcon Energie Manager](https://www.symcon.de/de/service/dokumentation/modulreferenz/energie/energie-manager/)
 - [Offizielles IP-Symcon-Strompreis-Modul](https://github.com/symcon/Strompreis)
 - [ENTSO-E Transparency Platform API](https://transparencyplatform.zendesk.com/hc/en-us/articles/12786431986964-API-Guide)
 - [Meteoblue Weather API](https://docs.meteoblue.com/en/weather-apis)

@@ -62,6 +62,9 @@
     .plant-name::before { content: ''; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--plant-color); }
     .plants li .detail { grid-column: 1 / -1; }
     .plants output { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+    .battery-prices { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 10px 0 0; }
+    .battery-prices dt { color: var(--muted); font-size: 12px; }
+    .battery-prices dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; }
     .legend span::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px solid var(--solar); vertical-align: 3px; }
@@ -94,6 +97,19 @@
         <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
         <ul id="plants" class="plants"></ul>
     </section>
+    <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
+        <h2 id="batteryTitle">Batterie · Netzladung</h2>
+        <dl class="battery-prices">
+            <div><dt>Aktueller Bezugspreis</dt><dd id="purchasePrice">—</dd></div>
+            <div><dt>Maximalpreis im Energie Manager</dt><dd id="batteryMaximumPrice">—</dd></div>
+        </dl>
+        <div class="control" id="batteryControls" hidden>
+            <button id="batterySwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryLabel" disabled>
+                <span id="batteryLabel">Günstiges Laden im Energie Manager</span> · <strong id="batteryValue" aria-hidden="true">—</strong>
+            </button>
+            <span id="batteryFeedback" class="detail" role="status"></span>
+        </div>
+    </section>
     <section class="panel" aria-labelledby="solarTitle">
         <div class="heading">
             <h2 id="solarTitle">Solarleistung</h2>
@@ -120,8 +136,6 @@
 </main>
 <script>
     let state = {};
-    let requestedControl = null;
-    let controlTimeout;
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
     const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
@@ -131,6 +145,10 @@
     const date = time => clock(time, {day: '2-digit', month: '2-digit'});
     const plantColors = ['plant-green', 'plant-blue', 'plant-amber', 'plant-pink'];
     const plantColor = index => plantColors[index % plantColors.length];
+    const switches = [
+        {id: 'control', key: 'automaticControl', action: 'SetAutomaticControl', requested: null},
+        {id: 'battery', key: 'batteryControl', action: 'SetBatteryControl', requested: null},
+    ];
 
     function handleMessage(message) {
         let next;
@@ -141,12 +159,20 @@
         }
         if (!next || typeof next !== 'object') return;
         state = next;
-        if (requestedControl !== null && state.automaticControl === requestedControl) {
-            clearTimeout(controlTimeout);
-            requestedControl = null;
-            get('controlFeedback').textContent = '';
+        for (const control of switches) {
+            if (control.requested !== null && state[control.key] === control.requested) {
+                clearTimeout(control.timeout);
+                control.requested = null;
+                get(control.id + 'Feedback').textContent = '';
+            }
+            updateSwitch(control);
         }
-        updateControlSwitch();
+        get('batteryPanel').hidden = !state.showBattery;
+        get('batteryControls').hidden = typeof state.batteryControl !== 'boolean';
+        const unit = (state.currency || 'EUR') + '/kWh';
+        get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
+        const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;
+        get('batteryMaximumPrice').textContent = display(batteryMaximum, unit, 4);
         get('power').textContent = display(state.power, 'kW', 2);
         const plants = Array.isArray(state.plants) ? state.plants : [];
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
@@ -182,26 +208,29 @@
         draw();
     }
 
-    function updateControlSwitch() {
-        const active = state.automaticControl;
+    function updateSwitch(control) {
+        const active = state[control.key];
         const known = typeof active === 'boolean';
-        const button = get('controlSwitch');
+        const button = get(control.id + 'Switch');
         button.setAttribute('aria-checked', String(active === true));
-        button.disabled = !known || requestedControl !== null || typeof requestAction !== 'function';
-        get('controlValue').textContent = !known ? '—' : active ? 'Ein' : 'Aus';
+        button.disabled = !known || control.requested !== null || typeof requestAction !== 'function';
+        get(control.id + 'Value').textContent = !known ? '—' : active ? 'Ein' : 'Aus';
     }
 
-    get('controlSwitch').addEventListener('click', () => {
-        requestedControl = !state.automaticControl;
-        get('controlFeedback').textContent = 'Wird geändert …';
-        updateControlSwitch();
-        controlTimeout = setTimeout(() => {
-            requestedControl = null;
-            get('controlFeedback').textContent = 'Keine Rückmeldung von Symcon.';
-            updateControlSwitch();
-        }, 10000);
-        requestAction('SetAutomaticControl', requestedControl);
-    });
+    for (const control of switches) {
+        get(control.id + 'Switch').addEventListener('click', () => {
+            const feedback = get(control.id + 'Feedback');
+            control.requested = !state[control.key];
+            feedback.textContent = 'Wird geändert …';
+            updateSwitch(control);
+            control.timeout = setTimeout(() => {
+                control.requested = null;
+                feedback.textContent = 'Keine Rückmeldung von Symcon.';
+                updateSwitch(control);
+            }, 16000);
+            requestAction(control.action, control.requested);
+        });
+    }
 
     function view(id, available) {
         const canvas = get(id + 'Canvas');
