@@ -7,6 +7,9 @@ namespace PVOptimization;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use RuntimeException;
 
 final class Providers
@@ -29,9 +32,37 @@ final class Providers
             throw new RuntimeException('Verbindung zur Datenquelle fehlgeschlagen.');
         }
         if ($status !== 200) {
-            throw new RuntimeException('Datenquelle meldet HTTP ' . $status . '.');
+            throw new RuntimeException('Datenquelle meldet HTTP ' . $status . '.', $status);
         }
         return $body;
+    }
+
+    public static function exchangeRates(string $body): array
+    {
+        $document = new DOMDocument();
+        if ($body === '' || !$document->loadXML($body, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) || $document->doctype !== null) {
+            throw new RuntimeException('Die EZB hat keine lesbaren Referenzkurse geliefert.');
+        }
+        $xpath = new DOMXPath($document);
+        $xpath->registerNamespace('fx', 'http://www.ecb.int/vocabulary/2002-08-01/eurofxref');
+        $day = $xpath->query('/*/fx:Cube/fx:Cube[@time]')->item(0);
+        if (!$day instanceof DOMElement) {
+            throw new RuntimeException('In den EZB-Referenzkursen fehlt das Kursdatum.');
+        }
+        $date = $day->getAttribute('time');
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
+        if ($time === false || $time->format('Y-m-d') !== $date) {
+            throw new RuntimeException('Das Kursdatum der EZB ist ungültig.');
+        }
+        $rates = [];
+        foreach ($xpath->query('fx:Cube[@currency][@rate]', $day) as $row) {
+            $currency = $row->getAttribute('currency');
+            $rate = self::number($row->getAttribute('rate'));
+            if (preg_match('/^[A-Z]{3}$/D', $currency) && $rate !== null && $rate > 0) {
+                $rates[$currency] = $rate;
+            }
+        }
+        return ['day' => $time->getTimestamp(), 'rates' => self::nonEmpty($rates, 'Die EZB hat keine gültigen Referenzkurse geliefert.')];
     }
 
     public static function solcast(string $body): array

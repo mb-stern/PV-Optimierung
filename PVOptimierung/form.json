@@ -58,60 +58,6 @@
         },
         {
             "type": "ExpansionPanel",
-            "name": "BatterySettings",
-            "caption": "Batteriespeicher nach Einspeisevergütung",
-            "items": [
-                {"type": "CheckBox", "name": "BatteryArbitrage", "caption": "Vorladen aus dem Netz und spätere Rückspeisung freigeben"},
-                {"type": "Select", "name": "BatterySelection", "caption": "Speicher aus dem Energie Manager", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
-                {"type": "Button", "caption": "Speicher im Energie Manager finden", "onClick": "echo PVOPT_FindEnergyManagerBatteries($id);", "link": false},
-                {
-                    "type": "Select",
-                    "name": "BatteryControlMode",
-                    "caption": "Speichersteuerung",
-                    "onChange": "PVOPT_UpdateBatteryFields($id, $BatteryControlMode);",
-                    "options": [
-                        {"value": "auto", "caption": "Bekanntes Gerät automatisch zuordnen (GoodWe)"},
-                        {"value": "signed", "caption": "Manuell · Leistung mit Vorzeichen"},
-                        {"value": "mode", "caption": "Manuell · Betriebsart und Leistung"}
-                    ]
-                },
-                {"type": "SelectVariable", "name": "BatteryPowerAction", "caption": "Aktionsvariable für Leistung in Watt", "validVariableTypes": [1, 2]},
-                {
-                    "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Vorzeichen des Stellwerts",
-                    "items": [
-                        {"type": "Label", "caption": "Die Leistungsaktion muss mit 0 W den externen Sollwert freigeben. Standardmässig ist Laden positiv und Entladen negativ."},
-                        {"type": "CheckBox", "name": "BatteryPowerInvert", "caption": "Laden negativ, Entladen positiv"}
-                    ]
-                },
-                {
-                    "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts",
-                    "items": [
-                        {"type": "SelectVariable", "name": "BatteryModeAction", "caption": "Aktionsvariable für Betriebsart", "validVariableTypes": [1]},
-                        {"type": "NumberSpinner", "name": "BatteryIdleMode", "caption": "Wert für Normalbetrieb", "digits": 0},
-                        {"type": "NumberSpinner", "name": "BatteryChargeMode", "caption": "Wert für Laden", "digits": 0},
-                        {"type": "NumberSpinner", "name": "BatteryDischargeMode", "caption": "Wert für Entladen", "digits": 0}
-                    ]
-                },
-                {
-                    "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optionale Leistungsgrenzen aus dem Gerät",
-                    "items": [
-                        {"type": "SelectVariable", "name": "BatteryChargeLimitVariable", "caption": "Variable für maximal verfügbare Ladeleistung in Watt", "validVariableTypes": [1, 2]},
-                        {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]}
-                    ]
-                },
-                {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
-                {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
-                {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
-                {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
-                {"type": "Label", "caption": "Speicher im Energie Manager indirekt zuordnen. Von dort kommen Kapazität, Ladezustand in Prozent und Istleistung in Watt."}
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
             "caption": "Push-Hinweise",
             "items": [
                 {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
@@ -134,6 +80,7 @@
         },
         {
             "type": "ExpansionPanel",
+            "name": "CompensationSettings",
             "caption": "Einspeisevergütung",
             "items": [
                 {
@@ -184,11 +131,9 @@
                     ]
                 },
                 {
-                    "type": "NumberSpinner",
-                    "name": "ExchangeRate",
-                    "caption": "Wechselkurs je 1 EUR (nur für Fremdwährungen)",
-                    "digits": 6,
-                    "minimum": 0
+                    "type": "Label",
+                    "name": "ExchangeRateStatus",
+                    "caption": "Für Fremdwährungen wird der EZB-Referenzkurs verwendet."
                 },
                 {
                     "type": "NumberSpinner",
@@ -207,43 +152,324 @@
             ]
         },
         {
-            "type": "Select",
-            "name": "ForecastSource",
+            "type": "List",
+            "name": "SolarForecasts",
             "caption": "Solarprognose",
-            "options": [
+            "rowCount": 4,
+            "add": true,
+            "delete": true,
+            "columns": [
                 {
-                    "value": "none",
-                    "caption": "Keine"
+                    "name": "Enabled",
+                    "caption": "Aktiv",
+                    "width": "75px",
+                    "add": true,
+                    "save": true,
+                    "edit": {
+                        "type": "CheckBox"
+                    }
                 },
                 {
-                    "value": "meteoblue",
-                    "caption": "Meteoblue PV Pro Day"
+                    "name": "Name",
+                    "caption": "Bezeichnung",
+                    "width": "auto",
+                    "add": "",
+                    "save": true
                 },
                 {
-                    "value": "solcast",
-                    "caption": "Solcast Rooftop"
+                    "name": "Provider",
+                    "caption": "Anbieter",
+                    "width": "190px",
+                    "add": "solcast",
+                    "save": true,
+                    "edit": {
+                        "type": "Select",
+                        "options": [
+                            {
+                                "value": "solcast",
+                                "caption": "Solcast Rooftop"
+                            },
+                            {
+                                "value": "meteoblue",
+                                "caption": "Meteoblue PV Pro Day"
+                            }
+                        ]
+                    }
                 },
                 {
-                    "value": "weighted",
-                    "caption": "Gewichtete Tagesprognose"
+                    "name": "Weight",
+                    "caption": "Gewicht",
+                    "width": "100px",
+                    "add": 100,
+                    "save": true,
+                    "edit": {
+                        "type": "NumberSpinner",
+                        "digits": 0,
+                        "minimum": 0,
+                        "maximum": 100
+                    }
+                },
+                {
+                    "name": "Token",
+                    "visible": false,
+                    "add": "",
+                    "save": true,
+                    "edit": {
+                        "type": "PasswordTextBox"
+                    }
+                },
+                {
+                    "name": "Limit",
+                    "visible": false,
+                    "add": 4,
+                    "save": true
+                },
+                {
+                    "name": "Site",
+                    "visible": false,
+                    "add": "",
+                    "save": true
+                },
+                {
+                    "name": "Latitude",
+                    "visible": false,
+                    "add": 0,
+                    "save": true
+                },
+                {
+                    "name": "Longitude",
+                    "visible": false,
+                    "add": 0,
+                    "save": true
+                },
+                {
+                    "name": "Altitude",
+                    "visible": false,
+                    "add": 0,
+                    "save": true
+                },
+                {
+                    "name": "Capacity",
+                    "visible": false,
+                    "add": 10,
+                    "save": true
+                },
+                {
+                    "name": "Tilt",
+                    "visible": false,
+                    "add": 30,
+                    "save": true
+                },
+                {
+                    "name": "Facing",
+                    "visible": false,
+                    "add": 0,
+                    "save": true
+                },
+                {
+                    "name": "Efficiency",
+                    "visible": false,
+                    "add": 0.9,
+                    "save": true
+                },
+                {
+                    "name": "Tracker",
+                    "visible": false,
+                    "add": 0,
+                    "save": true
+                },
+                {
+                    "name": "Field",
+                    "visible": false,
+                    "add": "",
+                    "save": true
+                },
+                {
+                    "name": "Unit",
+                    "visible": false,
+                    "add": "auto",
+                    "save": true
                 }
             ],
-            "onChange": "PVOPT_UpdateForecastFields($id, $ForecastSource);"
-        },
-        {
-            "type": "List",
-            "name": "ForecastProviders",
-            "caption": "Anbieter für die gewichtete Prognose",
-            "visible": false,
-            "rowCount": 2,
-            "add": false,
-            "delete": false,
-            "columns": [
-                {"name": "Provider", "caption": "Anbieter", "width": "185px", "save": true, "edit": {"type": "Select", "options": [{"value": "solcast", "caption": "Solcast"}, {"value": "meteoblue", "caption": "Meteoblue"}]}},
-                {"name": "Enabled", "caption": "Aktiv", "width": "100px", "save": true, "edit": {"type": "CheckBox"}},
-                {"name": "Weight", "caption": "Gewicht", "width": "110px", "save": true, "edit": {"type": "NumberSpinner", "minimum": 0, "maximum": 100, "digits": 0}}
+            "form": [
+                {
+                    "type": "CheckBox",
+                    "name": "Enabled",
+                    "caption": "Quelle verwenden"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "Name",
+                    "caption": "Bezeichnung (optional)"
+                },
+                {
+                    "type": "Select",
+                    "name": "Provider",
+                    "caption": "Anbieter",
+                    "options": [
+                        {
+                            "value": "solcast",
+                            "caption": "Solcast Rooftop"
+                        },
+                        {
+                            "value": "meteoblue",
+                            "caption": "Meteoblue PV Pro Day"
+                        }
+                    ],
+                    "onChange": "PVOPT_UpdateForecastFields($id, $Provider);"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "Token",
+                    "caption": "API-Schlüssel"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Limit",
+                    "caption": "Tageslimit je API-Schlüssel",
+                    "digits": 0,
+                    "minimum": 1,
+                    "maximum": 1440
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Weight",
+                    "caption": "Gewicht für die Tagesprognose",
+                    "digits": 0,
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
+                    "type": "ExpansionPanel",
+                    "name": "SolcastSettings",
+                    "caption": "Solcast-Anlage",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "Site",
+                            "caption": "Rooftop Resource ID"
+                        }
+                    ]
+                },
+                {
+                    "type": "ExpansionPanel",
+                    "name": "MeteoblueSettings",
+                    "caption": "Meteoblue-Anlage",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Latitude",
+                            "caption": "Breitengrad",
+                            "digits": 6,
+                            "minimum": -90,
+                            "maximum": 90
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Longitude",
+                            "caption": "Längengrad",
+                            "digits": 6,
+                            "minimum": -180,
+                            "maximum": 180
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Altitude",
+                            "caption": "Höhe über Meer",
+                            "digits": 0,
+                            "suffix": " m"
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Capacity",
+                            "caption": "Installierte PV-Leistung",
+                            "digits": 2,
+                            "suffix": " kWp",
+                            "minimum": 0
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Tilt",
+                            "caption": "Neigung",
+                            "digits": 1,
+                            "suffix": " °",
+                            "minimum": 0,
+                            "maximum": 90
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Facing",
+                            "caption": "Ausrichtung (0° Süd, +90° West)",
+                            "digits": 1,
+                            "suffix": " °",
+                            "minimum": -180,
+                            "maximum": 180
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "Efficiency",
+                            "caption": "Wirkungsgrad",
+                            "digits": 3,
+                            "minimum": 0,
+                            "maximum": 1
+                        },
+                        {
+                            "type": "Select",
+                            "name": "Tracker",
+                            "caption": "Tracker",
+                            "options": [
+                                {
+                                    "value": 0,
+                                    "caption": "Keiner"
+                                },
+                                {
+                                    "value": 1,
+                                    "caption": "Einachsig"
+                                },
+                                {
+                                    "value": 2,
+                                    "caption": "Zweiachsig"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "Field",
+                            "caption": "Ertragsfeld unter data_day (leer = automatisch)"
+                        },
+                        {
+                            "type": "Select",
+                            "name": "Unit",
+                            "caption": "Einheit des Ertragsfeldes",
+                            "options": [
+                                {
+                                    "value": "auto",
+                                    "caption": "Aus Antwort lesen"
+                                },
+                                {
+                                    "value": "kwh",
+                                    "caption": "kWh"
+                                },
+                                {
+                                    "value": "wh",
+                                    "caption": "Wh"
+                                },
+                                {
+                                    "value": "mwh",
+                                    "caption": "MWh"
+                                }
+                            ]
+                        }
+                    ]
+                }
             ],
             "values": []
+        },
+        {
+            "type": "Button",
+            "caption": "Solarprognose und API-Schlüssel testen",
+            "onClick": "echo PVOPT_TestSolarForecasts($id);",
+            "link": false
         },
         {
             "type": "ExpansionPanel",
@@ -254,155 +480,6 @@
                 {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
                 {"type": "Button", "caption": "Vorgeschlagenen Faktor übernehmen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, true);"},
                 {"type": "Button", "caption": "Korrekturfaktor zurücksetzen", "onClick": "PVOPT_ResetForecastCalibration($id);"}
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "MeteoblueSettings",
-            "caption": "Meteoblue",
-            "items": [
-                {
-                    "type": "PasswordTextBox",
-                    "name": "MeteoblueToken",
-                    "caption": "Meteoblue API Key"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "MeteoblueLimit",
-                    "caption": "Maximale Abrufe pro UTC-Tag",
-                    "digits": 0,
-                    "minimum": 1,
-                    "maximum": 1440
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Latitude",
-                    "caption": "Breitengrad",
-                    "digits": 6,
-                    "minimum": -90,
-                    "maximum": 90
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Longitude",
-                    "caption": "Längengrad",
-                    "digits": 6,
-                    "minimum": -180,
-                    "maximum": 180
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Altitude",
-                    "caption": "Höhe über Meer",
-                    "digits": 0,
-                    "suffix": " m"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Capacity",
-                    "caption": "Installierte PV-Leistung",
-                    "digits": 2,
-                    "suffix": " kWp",
-                    "minimum": 0
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Tilt",
-                    "caption": "Neigung",
-                    "digits": 1,
-                    "suffix": " °",
-                    "minimum": 0,
-                    "maximum": 90
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Facing",
-                    "caption": "Ausrichtung (0° Süd, +90° West)",
-                    "digits": 1,
-                    "suffix": " °",
-                    "minimum": -180,
-                    "maximum": 180
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "Efficiency",
-                    "caption": "Wirkungsgrad",
-                    "digits": 3,
-                    "minimum": 0,
-                    "maximum": 1
-                },
-                {
-                    "type": "Select",
-                    "name": "Tracker",
-                    "caption": "Tracker",
-                    "options": [
-                        {
-                            "value": 0,
-                            "caption": "Keiner"
-                        },
-                        {
-                            "value": 1,
-                            "caption": "Einachsig"
-                        },
-                        {
-                            "value": 2,
-                            "caption": "Zweiachsig"
-                        }
-                    ]
-                },
-                {
-                    "type": "ValidationTextBox",
-                    "name": "MeteoblueField",
-                    "caption": "Ertragsfeld unter data_day (leer = automatisch)"
-                },
-                {
-                    "type": "Select",
-                    "name": "MeteoblueUnit",
-                    "caption": "Einheit des Ertragsfeldes",
-                    "options": [
-                        {
-                            "value": "auto",
-                            "caption": "Aus Antwort lesen"
-                        },
-                        {
-                            "value": "kwh",
-                            "caption": "kWh"
-                        },
-                        {
-                            "value": "wh",
-                            "caption": "Wh"
-                        },
-                        {
-                            "value": "mwh",
-                            "caption": "MWh"
-                        }
-                    ]
-                }
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
-            "name": "SolcastSettings",
-            "caption": "Solcast",
-            "items": [
-                {
-                    "type": "PasswordTextBox",
-                    "name": "SolcastToken",
-                    "caption": "Solcast API Key"
-                },
-                {
-                    "type": "ValidationTextBox",
-                    "name": "SolcastSite",
-                    "caption": "Rooftop Resource ID"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "SolcastLimit",
-                    "caption": "Maximale Abrufe pro UTC-Tag",
-                    "digits": 0,
-                    "minimum": 1,
-                    "maximum": 1440
-                }
             ]
         },
         {
@@ -519,14 +596,98 @@
             "values": []
         },
         {
-            "type": "Label",
-            "caption": "GoodWe regelt bei aktiver Einspeisebegrenzung in ganzen Watt. Hoymiles OpenDTU regelt in ganzen Prozent. Das normale Limit muss grösser als das reduzierte Limit sein."
+            "type": "List",
+            "name": "Batteries",
+            "caption": "Batteriespeicher",
+            "rowCount": 4,
+            "add": true,
+            "delete": true,
+            "columns": [
+                {"name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "width": "auto", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
+                {"name": "BatteryControlMode", "caption": "Betriebsart", "width": "265px", "add": "monitor", "save": true, "edit": {"type": "Select", "options": []}},
+                {"name": "BatteryPowerAction", "visible": false, "add": 0, "save": true},
+                {"name": "BatteryPowerInvert", "visible": false, "add": false, "save": true},
+                {"name": "BatteryModeAction", "visible": false, "add": 0, "save": true},
+                {"name": "BatteryIdleMode", "visible": false, "add": 0, "save": true},
+                {"name": "BatteryChargeMode", "visible": false, "add": 0, "save": true},
+                {"name": "BatteryDischargeMode", "visible": false, "add": 0, "save": true},
+                {"name": "BatteryChargeLimitVariable", "visible": false, "add": 0, "save": true},
+                {"name": "BatteryDischargeLimitVariable", "visible": false, "add": 0, "save": true}
+            ],
+            "form": [
+                {"type": "Select", "name": "BatterySource", "caption": "Speicher aus dem Energie Manager", "options": []},
+                {
+                    "type": "Select",
+                    "name": "BatteryControlMode",
+                    "caption": "Speichersteuerung",
+                    "onChange": "PVOPT_UpdateBatteryFields($id, $BatteryControlMode);",
+                    "options": [
+                        {"value": "monitor", "caption": "Nur Messwerte"},
+                        {"value": "auto", "caption": "Automatik (GoodWe)"},
+                        {"value": "signed", "caption": "Manuell · Leistung mit Vorzeichen"},
+                        {"value": "mode", "caption": "Manuell · Betriebsart und Leistung"}
+                    ]
+                },
+                {"type": "SelectVariable", "name": "BatteryPowerAction", "caption": "Aktionsvariable für Leistung in Watt", "validVariableTypes": [1, 2]},
+                {
+                    "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Vorzeichen des Stellwerts",
+                    "items": [
+                        {"type": "Label", "caption": "Die Leistungsaktion muss mit 0 W den externen Sollwert freigeben. Standardmässig ist Laden positiv und Entladen negativ."},
+                        {"type": "CheckBox", "name": "BatteryPowerInvert", "caption": "Laden negativ, Entladen positiv"}
+                    ]
+                },
+                {
+                    "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts",
+                    "items": [
+                        {"type": "SelectVariable", "name": "BatteryModeAction", "caption": "Aktionsvariable für Betriebsart", "validVariableTypes": [1]},
+                        {"type": "NumberSpinner", "name": "BatteryIdleMode", "caption": "Wert für Normalbetrieb", "digits": 0},
+                        {"type": "NumberSpinner", "name": "BatteryChargeMode", "caption": "Wert für Laden", "digits": 0},
+                        {"type": "NumberSpinner", "name": "BatteryDischargeMode", "caption": "Wert für Entladen", "digits": 0}
+                    ]
+                },
+                {
+                    "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optionale Leistungsgrenzen aus dem Gerät",
+                    "items": [
+                        {"type": "SelectVariable", "name": "BatteryChargeLimitVariable", "caption": "Variable für maximal verfügbare Ladeleistung in Watt", "validVariableTypes": [1, 2]},
+                        {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]}
+                    ]
+                }
+            ],
+            "values": []
+        },
+        {
+            "type": "Button",
+            "caption": "Speicher aus dem Energie Manager übernehmen",
+            "onClick": "$rows = []; foreach ($Batteries as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerBatteries($id, json_encode($rows));",
+            "link": false
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "BatterySettings",
+            "caption": "Batteriespeicher nach Einspeisevergütung",
+            "items": [
+                {"type": "CheckBox", "name": "BatteryArbitrage", "caption": "Vorladen aus dem Netz und spätere Rückspeisung freigeben"},
+                {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
+                {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Gewünschter Mindestüberschuss (Währung/kWh)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
+                {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
+                {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
+                {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"},
+                {"type": "Label", "caption": "Speicher im Energie Manager indirekt zuordnen. Von dort kommen Kapazität, Ladezustand in Prozent und Istleistung in Watt."}
+            ]
         },
         {
             "type": "ExpansionPanel",
             "name": "ControlSettings",
             "caption": "Regelung",
             "items": [
+                {
+                    "type": "Label",
+                    "caption": "GoodWe regelt bei aktiver Einspeisebegrenzung in ganzen Watt. Hoymiles OpenDTU regelt in ganzen Prozent. Das normale Limit muss grösser als das reduzierte Limit sein."
+                },
                 {
                     "type": "Select",
                     "name": "CurtailmentMode",
