@@ -8,6 +8,10 @@ final class PlantBindings
 {
     private const GOODWE = '{D1086D5A-8D52-4E19-AAAD-EFADC81633BD}';
     private const HOYMILES_OPENDTU = '{3CEA9993-1F13-9C04-E421-5A3DB44431C3}';
+    private const NATIVE = [
+        self::GOODWE => ['idents' => ['power' => 'Addr35301', 'target' => 'Addr47510', 'guard' => 'Addr47509'], 'maximum' => 30000, 'limitUnit' => ' W'],
+        self::HOYMILES_OPENDTU => ['idents' => ['power' => '0_power', 'target' => 'status_limit_relative'], 'maximum' => 100, 'limitUnit' => ' %'],
+    ];
 
     public static function isGoodWe(int $instance): bool
     {
@@ -27,6 +31,24 @@ final class PlantBindings
         return $instances;
     }
 
+    public static function native(int $instance): ?array
+    {
+        if ($instance <= 0 || !IPS_InstanceExists($instance)) {
+            return null;
+        }
+        $module = IPS_GetInstance($instance)['ModuleInfo']['ModuleID'];
+        $settings = self::NATIVE[$module] ?? null;
+        if ($settings === null) {
+            return null;
+        }
+        $variables = [];
+        foreach ($settings['idents'] as $role => $ident) {
+            $id = self::find($instance, $ident);
+            $variables[$role] = ['ident' => $ident, 'id' => $id > 0 && IPS_VariableExists($id) ? $id : 0];
+        }
+        return $settings + ['variables' => $variables, 'goodWe' => $module === self::GOODWE];
+    }
+
     public static function resolve(string $configuration, int $owner): array
     {
         $plants = [];
@@ -42,32 +64,22 @@ final class PlantBindings
                 continue;
             }
             $hasInstance = $instance > 0 && $instance !== $owner && IPS_InstanceExists($instance);
-            $module = $hasInstance ? IPS_GetInstance($instance)['ModuleInfo']['ModuleID'] : '';
+            $native = $hasInstance ? self::native($instance) : null;
             $mode = $row['Mode'] ?? 'monitor';
             $unit = ($row['Unit'] ?? 'w') === 'kw' ? 'kw' : 'w';
             $guard = null;
             $maximum = null;
             $limitUnit = '';
-            if ($power === 0 && $module === self::GOODWE) {
-                $power = self::find($instance, 'Addr35301');
-                $unit = 'w';
-            } elseif ($power === 0 && $module === self::HOYMILES_OPENDTU) {
-                $power = self::find($instance, '0_power');
+            if (($power === 0 || ($row['PowerAuto'] ?? false)) && $native !== null) {
+                $power = $native['variables']['power']['id'];
                 $unit = 'w';
             }
 
             if ($mode === 'native') {
-                $target = 0;
-                if ($module === self::GOODWE) {
-                    $target = self::find($instance, 'Addr47510');
-                    $guard = self::find($instance, 'Addr47509');
-                    $maximum = 30000;
-                    $limitUnit = ' W';
-                } elseif ($module === self::HOYMILES_OPENDTU) {
-                    $target = self::find($instance, 'status_limit_relative');
-                    $maximum = 100;
-                    $limitUnit = ' %';
-                }
+                $target = $native['variables']['target']['id'] ?? 0;
+                $guard = $native['variables']['guard']['id'] ?? null;
+                $maximum = $native['maximum'] ?? null;
+                $limitUnit = $native['limitUnit'] ?? '';
             } elseif (!in_array($mode, ['binary', 'limit'], true)) {
                 $mode = 'monitor';
                 $target = 0;
@@ -81,7 +93,7 @@ final class PlantBindings
             $plants[] = [
                 'name' => $hasInstance ? IPS_GetName($instance) : ($power > 0 ? IPS_GetName($power) : 'PV-Anlage'),
                 'instance' => $hasInstance ? $instance : 0,
-                'goodWe' => $module === self::GOODWE,
+                'goodWe' => $native['goodWe'] ?? false,
                 'power' => $power,
                 'unit' => $unit,
                 'mode' => $mode,

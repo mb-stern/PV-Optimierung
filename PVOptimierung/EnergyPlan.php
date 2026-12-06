@@ -95,39 +95,41 @@ final class EnergyPlan
         $import = $data['import'];
         $export = $data['export'];
         $limit = $options['limit'];
+        $headroom = $options['headroom'];
         $over = $import !== null && $limit !== null && $import > $limit;
-        $surplus = $options['surplus'] && $price !== null && $price < 0 && $export !== null && $export > $options['headroom'];
+        $surplus = $options['surplus'] && $price !== null && $price < 0 && $import !== null && $export !== null
+            && !$over && $import <= $headroom;
 
         foreach ($owned as $id => $previous) {
             $load = $data['loads'][$id] ?? null;
-            if ($load === null || $load['mode'] !== $previous['set']) {
+            if ($load === null || !$load['controllable'] || $load['mode'] !== $previous['set']) {
                 continue;
             }
             $selected = $selection[$id] ?? [];
-            if ($previous['set'] === 1) {
+            if ($previous['set'] === EnergyManager::LOAD_INACTIVE) {
                 $spare = $import !== null && $limit !== null && $import + max($previous['watts'], $selected['watts'] ?? 0)
-                    <= $limit - $options['headroom'];
+                    <= $limit - $headroom;
                 if ($limit === null || !($selected['shed'] ?? false) || $spare) {
-                    return ['id' => $id, 'mode' => $previous['restore'], 'reason' => 'Verbraucher wieder freigeben', 'restore' => true];
+                    return ['id' => $id, 'mode' => EnergyManager::LOAD_AUTOMATIC, 'reason' => 'Netzbezugssperre beendet · zurück auf Automatisch', 'restore' => true];
                 }
-            } elseif (!$options['surplus'] || !($selected['surplus'] ?? false) || $price === null || $price >= 0) {
-                return ['id' => $id, 'mode' => $previous['restore'], 'reason' => 'Überschussfreigabe zurücknehmen', 'restore' => true];
+            } elseif ($previous['set'] === EnergyManager::LOAD_ACTIVE
+                && (!$surplus || !($selected['surplus'] ?? false) || !$load['condition'])) {
+                return ['id' => $id, 'mode' => EnergyManager::LOAD_AUTOMATIC, 'reason' => 'Überschussnutzung beendet · zurück auf Automatisch', 'restore' => true];
             }
         }
 
         foreach ($selection as $id => $choice) {
             $load = $data['loads'][$id] ?? null;
-            if ($load === null || $load['mode'] === null) {
+            if ($load === null || !$load['controllable'] || $load['mode'] === null || isset($owned[$id])) {
                 continue;
             }
-            if ($over && $choice['shed'] && $load['mode'] !== 1 && ($load['power'] ?? 0) > 50) {
-                return ['id' => $id, 'mode' => 1, 'reason' => 'Netzbezugsgrenze überschritten', 'restore' => false];
+            if ($over && $choice['shed'] && $load['mode'] !== EnergyManager::LOAD_INACTIVE && ($load['power'] ?? 0) > 50) {
+                return ['id' => $id, 'mode' => EnergyManager::LOAD_INACTIVE, 'reason' => 'Netzbezugsgrenze überschritten · auf Inaktiv gesetzt', 'restore' => false];
             }
-            $fits = $limit === null || ($import !== null && $export !== null
-                && $import - $export + $choice['watts'] <= $limit - $options['headroom']);
-            if (!$over && $surplus && $choice['surplus'] && $load['mode'] === 1 && !isset($owned[$id])
-                && $choice['watts'] > 0 && $choice['watts'] <= $export - $options['headroom'] && $fits) {
-                return ['id' => $id, 'mode' => 0, 'reason' => 'PV-Überschuss bei negativer Vergütung zur Nutzung freigeben', 'restore' => false];
+            if ($surplus && !($options['settling'] ?? false) && $choice['surplus'] && $load['mode'] === EnergyManager::LOAD_AUTOMATIC
+                && $load['condition'] && !$load['locked'] && ($load['power'] ?? 0) <= 50 && $choice['watts'] > 0
+                && $choice['watts'] <= $export - $import - $headroom) {
+                return ['id' => $id, 'mode' => EnergyManager::LOAD_ACTIVE, 'reason' => 'PV-Überschuss bei negativer Vergütung · auf Aktiv gesetzt', 'restore' => false];
             }
         }
         return [];

@@ -2,6 +2,7 @@
     "elements": [
         {
             "type": "ExpansionPanel",
+            "name": "EnergyManagerSettings",
             "caption": "Energie Manager und Netzanschluss",
             "items": [
                 {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle", "validModules": ["{2E863560-5434-7166-C3F6-111D5D471A43}"]},
@@ -9,7 +10,7 @@
                 {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
                 {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
                 {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"},
-                {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Ausgewählte Verbraucher bei negativer Vergütung für PV-Überschuss freigeben"},
+                {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Ausgewählte Verbraucher bei negativer Vergütung mit PV-Überschuss einschalten"},
                 {
                     "type": "List",
                     "name": "ManagedLoads",
@@ -18,14 +19,15 @@
                     "add": true,
                     "delete": true,
                     "columns": [
-                        {"name": "ModeVariable", "caption": "Modusvariable aus dem Energie Manager", "width": "270px", "add": 0, "save": true, "edit": {"type": "SelectVariable", "validVariableTypes": [1]}},
+                        {"name": "ModeVariable", "caption": "Verbraucher aus dem Energie Manager", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
                         {"name": "Shed", "caption": "Bei zu hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                        {"name": "Surplus", "caption": "Für PV-Überschuss freigeben", "width": "205px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                        {"name": "RatedPower", "caption": "Leistung für Wiederfreigabe (W)", "width": "210px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
+                        {"name": "Surplus", "caption": "Bei negativem Preis einschalten", "width": "215px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                        {"name": "RatedPower", "caption": "Maximalleistung (W, 0 = aus Energie Manager)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
                     ],
                     "values": []
                 },
-                {"type": "Label", "caption": "Die Reihenfolge bestimmt, welcher ausgewählte Verbraucher zuerst gesperrt wird. Beim Freigeben bleibt die Automatik des Energie Managers mit ihren Gerätevoraussetzungen zuständig."}
+                {"type": "Button", "caption": "Verbraucher aus dem Energie Manager übernehmen", "onClick": "$rows = []; foreach ($ManagedLoads as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerLoads($id, json_encode($rows));", "link": false},
+                {"type": "Label", "caption": "Die PV-Optimierung setzt den Gerätemodus im Energie Manager vorübergehend auf Aktiv oder Inaktiv und danach auf Automatisch."}
             ]
         },
         {
@@ -236,6 +238,7 @@
                     "add": 0,
                     "save": true
                 },
+                {"name": "LocationSource", "visible": false, "add": "symcon", "save": true},
                 {
                     "name": "Longitude",
                     "visible": false,
@@ -356,6 +359,16 @@
                     "name": "MeteoblueSettings",
                     "caption": "Meteoblue-Anlage",
                     "items": [
+                        {
+                            "type": "Select",
+                            "name": "LocationSource",
+                            "caption": "Standort",
+                            "onChange": "PVOPT_UpdateForecastLocationFields($id, $LocationSource);",
+                            "options": [
+                                {"value": "symcon", "caption": "Standort aus Symcon"},
+                                {"value": "manual", "caption": "Manuell"}
+                            ]
+                        },
                         {
                             "type": "NumberSpinner",
                             "name": "Latitude",
@@ -515,15 +528,15 @@
                             },
                             {
                                 "value": "native",
-                                "caption": "Automatik (GoodWe / Hoymiles OpenDTU)"
+                                "caption": "Geräteautomatik (GoodWe / Hoymiles OpenDTU)"
                             },
                             {
                                 "value": "binary",
-                                "caption": "Automatik (Boolean-Aktion)"
+                                "caption": "Ein/Aus über Aktionsvariable"
                             },
                             {
                                 "value": "limit",
-                                "caption": "Automatik (Grenzwert-Aktion)"
+                                "caption": "Leistungslimit über Aktionsvariable"
                             }
                         ]
                     }
@@ -535,9 +548,11 @@
                     "add": 0,
                     "save": true,
                     "edit": {
-                        "type": "SelectVariable"
+                        "type": "SelectVariable",
+                        "validVariableTypes": [1, 2]
                     }
                 },
+                {"name": "PowerAuto", "visible": false, "add": false, "save": true},
                 {
                     "name": "Unit",
                     "caption": "Messeinheit",

@@ -9,6 +9,7 @@ use DateTimeZone;
 final class ForecastSources
 {
     public const PROVIDERS = ['solcast' => 'Solcast', 'meteoblue' => 'Meteoblue'];
+    private const LOCATION_CONTROL = '{45E97A63-F870-408A-B259-2933F7EABF74}';
     private const WEATHER = [
         'Latitude' => 0.0, 'Longitude' => 0.0, 'Altitude' => 0, 'Capacity' => 10.0,
         'Tilt' => 30.0, 'Facing' => 0.0, 'Efficiency' => 0.9, 'Tracker' => 0,
@@ -20,7 +21,33 @@ final class ForecastSources
         return is_array($rows) ? array_values(array_filter($rows, 'is_array')) : [];
     }
 
-    public static function fromRow(array $row, DateTimeZone $zone): array
+    public static function symconLocation(): ?array
+    {
+        foreach (IPS_GetInstanceListByModuleID(self::LOCATION_CONTROL) as $instance) {
+            try {
+                $value = IPS_GetProperty($instance, 'Location');
+                $location = is_string($value) ? json_decode($value, true) : null;
+                $latitude = $location['latitude'] ?? null;
+                $longitude = $location['longitude'] ?? null;
+                if (is_numeric($latitude) && is_numeric($longitude) && self::validLocation((float) $latitude, (float) $longitude)) {
+                    return ['latitude' => (float) $latitude, 'longitude' => (float) $longitude];
+                }
+            } catch (\Throwable) {
+                // A missing or unreadable core instance is shown as a missing forecast input.
+            }
+        }
+        return null;
+    }
+
+    public static function locationSource(array $row): string
+    {
+        if (isset($row['LocationSource'])) {
+            return $row['LocationSource'] === 'manual' ? 'manual' : 'symcon';
+        }
+        return (float) ($row['Latitude'] ?? 0) !== 0.0 || (float) ($row['Longitude'] ?? 0) !== 0.0 ? 'manual' : 'symcon';
+    }
+
+    public static function fromRow(array $row, DateTimeZone $zone, ?array $location = null): array
     {
         $provider = (string) ($row['Provider'] ?? '');
         $token = trim((string) ($row['Token'] ?? ''));
@@ -29,11 +56,19 @@ final class ForecastSources
         $field = trim((string) ($row['Field'] ?? ''));
         $unit = (string) ($row['Unit'] ?? 'auto');
         $weather = array_replace(self::WEATHER, array_intersect_key($row, self::WEATHER));
+        $locationSource = self::locationSource($row);
+        if ($provider === 'meteoblue' && $locationSource === 'symcon') {
+            $weather['Latitude'] = $location['latitude'] ?? 0.0;
+            $weather['Longitude'] = $location['longitude'] ?? 0.0;
+        }
         $parameters = [
             'lat' => (float) $weather['Latitude'], 'lon' => (float) $weather['Longitude'], 'asl' => (int) $weather['Altitude'],
             'kwp' => (float) $weather['Capacity'], 'slope' => (float) $weather['Tilt'], 'facing' => (float) $weather['Facing'],
             'power_efficiency' => (float) $weather['Efficiency'], 'tracker' => (int) $weather['Tracker'],
         ];
+        if ($provider === 'meteoblue' && $locationSource === 'symcon' && $parameters['asl'] === 0) {
+            unset($parameters['asl']);
+        }
         $input = $provider === 'meteoblue' ? [$parameters, $field, $unit, $zone->getName()] : $site;
         return [
             'provider' => $provider, 'label' => $name !== '' ? $name : (self::PROVIDERS[$provider] ?? 'Solarprognose'),
@@ -42,6 +77,7 @@ final class ForecastSources
             'key' => hash('sha256', serialize([$provider, $token, $input])),
             'account' => $provider . ':' . hash('sha256', $token),
             'input' => $input,
+            'locationSource' => $locationSource,
         ];
     }
 
@@ -58,18 +94,25 @@ final class ForecastSources
         }
         $latitude = $source['parameters']['lat'];
         $longitude = $source['parameters']['lon'];
-        if ($source['provider'] === 'meteoblue' && (($latitude === 0.0 && $longitude === 0.0)
-            || !is_finite($latitude) || !is_finite($longitude) || abs($latitude) > 90 || abs($longitude) > 180)) {
-            return 'Den Standort der PV-Anlage für Meteoblue prüfen.';
+        if ($source['provider'] === 'meteoblue' && !self::validLocation($latitude, $longitude)) {
+            return $source['locationSource'] === 'symcon'
+                ? 'In Symcon unter Kern-Instanzen → Standort gültige Koordinaten hinterlegen oder Manuell wählen.'
+                : 'Den manuellen Standort der PV-Anlage für Meteoblue prüfen.';
         }
         return '';
     }
 
-    public static function signature(array $rows, DateTimeZone $zone): array
+    private static function validLocation(float $latitude, float $longitude): bool
+    {
+        return ($latitude !== 0.0 || $longitude !== 0.0) && is_finite($latitude) && is_finite($longitude)
+            && abs($latitude) <= 90 && abs($longitude) <= 180;
+    }
+
+    public static function signature(array $rows, DateTimeZone $zone, ?array $location = null): array
     {
         $signature = [];
         foreach ($rows as $row) {
-            $source = self::fromRow($row, $zone);
+            $source = self::fromRow($row, $zone, $location);
             if (($row['Enabled'] ?? false) && $source['weight'] > 0 && is_finite($source['weight'])) {
                 $signature[] = [$source['provider'], $source['weight'], $source['input']];
             }
@@ -79,6 +122,19 @@ final class ForecastSources
 
     public static function migrate(array &$config, array &$state, DateTimeZone $zone): void
     {
+        if (isset($config['SolarForecasts'])) {
+            $rows = self::rows($config['SolarForecasts']);
+            $saved = $rows;
+            foreach ($rows as &$row) {
+                if (($row['Provider'] ?? '') === 'meteoblue' && !isset($row['LocationSource'])) {
+                    $row['LocationSource'] = self::locationSource($row);
+                }
+            }
+            unset($row);
+            if ($rows !== $saved) {
+                $config['SolarForecasts'] = json_encode($rows, JSON_THROW_ON_ERROR);
+            }
+        }
         if (!isset($config['ForecastSource']) && !isset($config['ForecastProviders'])) {
             return;
         }
@@ -114,7 +170,7 @@ final class ForecastSources
                 $row = [
                     'Provider' => $provider, 'Enabled' => $enabled, 'Weight' => $mode === 'weighted' ? ($weights[$provider] ?? 100.0) : 100,
                     'Token' => $token, 'Limit' => $limit,
-                ] + ($daily ? ['Field' => $field, 'Unit' => $unit] + $weather : ['Site' => $site]);
+                ] + ($daily ? ['Field' => $field, 'Unit' => $unit, 'LocationSource' => self::locationSource($weather)] + $weather : ['Site' => $site]);
                 $rows[] = $row;
                 $source = self::fromRow($row, $zone);
                 if (isset($state['quota'][$provider])) {

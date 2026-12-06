@@ -7,6 +7,9 @@ namespace PVOptimization;
 final class EnergyManager
 {
     public const MODULE_ID = '{2E863560-5434-7166-C3F6-111D5D471A43}';
+    public const LOAD_AUTOMATIC = 0;
+    public const LOAD_INACTIVE = 1;
+    public const LOAD_ACTIVE = 2;
     private const POWER_PRICE = '{9354E28B-4E62-AEE5-8F88-BECA9F3F4F8F}';
 
     public static function read(int $instance): array
@@ -61,11 +64,16 @@ final class EnergyManager
                 $power = self::number($meter);
                 $modeValue = self::number($mode);
                 if ($mode > 0) {
+                    $locked = self::ident($instance, 'Locked' . $id);
+                    $name = trim((string) ($row['Name'] ?? ''));
                     $loads[$mode] = [
-                        'name' => $row['Name'] ?? IPS_GetName($mode),
+                        'name' => $name !== '' ? $name : IPS_GetName($mode),
                         'mode' => $modeValue === null ? null : (int) $modeValue,
                         'power' => $power,
                         'nominal' => (float) ($row['Usage'] ?? 0),
+                        'controllable' => self::loadActionAvailable($mode, $instance),
+                        'condition' => self::loadCondition($row['Condition'] ?? '[]'),
+                        'locked' => $locked > 0 && IPS_VariableExists($locked) && GetValue($locked) === true,
                     ];
                 }
             }
@@ -80,6 +88,35 @@ final class EnergyManager
             'plants' => self::rows($settings, 'EnergyProductionVariables'),
             'market' => (int) ($settings['EnergyPricesID'] ?? 0),
         ];
+    }
+
+    public static function loadActionAvailable(int $mode, int $manager): bool
+    {
+        if ($mode <= 0 || $manager <= 0 || !IPS_VariableExists($mode) || IPS_GetParent($mode) !== $manager
+            || !IPS_InstanceExists($manager) || IPS_GetInstance($manager)['ModuleInfo']['ModuleID'] !== self::MODULE_ID) {
+            return false;
+        }
+        $variable = IPS_GetVariable($mode);
+        return $variable['VariableType'] === 1 && ($variable['VariableCustomAction'] ?: $variable['VariableAction']) === $manager;
+    }
+
+    private static function loadCondition(mixed $condition): bool
+    {
+        if (!is_array($condition) && !is_string($condition)) {
+            return false;
+        }
+        $items = is_array($condition) ? $condition : json_decode($condition === '' ? '[]' : $condition, true);
+        if (!is_array($items)) {
+            return false;
+        }
+        if ($items === []) {
+            return true;
+        }
+        try {
+            return @IPS_IsConditionPassing(json_encode($items, JSON_THROW_ON_ERROR));
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public static function prices(int $variable): array

@@ -164,8 +164,17 @@ class PVOptimierung extends IPSModule
         $storageRule = $this->usesStorageRule();
         $tariffFields = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'));
         foreach ($form['elements'] as &$element) {
-            if (($element['name'] ?? '') === 'SolarForecasts') {
-                $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast"), true);';
+            if (($element['name'] ?? '') === 'EnergyManagerSettings') {
+                foreach ($element['items'] as &$item) {
+                    if (($item['name'] ?? '') === 'ManagedLoads') {
+                        $item['columns'][0]['edit']['options'] = $this->managedLoadChoices($energy);
+                    }
+                }
+                unset($item);
+            } elseif (($element['name'] ?? '') === 'Plants') {
+                $element['form'] = 'return json_decode(PVOPT_GetPlantRowForm($id, (int) ($Plants["Instance"] ?? 0), $Plants["Mode"] ?? "monitor", (int) ($Plants["Power"] ?? 0), (bool) ($Plants["PowerAuto"] ?? false)), true);';
+            } elseif (($element['name'] ?? '') === 'SolarForecasts') {
+                $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast", $SolarForecasts["LocationSource"] ?? "symcon"), true);';
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
                 foreach ($element['items'] as &$item) {
                     if (isset($tariffFields[$item['name'] ?? ''])) {
@@ -341,13 +350,10 @@ class PVOptimierung extends IPSModule
     private function loadConfigurationIssues(array $energy, bool $limit, bool $surplus): array
     {
         $issues = [];
-        $rows = json_decode($this->ReadPropertyString('ManagedLoads'), true);
+        $rows = $this->managedLoadSettings();
         $selected = $this->selectedLoads($energy);
         $surplusSelected = false;
-        foreach (is_array($rows) ? $rows : [] as $index => $row) {
-            if (!is_array($row)) {
-                continue;
-            }
+        foreach ($rows as $index => $row) {
             $shed = $limit && ($row['Shed'] ?? false);
             $useSurplus = $surplus && ($row['Surplus'] ?? false);
             if (!$shed && !$useSurplus) {
@@ -357,7 +363,7 @@ class PVOptimierung extends IPSModule
             $id = (int) ($row['ModeVariable'] ?? 0);
             $load = $energy['loads'][$id] ?? null;
             $name = $load['name'] ?? 'Verbraucher in Zeile ' . ((int) $index + 1);
-            if ($load === null || $load['mode'] === null || !BatteryControl::actionAvailable($id, [1])) {
+            if ($load === null || $load['mode'] === null || !$load['controllable']) {
                 $issues[] = $name . ' benötigt eine schaltbare Modusvariable aus dem ausgewählten Energie Manager.';
                 continue;
             }
@@ -365,7 +371,7 @@ class PVOptimierung extends IPSModule
                 $issues[] = $name . ' benötigt einen aktuellen Leistungsmesswert im Energie Manager.';
             }
             if ($useSurplus && $selected[$id]['watts'] <= 0) {
-                $issues[] = 'Für ' . $name . ' die Leistung für die Freigabe bei Überschuss hinterlegen.';
+                $issues[] = 'Für ' . $name . ' die Maximalleistung für das Einschalten bei Überschuss hinterlegen.';
             }
         }
         if ($surplus && !$surplusSelected) {
@@ -433,7 +439,13 @@ class PVOptimierung extends IPSModule
         $this->UpdateFormField('SolcastSettings', 'visible', $source === 'solcast');
     }
 
-    public function GetForecastRowForm(string $provider): string
+    public function UpdateForecastLocationFields(string $source): void
+    {
+        $this->UpdateFormField('Latitude', 'visible', $source === 'manual');
+        $this->UpdateFormField('Longitude', 'visible', $source === 'manual');
+    }
+
+    public function GetForecastRowForm(string $provider, string $locationSource = 'symcon'): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
         foreach ($form['elements'] as $element) {
@@ -444,6 +456,12 @@ class PVOptimierung extends IPSModule
             foreach ($editor as &$item) {
                 if (($item['name'] ?? '') === 'MeteoblueSettings') {
                     $item['visible'] = $provider === 'meteoblue';
+                    foreach ($item['items'] as &$field) {
+                        if (in_array($field['name'] ?? '', ['Latitude', 'Longitude'], true)) {
+                            $field['visible'] = $locationSource === 'manual';
+                        }
+                    }
+                    unset($field);
                 } elseif (($item['name'] ?? '') === 'SolcastSettings') {
                     $item['visible'] = $provider === 'solcast';
                 }
@@ -591,6 +609,101 @@ class PVOptimierung extends IPSModule
         return $instances === [] ? 'Keine GoodWe- oder Hoymiles-OpenDTU-Instanz gefunden.' : implode("\n", $instances);
     }
 
+    public function GetPlantRowForm(int $instance, string $mode, int $power, bool $automaticPower): string
+    {
+        $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
+        $fields = $this->plantFormFields(PlantBindings::native($instance), $mode, $power, $automaticPower);
+        $scripts = [
+            'Instance' => 'PVOPT_SelectPlantInstance($id, (int) $Instance, $Mode);',
+            'Mode' => 'PVOPT_UpdatePlantForm($id, (int) $Instance, $Mode, (int) $Power, (bool) $PowerAuto);',
+            'Power' => 'PVOPT_SelectPlantPower($id, (int) $Instance, $Mode, (int) $Power);',
+        ];
+        $editor = [];
+        foreach ($form['elements'] as $element) {
+            if (($element['name'] ?? '') !== 'Plants') {
+                continue;
+            }
+            foreach ($element['columns'] as $column) {
+                $name = $column['name'];
+                if ($name === 'PowerAuto') {
+                    $editor[] = ['name' => $name, 'type' => 'CheckBox', 'caption' => 'Leistung automatisch', 'visible' => false];
+                    continue;
+                }
+                $item = $column['edit'] + ['name' => $name, 'caption' => $column['caption']];
+                if (isset($scripts[$name])) {
+                    $item['onChange'] = $scripts[$name];
+                }
+                $editor[] = array_replace($item, $fields[$name] ?? []);
+                if ($name === 'Mode') {
+                    foreach (['PlantDetectedPower', 'PlantDetectedTarget', 'PlantDetectedGuard'] as $label) {
+                        $editor[] = ['type' => 'Label', 'name' => $label] + $fields[$label];
+                    }
+                }
+            }
+            break;
+        }
+        return json_encode($editor, JSON_THROW_ON_ERROR);
+    }
+
+    public function SelectPlantInstance(int $instance, string $mode): void
+    {
+        $native = PlantBindings::native($instance);
+        $mode = $native !== null ? 'native' : ($mode === 'native' ? 'monitor' : $mode);
+        $power = $native['variables']['power']['id'] ?? 0;
+        $values = ['Mode' => $mode, 'Power' => $power, 'PowerAuto' => $native !== null, 'Unit' => 'w',
+            'Target' => $native['variables']['target']['id'] ?? 0];
+        foreach ($values as $field => $value) {
+            $this->UpdateFormField($field, 'value', $value);
+        }
+        $this->updatePlantFields($native, $mode, $power, $native !== null);
+    }
+
+    public function SelectPlantPower(int $instance, string $mode, int $power): void
+    {
+        $native = PlantBindings::native($instance);
+        $automatic = $native !== null && ($power === 0 || $power === $native['variables']['power']['id']);
+        $this->UpdateFormField('PowerAuto', 'value', $automatic);
+        if ($automatic) {
+            $this->UpdateFormField('Unit', 'value', 'w');
+        }
+        $this->updatePlantFields($native, $mode, $power, $automatic);
+    }
+
+    public function UpdatePlantForm(int $instance, string $mode, int $power, bool $automaticPower): void
+    {
+        $this->updatePlantFields(PlantBindings::native($instance), $mode, $power, $automaticPower);
+    }
+
+    private function updatePlantFields(?array $native, string $mode, int $power, bool $automaticPower): void
+    {
+        foreach ($this->plantFormFields($native, $mode, $power, $automaticPower) as $field => $settings) {
+            foreach ($settings as $setting => $value) {
+                $this->UpdateFormField($field, $setting, is_array($value) ? json_encode($value, JSON_THROW_ON_ERROR) : $value);
+            }
+        }
+    }
+
+    private function plantFormFields(?array $native, string $mode, int $power, bool $automaticPower): array
+    {
+        $settings = [];
+        foreach (['PlantDetectedPower' => ['power', 'AC-Leistung'], 'PlantDetectedTarget' => ['target', 'Leistungsgrenze'],
+            'PlantDetectedGuard' => ['guard', 'Freigabe der Einspeisebegrenzung']] as $field => [$key, $label]) {
+            $variable = $native['variables'][$key] ?? null;
+            $visible = $variable !== null && ($key === 'power' || $mode === 'native');
+            $id = $variable['id'] ?? 0;
+            $caption = $id > 0 ? $label . ' · ' . IPS_GetName($id) . ' (#' . $id . ', ' . $variable['ident'] . ')'
+                : $label . ' · ' . ($variable['ident'] ?? '') . ' fehlt an der Instanz.';
+            $settings[$field] = ['caption' => $caption, 'visible' => $visible];
+        }
+        $settings['Power'] = ['caption' => $native !== null && $power === 0 ? 'Leistungsvariable überschreiben (optional)' : 'Leistungsvariable'];
+        $settings['Unit'] = ['visible' => $native === null || ($power > 0 && !$automaticPower)];
+        $settings['Target'] = ['visible' => $mode === 'binary' || $mode === 'limit', 'validVariableTypes' => $mode === 'binary' ? [0] : [1, 2]];
+        $settings['Normal'] = $settings['Restricted'] = [
+            'visible' => $mode === 'native' || $mode === 'limit', 'suffix' => $mode === 'native' ? ($native['limitUnit'] ?? '') : '',
+        ];
+        return $settings;
+    }
+
     public function EvaluateForecast(bool $apply): string
     {
         $today = new DateTimeImmutable('today');
@@ -657,6 +770,33 @@ class PVOptimierung extends IPSModule
             $list[] = $load['name'] . ' · Modusvariable #' . $id;
         }
         return $list === [] ? 'Keine PV-Anlagen oder Verbraucher zugeordnet.' : implode("\n", $list);
+    }
+
+    public function ImportEnergyManagerLoads(string $draft): string
+    {
+        $energy = $this->energy();
+        if (!$energy['available']) {
+            return 'Zuerst einen Energie Manager auswählen und übernehmen.';
+        }
+        $loads = array_filter($energy['loads'], static fn(array $load): bool => $load['controllable']);
+        if ($loads === []) {
+            return 'Im Energie Manager sind keine steuerbaren Verbraucher oder Wallboxen mit Modusvariable vorhanden.';
+        }
+        $rows = $this->managedLoadSettings($draft);
+        $existing = array_map('intval', array_column($rows, 'ModeVariable'));
+        $added = 0;
+        foreach (array_keys($loads) as $id) {
+            if (in_array($id, $existing, true)) {
+                continue;
+            }
+            $rows[] = ['ModeVariable' => $id, 'Shed' => false, 'Surplus' => false, 'RatedPower' => 0];
+            $added++;
+        }
+        if ($added === 0) {
+            return 'Alle steuerbaren Verbraucher aus dem Energie Manager sind bereits in der Tabelle.';
+        }
+        $this->UpdateFormField('ManagedLoads', 'values', json_encode($rows, JSON_THROW_ON_ERROR));
+        return sprintf('%d Verbraucher in die Tabelle aufgenommen. Gewünschte Steuerung markieren und übernehmen.', $added);
     }
 
     public function ImportEnergyManagerPlants(): string
@@ -812,6 +952,15 @@ class PVOptimierung extends IPSModule
             $lines[] = $label;
             $lines[] = 'Batterie · ' . $batteryStatus . ($watts !== 0 ? ' · ' . abs($watts) . ' W' : '');
             $lines[] = $loadPlan === [] ? 'Verbraucher · keine Aktion' : $example['loads'][$loadPlan['id']]['name'] . ' · ' . $loadPlan['reason'];
+            if ($loadPlan !== []) {
+                $id = $loadPlan['id'];
+                $example['loads'][$id]['mode'] = $loadPlan['mode'];
+                $after = EnergyPlan::loads($example, [], [$id => ['set' => $loadPlan['mode'], 'watts' => $selection[$id]['watts']]],
+                    ['limit' => null, 'headroom' => $options['headroom'], 'surplus' => false], null);
+                if (($after['mode'] ?? null) === EnergyManager::LOAD_AUTOMATIC) {
+                    $lines[] = 'Verbraucher nach Ende · zurück auf Automatisch';
+                }
+            }
             $lines[] = 'PV · ' . (!$this->automaticControlEnabled() ? 'Automatik aus'
                 : ($decision === false ? 'Reduziertes Limit · bei eingebundenem GoodWe zuerst dort' : ($decision === true ? 'Normales Limit' : 'Zustand halten')));
             if ($setup === 'charge') {
@@ -1068,11 +1217,12 @@ class PVOptimierung extends IPSModule
     {
         $sources = [];
         $limits = [];
+        $location = ForecastSources::symconLocation();
         foreach (ForecastSources::rows($this->ReadPropertyString('SolarForecasts')) as $row) {
             if (!($row['Enabled'] ?? false)) {
                 continue;
             }
-            $source = ForecastSources::fromRow($row, $zone);
+            $source = ForecastSources::fromRow($row, $zone, $location);
             if ($positiveOnly && ($source['weight'] <= 0 || !is_finite($source['weight']))) {
                 continue;
             }
@@ -1375,7 +1525,7 @@ class PVOptimierung extends IPSModule
 
     private function forecastCalibrationKey(array $meters, DateTimeZone $zone, array $state): string
     {
-        $signature = ForecastSources::signature(ForecastSources::rows($this->ReadPropertyString('SolarForecasts')), $zone);
+        $signature = ForecastSources::signature(ForecastSources::rows($this->ReadPropertyString('SolarForecasts')), $zone, ForecastSources::symconLocation());
         $legacy = $state['legacyForecastCalibration'] ?? [];
         if (($legacy['signature'] ?? '') === json_encode($signature, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)) {
             $fields = json_decode($legacy['fields'], true, 512, JSON_THROW_ON_ERROR);
@@ -1464,24 +1614,46 @@ class PVOptimierung extends IPSModule
 
     private function selectedLoads(array $energy): array
     {
-        $rows = json_decode($this->ReadPropertyString('ManagedLoads'), true);
         $selected = [];
-        foreach (is_array($rows) ? $rows : [] as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
+        foreach ($this->managedLoadSettings() as $row) {
             $id = (int) ($row['ModeVariable'] ?? 0);
             if (!isset($energy['loads'][$id])) {
                 continue;
             }
             $power = (float) ($row['RatedPower'] ?? 0);
+            $nominal = $energy['loads'][$id]['nominal'];
             $selected[$id] = [
                 'shed' => (bool) ($row['Shed'] ?? false),
                 'surplus' => (bool) ($row['Surplus'] ?? false),
-                'watts' => $power > 0 ? $power : $energy['loads'][$id]['nominal'],
+                'watts' => max(is_finite($power) ? $power : 0, is_finite($nominal) ? $nominal : 0, 0),
             ];
         }
         return $selected;
+    }
+
+    private function managedLoadSettings(?string $draft = null): array
+    {
+        $rows = json_decode($draft ?? $this->ReadPropertyString('ManagedLoads'), true);
+        return is_array($rows) ? array_values(array_filter($rows, 'is_array')) : [];
+    }
+
+    private function managedLoadChoices(array $energy): array
+    {
+        $options = [0 => 'Verbraucher auswählen'];
+        foreach ($energy['loads'] as $id => $load) {
+            if ($load['controllable']) {
+                $options[$id] = $load['name'];
+            }
+        }
+        foreach ($this->managedLoadSettings() as $row) {
+            $id = (int) ($row['ModeVariable'] ?? 0);
+            $options[$id] ??= 'Zuordnung prüfen (#' . $id . ')';
+        }
+        $choices = [];
+        foreach ($options as $value => $caption) {
+            $choices[] = ['value' => $value, 'caption' => $caption];
+        }
+        return $choices;
     }
 
     private function peakHint(array $prices, array $options, DateTimeZone $zone, int $now): ?array
@@ -1603,10 +1775,14 @@ class PVOptimierung extends IPSModule
         $selection = $this->selectedLoads($energy);
         $owned = $state['managedLoads'] ?? [];
         foreach ($owned as $id => $record) {
-            if (!isset($energy['loads'][$id]) && isset($record['manager']) && IPS_VariableExists($id)
-                && IPS_GetParent($id) === $record['manager']) {
+            if ($record['set'] === EnergyManager::LOAD_AUTOMATIC || !IPS_VariableExists($id)) {
+                unset($owned[$id]);
+                continue;
+            }
+            if (!isset($energy['loads'][$id]) && EnergyManager::loadActionAvailable($id, $record['manager'] ?? 0)) {
                 $mode = EnergyManager::number($id);
-                $energy['loads'][$id] = ['name' => IPS_GetName($id), 'mode' => $mode === null ? null : (int) $mode, 'power' => null];
+                $energy['loads'][$id] = ['name' => IPS_GetName($id), 'mode' => $mode === null ? null : (int) $mode,
+                    'power' => null, 'controllable' => true, 'condition' => false, 'locked' => false];
             }
             $current = $energy['loads'][$id]['mode'] ?? null;
             if ($current !== null && $current !== $record['set'] && $now - $record['at'] >= 45) {
@@ -1615,30 +1791,42 @@ class PVOptimierung extends IPSModule
                 unset($selection[$id]);
             }
         }
-        $loadOptions = ['limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus']];
+        $loadOptions = [
+            'limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus'],
+            'settling' => $now - ($state['loadChangedAt'] ?? 0) < 45 || $watts > max(0, $owner['watts'] ?? 0),
+        ];
         $loadPlan = EnergyPlan::loads($energy, $selection, $owned, $loadOptions, $price);
         $surplusChanging = false;
         if ($loadPlan !== []) {
             $id = $loadPlan['id'];
             $name = $energy['loads'][$id]['name'];
-            if (BatteryControl::actionAvailable($id, [1]) && @RequestAction($id, $loadPlan['mode'])) {
+            $manager = $owned[$id]['manager'] ?? $this->ReadPropertyInteger('EnergyManagerInstance');
+            $accepted = false;
+            $attempted = false;
+            try {
+                $expected = $energy['loads'][$id]['mode'];
+                if (EnergyManager::loadActionAvailable($id, $manager) && EnergyManager::number($id) === (float) $expected) {
+                    $attempted = true;
+                    $accepted = @RequestAction($id, $loadPlan['mode']);
+                }
+            } catch (Throwable) {
+                // The mode is read back below in case the change took effect before the error.
+            }
+            $applied = EnergyManager::number($id) === (float) $loadPlan['mode'];
+            if ($attempted && ($accepted || $applied)) {
                 $status[] = $name . ' · ' . $loadPlan['reason'];
-                $surplusChanging = $loadPlan['mode'] === 0 && !$loadPlan['restore'];
+                $state['loadChangedAt'] = $now;
+                $surplusChanging = $loadPlan['mode'] === EnergyManager::LOAD_ACTIVE;
                 if ($loadPlan['restore']) {
-                    unset($owned[$id]);
-                } else {
-                    $restore = $owned[$id]['restore'] ?? $energy['loads'][$id]['mode'];
-                    if ($restore === $loadPlan['mode']) {
+                    if ($applied) {
                         unset($owned[$id]);
-                    } else {
-                        $owned[$id] = [
-                            'restore' => $restore,
-                            'set' => $loadPlan['mode'],
-                            'manager' => IPS_GetParent($id),
-                            'watts' => max($selection[$id]['watts'], $energy['loads'][$id]['power'] ?? 0),
-                            'at' => $now,
-                        ];
                     }
+                } else {
+                    $owned[$id] = [
+                        'set' => $loadPlan['mode'], 'manager' => $manager,
+                        'watts' => max($selection[$id]['watts'], $energy['loads'][$id]['power'] ?? 0),
+                        'at' => $now,
+                    ];
                 }
             } else {
                 $status[] = $name . ' · Energie Manager hat die Aktion nicht angenommen';
