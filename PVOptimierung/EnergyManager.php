@@ -13,7 +13,7 @@ final class EnergyManager
     {
         $settings = self::settings($instance, self::MODULE_ID);
         if ($settings === null) {
-            return ['available' => false, 'import' => null, 'export' => null, 'battery' => null, 'loads' => [], 'plants' => [], 'market' => 0];
+            return ['available' => false, 'import' => null, 'export' => null, 'batteries' => [], 'loads' => [], 'plants' => [], 'market' => 0];
         }
         $import = $export = null;
         if (($settings['SourceMode'] ?? '') === 'relative') {
@@ -32,19 +32,23 @@ final class EnergyManager
         $batteries = [];
         foreach (self::rows($settings, 'Batteries') as $row) {
             $id = (int) ($row['InstanceID'] ?? 0);
-            if (!PlantBindings::isGoodWe($id)) {
+            $device = $id > 1 && IPS_InstanceExists($id) ? $id : 0;
+            $level = (int) ($row['LevelVariableID'] ?? 0);
+            if ($device === 0 && $level <= 1) {
                 continue;
             }
-            $soc = self::number((int) ($row['LevelVariableID'] ?? 0));
+            // Custom rows have no template instance. Use their stable level variable instead.
+            $key = $device > 0 ? $device : -$level;
+            $soc = self::number($level);
             $power = self::number((int) ($row['CurrentUsageVariableID'] ?? 0));
-            $batteries[] = [
-                'instance' => $id,
-                'direct' => (bool) ($row['Active'] ?? false),
+            $batteries[$key] = [
+                'key' => $key,
+                'instance' => $device,
+                'name' => $row['Name'] ?? 'Speicher',
+                'direct' => ($batteries[$key]['direct'] ?? false) || (bool) ($row['Active'] ?? false),
                 'capacity' => (float) ($row['Capacity'] ?? 0),
                 'soc' => $soc !== null && $soc >= 0 && $soc <= 100 ? $soc : null,
                 'power' => $power === null ? null : $power * ((int) ($row['CurrentUsageInvert'] ?? 1) === -1 ? -1 : 1),
-                'chargeMax' => self::number(self::ident($id, 'MaxLaden')),
-                'dischargeMax' => self::number(self::ident($id, 'MaxEntladen')),
             ];
         }
 
@@ -71,7 +75,7 @@ final class EnergyManager
             'available' => true,
             'import' => $import,
             'export' => $export,
-            'battery' => count($batteries) === 1 ? $batteries[0] : null,
+            'batteries' => $batteries,
             'loads' => $loads,
             'plants' => self::rows($settings, 'EnergyProductionVariables'),
             'market' => (int) ($settings['EnergyPricesID'] ?? 0),

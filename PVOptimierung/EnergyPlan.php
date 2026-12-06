@@ -15,12 +15,15 @@ final class EnergyPlan
         if (!$options['enabled']) {
             return [0, 'Batterie-Preisregelung aus'];
         }
-        if ($battery === null || $battery['soc'] === null || $battery['capacity'] <= 0
+        if ($battery === null || $battery['soc'] === null || !is_finite($battery['capacity']) || $battery['capacity'] <= 0
             || $battery['chargeMax'] === null || $battery['dischargeMax'] === null || $battery['power'] === null) {
-            return [0, 'GoodWe-Speicher, Ladezustand, Kapazität und Leistungsgrenzen prüfen'];
+            return [0, 'Speicher, Ladezustand, Kapazität und Leistungsgrenzen prüfen'];
         }
         if ($battery['direct']) {
-            return [0, 'Der Energie Manager steuert den GoodWe-Speicher bereits direkt'];
+            return [0, 'Der Energie Manager steuert den Speicher bereits direkt'];
+        }
+        if (!$battery['ready']) {
+            return [0, 'Schaltbare Speicher-Stellvariablen fehlen'];
         }
         if ($options['cost'] === null || $options['cost'] <= 0 || $options['efficiency'] <= 0 || $options['target'] <= $options['reserve']) {
             return [0, 'Bezugspreis, Wirkungsgrad, Ziel und Speicherreserve prüfen'];

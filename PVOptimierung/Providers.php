@@ -7,9 +7,6 @@ namespace PVOptimization;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
-use DOMDocument;
-use DOMElement;
-use DOMXPath;
 use RuntimeException;
 
 final class Providers
@@ -35,85 +32,6 @@ final class Providers
             throw new RuntimeException('Datenquelle meldet HTTP ' . $status . '.');
         }
         return $body;
-    }
-
-    public static function entsoeUrl(string $token, string $area, DateTimeImmutable $day): string
-    {
-        $utc = new DateTimeZone('UTC');
-        $params = [
-            'securityToken' => $token,
-            'documentType' => 'A44',
-            'in_Domain' => $area,
-            'out_Domain' => $area,
-            'periodStart' => $day->setTimezone($utc)->format('YmdHi'),
-            'periodEnd' => $day->modify('+2 days')->setTimezone($utc)->format('YmdHi'),
-        ];
-        return 'https://web-api.tp.entsoe.eu/api?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
-    }
-
-    public static function prices(string $body): array
-    {
-        $document = new DOMDocument();
-        if (!$document->loadXML($body, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) || $document->doctype !== null) {
-            throw new RuntimeException('Ungültiges ENTSO-E-Dokument.');
-        }
-        $xpath = new DOMXPath($document);
-        $seriesList = [];
-        foreach ($xpath->query('/*[local-name()="Publication_MarketDocument"]/*[local-name()="TimeSeries"]') as $series) {
-            if (self::child($series, 'currency_Unit.name') !== 'EUR' || strtoupper(self::child($series, 'price_Measure_Unit.name')) !== 'MWH') {
-                continue;
-            }
-            $sequence = self::child($series, 'classificationSequence_AttributeInstanceComponent.position');
-            $seriesList[] = ['series' => $series, 'sequence' => $sequence === '' ? PHP_INT_MAX : (int) $sequence];
-        }
-        usort($seriesList, static fn(array $a, array $b): int => $a['sequence'] <=> $b['sequence']);
-
-        $rows = [];
-        $claimedPeriods = [];
-        foreach ($seriesList as $candidate) {
-            $series = $candidate['series'];
-            $variableBlocks = self::child($series, 'curveType') === 'A03';
-            foreach ($xpath->query('./*[local-name()="Period"]', $series) as $period) {
-                $start = self::instant($xpath->evaluate('string(./*[local-name()="timeInterval"]/*[local-name()="start"])', $period));
-                $end = self::instant($xpath->evaluate('string(./*[local-name()="timeInterval"]/*[local-name()="end"])', $period));
-                $step = match (self::child($period, 'resolution')) {
-                    'PT15M' => 900,
-                    'PT30M' => 1800,
-                    'PT60M', 'PT1H' => 3600,
-                    default => 0,
-                };
-                if ($start === null || $end === null || $step === 0 || $end <= $start || $end - $start > 3 * 86400 || ($end - $start) % $step !== 0) {
-                    continue;
-                }
-                $periodKey = $start . ':' . $end;
-                if (isset($claimedPeriods[$periodKey])) {
-                    continue;
-                }
-                $count = intdiv($end - $start, $step);
-                $points = [];
-                foreach ($xpath->query('./*[local-name()="Point"]', $period) as $point) {
-                    $position = filter_var(self::child($point, 'position'), FILTER_VALIDATE_INT);
-                    $amount = self::number(self::child($point, 'price.amount'));
-                    if ($position !== false && $position >= 1 && $position <= $count && $amount !== null) {
-                        $points[$position] = $amount;
-                    }
-                }
-                if ($points === []) {
-                    continue;
-                }
-                $claimedPeriods[$periodKey] = true;
-                $last = null;
-                for ($position = 1; $position <= $count; $position++) {
-                    $last = $points[$position] ?? ($variableBlocks ? $last : null);
-                    if ($last !== null) {
-                        $slot = $start + ($position - 1) * $step;
-                        $rows[$slot] ??= ['start' => $slot, 'end' => $slot + $step, 'value' => $last];
-                    }
-                }
-            }
-        }
-        ksort($rows);
-        return self::nonEmpty(array_values($rows), 'Keine ENTSO-E-Preise in EUR/MWh verfügbar.');
     }
 
     public static function solcast(string $body): array
@@ -205,16 +123,6 @@ final class Providers
             }
         }
         return null;
-    }
-
-    private static function child(DOMElement $element, string $name): string
-    {
-        foreach ($element->childNodes as $child) {
-            if ($child instanceof DOMElement && $child->localName === $name) {
-                return trim($child->textContent);
-            }
-        }
-        return '';
     }
 
     private static function instant(mixed $value): ?int
