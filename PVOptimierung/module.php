@@ -681,7 +681,8 @@ class PVOptimierung extends IPSModule
         $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
         $tile['automaticControl'] = $this->automaticControlEnabled();
         $tile['batteryArbitrage'] = $this->batteryArbitrageEnabled();
-        $tile['batteryArbitrageReady'] ??= $this->batteryArbitrageReady($this->energy());
+        $tile['batteryArbitrageIssue'] ??= $this->batteryArbitrageIssue($this->energy());
+        $tile['batteryArbitrageReady'] = $tile['batteryArbitrageIssue'] === '';
         $tile['batteryControl'] = $this->batteryControlValue();
         $payload = json_encode($tile, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
         return str_replace('__PV_INITIAL_DATA__', $payload, file_get_contents(__DIR__ . '/module.html'));
@@ -771,12 +772,13 @@ class PVOptimierung extends IPSModule
             throw new RuntimeException('Die PV-Optimierung aktualisiert ihre Daten. Bitte erneut versuchen.');
         }
         try {
-            if ($tileKey === 'batteryArbitrage' && $enabled && !$this->batteryArbitrageReady($this->energy())) {
-                throw new RuntimeException('Zuerst einen indirekt eingebundenen Speicher mit freigegebenen Stellvariablen konfigurieren.');
+            $domain = $tileKey === 'automaticControl' ? 'pv' : 'battery';
+            $batteryIssue = $domain === 'battery' ? $this->batteryArbitrageIssue($this->energy()) : '';
+            if ($enabled && $batteryIssue !== '') {
+                throw new RuntimeException($batteryIssue);
             }
             $this->WriteAttributeInteger($attribute, $enabled ? 1 : 0);
             $manual = $this->manualControls(time());
-            $domain = $tileKey === 'automaticControl' ? 'pv' : 'battery';
             unset($manual[$domain]);
             $this->WriteAttributeString('ManualControl', json_encode((object) $manual, JSON_THROW_ON_ERROR));
             $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
@@ -784,7 +786,19 @@ class PVOptimierung extends IPSModule
             if (isset($tile['manual'])) {
                 $tile['manual'][$domain] = null;
             }
+            if ($domain === 'pv') {
+                $tile['status'] = $enabled ? 'PV-Abregelung wird geprüft' : '';
+            } else {
+                $tile['batteryArbitrageReady'] = $batteryIssue === '';
+                $tile['batteryArbitrageIssue'] = $batteryIssue;
+                if (isset($tile['batteryHistory'])) {
+                    $tile['batteryHistory']['status'] = $enabled ? 'Batterie-Preisregelung ein · Prüfung läuft' : 'Batterie-Preisregelung aus';
+                    $tile['batteryHistory']['plan'] = '';
+                    $tile['batteryHistory']['goal'] = null;
+                }
+            }
             $this->updateTile($tile);
+            $this->SetTimerInterval('Update', 250);
         } finally {
             IPS_SemaphoreLeave($lock);
         }
@@ -1500,7 +1514,7 @@ class PVOptimierung extends IPSModule
             $battery['nativeBinding'] = $goodWe && count($matches) <= 1 && ($settings['BatteryControlMode'] ?? 'monitor') === 'monitor'
                 ? GoodWeBattery::binding($instance) : null;
             $battery['binding'] = $this->batteryBinding($battery, $settings);
-            if ($battery['binding'] === null && $this->ReadAttributeInteger('BatteryArbitrageState') === 1) {
+            if ($battery['binding'] === null && $this->batteryArbitrageEnabled()) {
                 $battery['binding'] = $battery['nativeBinding'];
             }
             $battery['ready'] = BatteryControl::available($battery['binding']);
@@ -1793,7 +1807,8 @@ class PVOptimierung extends IPSModule
         }
         $batteryHistory = $this->batteryHistory($state, $energy['battery'], $now);
         $gridSamples = $this->gridHistory($state, $energy, $now);
-        $batteryReady = $this->batteryArbitrageReady($energy);
+        $batteryIssue = $this->batteryArbitrageIssue($energy);
+        $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
         $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $integration = $this->coordinateEnergy($state, $energy, $graphPrices, $compensation, $now, $energyOptions, $manualBattery['command'] ?? null);
@@ -1871,6 +1886,7 @@ class PVOptimierung extends IPSModule
             'automaticControl' => $this->automaticControlEnabled(),
             'batteryArbitrage' => $this->batteryArbitrageEnabled(),
             'batteryArbitrageReady' => $batteryReady,
+            'batteryArbitrageIssue' => $batteryIssue,
             'manual' => [
                 'pvReady' => $this->manualPVTargets($plants) !== [],
                 'batteryReady' => $batteryReady,
@@ -2539,9 +2555,21 @@ class PVOptimierung extends IPSModule
 
     private function batteryArbitrageReady(array $energy): bool
     {
+        return $this->batteryArbitrageIssue($energy) === '';
+    }
+
+    private function batteryArbitrageIssue(array $energy): string
+    {
         $battery = $energy['battery'];
-        return $battery !== null && !$battery['direct'] && $battery['configurationCount'] <= 1
-            && ($battery['ready'] || BatteryControl::available($battery['nativeBinding']));
+        return match (true) {
+            $battery === null => count($energy['batteries']) > 1
+                ? 'Unter Batteriespeicher einen Speicher für die Preisregelung auswählen.'
+                : 'Zuerst dem Energie Manager einen Batteriespeicher zuordnen.',
+            $battery['direct'] => 'Der Energie Manager steuert den Speicher bereits direkt.',
+            $battery['configurationCount'] > 1 => 'Für den gewählten Speicher ist mehr als eine Zuordnung gespeichert.',
+            !$battery['ready'] && !BatteryControl::available($battery['nativeBinding']) => 'Schaltbare Stellvariablen für den Speicher fehlen.',
+            default => '',
+        };
     }
 
     private function batteryControlValue(): ?bool

@@ -364,9 +364,9 @@
         button.disabled = !known || needsBattery || control.requested !== null || typeof requestAction !== 'function';
         if (control.key === 'batteryArbitrage') {
             const feedback = get('batteryArbitrageFeedback');
-            const hint = 'Speicher im Energie Manager und unter Batteriespeicher zuordnen.';
-            if (needsBattery) feedback.textContent = hint;
-            else if (feedback.textContent === hint) feedback.textContent = '';
+            const hint = needsBattery ? state.batteryArbitrageIssue || 'Ein steuerbarer Speicher fehlt.' : '';
+            if (hint || feedback.textContent === control.hint) feedback.textContent = hint;
+            control.hint = hint;
         }
         get(control.id + 'Value').textContent = !known ? '—' : active ? 'Ein' : 'Aus';
     }

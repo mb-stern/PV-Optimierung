@@ -59,7 +59,7 @@ final class EnergyPlan
             }
         }
         if ($peak === null) {
-            return [0, 'Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
+            return [0, 'Bereit · Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
         }
         if ($battery['soc'] >= $options['target']) {
             return [0, 'Ladeziel erreicht · Hochpreisfenster steht bevor', true];
