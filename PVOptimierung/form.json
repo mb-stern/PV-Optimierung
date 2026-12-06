@@ -782,7 +782,6 @@
             "type": "RowLayout",
             "items": [
                 {"type": "Button", "caption": "Konfiguration prüfen", "onClick": "echo PVOPT_CheckConfiguration($id);", "link": false},
-                {"type": "Button", "caption": "Aktualisieren", "onClick": "PVOPT_Refresh($id);"},
                 {"type": "Button", "caption": "Geräte testen", "onClick": "echo PVOPT_TestConfiguredDevices($id);", "link": false}
             ]
         }

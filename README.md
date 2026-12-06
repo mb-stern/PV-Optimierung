@@ -10,7 +10,7 @@ Die PV-Optimierung ergänzt den Symcon Energie Manager um einspeiseorientierte F
 4. Unter **Einspeisevergütung** die Währung wählen. Für CHF und andere Fremdwährungen übernimmt das Modul den EZB-Referenzkurs. Der verwendete Kurs und sein Datum stehen im Formular. Den Anteil und den Abzug entsprechend dem Vergütungsvertrag einstellen. Mit 100 % und 0 Abzug entspricht die berechnete Vergütung dem umgerechneten Börsenpreis. Uhrzeiten für die Kachel, den Niedertarif und die Tagesprognose folgen der Zeitzone des Symcon-Servers. [EZB-Referenzkurse](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.de.html)
 5. Die Instanz in der **Kachel-Visualisierung** hinzufügen. Mit dem zugeordneten Energie Manager und der gewählten Währung stehen die Marktdaten und bereits zugeordnete PV-Messwerte zur Verfügung. Abschnitte mit **Optional** lassen sich bei Bedarf öffnen. **Konfiguration prüfen** zeigt Hinweise zu den gespeicherten Zuordnungen und Messwerten. Vor der Prüfung Änderungen mit **Übernehmen** speichern.
 
-**Aktualisieren** liest in Symcon vorhandene Werte erneut ein. Bei Prognoseabrufen gelten die Mindestpause und die Abruflimits.
+**Übernehmen** aktualisiert mit der gespeicherten Konfiguration direkt die Kachel und die Ausgabevariablen. Für Prognoseabrufe gelten weiterhin die eingestellten Intervalle und Abrufzeiten.
 
 ### Daten aus dem Energie Manager
 

@@ -24,6 +24,7 @@ use PVOptimization\PurchaseTariff;
 
 class PVOptimierung extends IPSModule
 {
+    private const UPDATE_INTERVAL = 15000;
     private const MANUAL_TEST_SECONDS = 300;
     private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
     private const ECB_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
@@ -120,7 +121,10 @@ class PVOptimierung extends IPSModule
         parent::ApplyChanges();
         $this->removeObsoleteForecastVariables();
         $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1);
-        $this->SetTimerInterval('Update', 15000);
+        $this->SetTimerInterval('Update', self::UPDATE_INTERVAL);
+        if (IPS_GetKernelRunlevel() === KR_READY) {
+            $this->Update();
+        }
     }
 
     private function removeObsoleteForecastVariables(): void
@@ -807,7 +811,12 @@ class PVOptimierung extends IPSModule
 
     public function Update(): void
     {
-        $this->runUpdate(false);
+        if ($this->GetTimerInterval('Update') !== self::UPDATE_INTERVAL) {
+            $this->SetTimerInterval('Update', self::UPDATE_INTERVAL);
+        }
+        if (!$this->runUpdate(false)) {
+            $this->SetTimerInterval('Update', 250);
+        }
     }
 
     public function FindSupportedPlants(): string
@@ -1380,11 +1389,11 @@ class PVOptimierung extends IPSModule
         return implode("\n", $lines);
     }
 
-    private function runUpdate(bool $manual): void
+    private function runUpdate(bool $manual): bool
     {
         $lock = $this->updateLock();
         if (!IPS_SemaphoreEnter($lock, 0)) {
-            return;
+            return false;
         }
         try {
             $stored = $this->ReadAttributeString('State');
@@ -1407,6 +1416,7 @@ class PVOptimierung extends IPSModule
         } finally {
             IPS_SemaphoreLeave($lock);
         }
+        return true;
     }
 
     private function marketPrices(array $energy): array
