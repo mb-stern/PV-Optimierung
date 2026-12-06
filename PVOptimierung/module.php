@@ -28,6 +28,7 @@ class PVOptimierung extends IPSModule
     private const MANUAL_TEST_SECONDS = 300;
     private const PV_TEST_RESPONSE_SECONDS = 2.5;
     private const BATTERY_TEST_RESPONSE_SECONDS = 15;
+    private const GOODWE_TEST_POWER = 1;
     private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
     private const ECB_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
     private const FORECAST_DAYS = [
@@ -1335,23 +1336,28 @@ class PVOptimierung extends IPSModule
                 };
                 $devices[] = ['name' => $this->batteryLabel($battery), 'status' => $soc, 'issue' => $issue,
                     'targets' => $binding === null ? [] : ($binding['signed'] ? [$binding['power']] : [$binding['power'], $binding['mode']]),
+                    'goodWe' => $binding === GoodWeBattery::binding($battery['instance']) ? $binding : null,
                     'waitSeconds' => self::BATTERY_TEST_RESPONSE_SECONDS];
             }
-            return $devices === [] ? 'Keine PV-Anlagen oder Speicher in der gespeicherten Konfiguration gefunden.' : $this->testDeviceTargets($devices);
+            return $devices === [] ? 'Keine PV-Anlagen oder Speicher in der gespeicherten Konfiguration gefunden.' : $this->testDeviceTargets($devices, $energy);
         } finally {
             IPS_SemaphoreLeave($lock);
         }
     }
 
-    private function testDeviceTargets(array $devices): string
+    private function testDeviceTargets(array $devices, array $energy): string
     {
         $results = [];
         $pending = [];
         $targets = [];
+        $goodWeIndex = null;
         foreach ($devices as $index => $device) {
             if ($device['issue'] !== '') {
                 $results[$index][] = $device['issue'];
                 continue;
+            }
+            if (isset($device['goodWe'])) {
+                $goodWeIndex = $index;
             }
             foreach ($device['targets'] as $id) {
                 $targets[$id][] = $index;
@@ -1366,21 +1372,20 @@ class PVOptimierung extends IPSModule
                 continue;
             }
             $index = $indices[0];
+            if ($index === $goodWeIndex) {
+                continue;
+            }
             $before = IPS_GetVariable($id)['VariableUpdated'];
             $current = GetValue($id);
             if ($before <= 0 || (!is_bool($current) && (!is_numeric($current) || !is_finite((float) $current)))) {
                 $results[$index][] = $label . ' · Aktueller Stellwert fehlt';
                 continue;
             }
-            try {
-                if (@RequestAction($id, $current)) {
-                    $waitSeconds = $devices[$index]['waitSeconds'];
-                    $pending[$id] = ['result' => $index, 'label' => $label, 'before' => $before, 'value' => $current,
-                        'waitSeconds' => $waitSeconds, 'deadline' => microtime(true) + $waitSeconds];
-                    continue;
-                }
-            } catch (Throwable) {
-                // A rejected or unavailable action is reported per variable.
+            if ($this->requestDeviceTestValue($id, $current)) {
+                $waitSeconds = $devices[$index]['waitSeconds'];
+                $pending[$id] = ['result' => $index, 'label' => $label, 'before' => $before, 'value' => $current,
+                    'waitSeconds' => $waitSeconds, 'deadline' => microtime(true) + $waitSeconds];
+                continue;
             }
             $results[$index][] = $label . ' · Stellbefehl abgelehnt';
         }
@@ -1401,11 +1406,126 @@ class PVOptimierung extends IPSModule
                 IPS_Sleep(100);
             }
         }
+        if ($goodWeIndex !== null && !isset($results[$goodWeIndex])) {
+            $results[$goodWeIndex] = $this->testGoodWeBattery($devices[$goodWeIndex]['goodWe'], $energy);
+        }
         $lines = ['Gerätetest mit gespeicherter Konfiguration'];
         foreach ($devices as $index => $device) {
             $lines[] = $device['name'] . ' · ' . $device['status'] . ' · ' . implode(' / ', $results[$index] ?? []);
         }
         return implode("\n", $lines);
+    }
+
+    private function testGoodWeBattery(array $binding, array $energy): array
+    {
+        $modeID = $binding['mode'];
+        $powerID = $binding['power'];
+        $auto = $binding['idle'];
+        $original = EnergyManager::number($powerID);
+        if (EnergyManager::number($modeID) !== (float) $auto) {
+            return ['GoodWe-Speichertest setzt die Betriebsart Auto voraus'];
+        }
+        if ($original === null || $original < 0 || $original > 65535 || floor($original) !== $original
+            || IPS_GetVariable($powerID)['VariableUpdated'] <= 0) {
+            return ['Aktueller Leistungsstellwert für die Rückstellung fehlt'];
+        }
+        $testPower = self::GOODWE_TEST_POWER;
+        $energy['battery']['ready'] = true;
+        $options = $this->energyOptions(time(), (new DateTimeImmutable())->getTimezone());
+        $results = [];
+        $modes = [];
+        foreach (['Charge-BAT' => $testPower, 'Discharge-BAT' => -$testPower] as $label => $requested) {
+            [$allowed, $reason] = EnergyPlan::manualBattery($energy, $options, $requested, false);
+            if ($allowed === $requested) {
+                $modes[$label] = BatteryControl::authority($binding, $requested);
+            } else {
+                $results[] = $label . ' übersprungen · ' . $reason;
+            }
+        }
+        if ($modes === []) {
+            return $results;
+        }
+
+        $deadline = microtime(true) + self::BATTERY_TEST_RESPONSE_SECONDS;
+        $modeRequested = null;
+        $powerRequested = false;
+        try {
+            $prepared = true;
+            if ($original !== (float) $testPower) {
+                $powerRequested = true;
+                $prepared = $this->testGoodWeValue($powerID, $testPower, $deadline);
+                if (!$prepared) {
+                    $results[] = $testPower . ' W Teststellwert in Symcon unbestätigt';
+                }
+            }
+            if ($prepared) {
+                foreach ($modes as $label => $mode) {
+                    if (EnergyManager::number($modeID) !== (float) $auto
+                        || EnergyManager::number($powerID) !== (float) $testPower) {
+                        $results[] = $label . ' übersprungen · GoodWe-Stellwerte wurden zwischenzeitlich geändert';
+                        break;
+                    }
+                    $modeRequested = $mode;
+                    if (!$this->testGoodWeValue($modeID, $mode, $deadline)
+                        || EnergyManager::number($powerID) !== (float) $testPower) {
+                        $results[] = $label . ' · Modus oder ' . $testPower . ' W Teststellwert in Symcon unbestätigt';
+                        break;
+                    }
+                    $results[] = $label . ' · ' . $testPower . ' W Stellwert in Symcon bestätigt';
+                    if (!$this->testGoodWeValue($modeID, $auto, $deadline)) {
+                        $results[] = 'Rückkehr zu Auto im Testablauf unbestätigt';
+                        break;
+                    }
+                    $modeRequested = null;
+                }
+            }
+        } finally {
+            $deadline = microtime(true) + self::BATTERY_TEST_RESPONSE_SECONDS;
+            $mode = EnergyManager::number($modeID);
+            $autoConfirmed = $mode === (float) $auto;
+            if ($modeRequested !== null) {
+                $autoConfirmed = in_array($mode, [(float) $auto, (float) $modeRequested], true)
+                    && $this->testGoodWeValue($modeID, $auto, $deadline, true)
+                    && $mode !== (float) $auto;
+            }
+            $power = EnergyManager::number($powerID);
+            $powerConfirmed = $power === $original;
+            if ($powerRequested) {
+                $powerConfirmed = ($autoConfirmed || $original <= $testPower)
+                    && in_array($power, [$original, (float) $testPower], true)
+                    && $this->testGoodWeValue($powerID, (int) $original, $deadline, true)
+                    && $power !== $original;
+            }
+            $results[] = $autoConfirmed && $powerConfirmed ? 'Auto und ' . (int) $original . ' W in Symcon bestätigt'
+                : 'Rückstellung auf Auto und ' . (int) $original . ' W nicht bestätigt · Stellwerte prüfen';
+        }
+        return $results;
+    }
+
+    private function testGoodWeValue(int $id, int $value, float $deadline, bool $force = false): bool
+    {
+        if (!$force && EnergyManager::number($id) === (float) $value) {
+            return true;
+        }
+        if (microtime(true) >= $deadline || !$this->requestDeviceTestValue($id, $value)) {
+            return false;
+        }
+        do {
+            if (EnergyManager::number($id) === (float) $value) {
+                return true;
+            }
+            IPS_Sleep(100);
+        } while (microtime(true) < $deadline);
+        return false;
+    }
+
+    private function requestDeviceTestValue(int $id, mixed $value): bool
+    {
+        try {
+            return @RequestAction($id, $value);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private function runUpdate(bool $manual): bool
