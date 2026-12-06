@@ -21,7 +21,7 @@
                     "type": "ExpansionPanel",
                     "caption": "Optional · Steuerbare Verbraucher",
                     "items": [
-                        {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Ausgewählte Verbraucher bei negativer Vergütung mit PV-Überschuss einschalten"},
+                        {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Überschussautomatik bei negativer Einspeisevergütung freigeben"},
                         {
                             "type": "List",
                             "name": "ManagedLoads",
@@ -30,14 +30,14 @@
                             "add": true,
                             "delete": true,
                             "columns": [
-                                {"name": "ModeVariable", "caption": "Verbraucher aus dem Energie Manager", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
-                                {"name": "Shed", "caption": "Bei zu hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                                {"name": "Surplus", "caption": "Bei negativem Preis einschalten", "width": "215px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                                {"name": "RatedPower", "caption": "Maximalleistung (W, 0 = aus Energie Manager)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
+                                {"name": "ModeVariable", "caption": "Gerät", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
+                                {"name": "Shed", "caption": "Bei hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                                {"name": "Surplus", "caption": "PV-Überschuss nutzen", "width": "215px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
+                                {"name": "RatedPower", "caption": "Max. Leistung (W, 0 = automatisch)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
                             ],
                             "values": []
                         },
-                        {"type": "Button", "caption": "Verbraucher übernehmen", "onClick": "$rows = []; foreach ($ManagedLoads as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerLoads($id, json_encode($rows));", "link": false}
+                        {"type": "Button", "caption": "Aus dem Energie Manager übernehmen", "onClick": "$rows = []; foreach ($ManagedLoads as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerLoads($id, json_encode($rows));", "link": false}
                     ]
                 }
             ]
