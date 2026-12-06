@@ -26,6 +26,8 @@ class PVOptimierung extends IPSModule
 {
     private const UPDATE_INTERVAL = 15000;
     private const MANUAL_TEST_SECONDS = 300;
+    private const PV_TEST_RESPONSE_SECONDS = 2.5;
+    private const BATTERY_TEST_RESPONSE_SECONDS = 15;
     private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
     private const ECB_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
     private const FORECAST_DAYS = [
@@ -1317,7 +1319,8 @@ class PVOptimierung extends IPSModule
                         => 'Abregelungsgrenze prüfen',
                     default => '',
                 };
-                $devices[] = ['name' => $plant['name'], 'status' => $power, 'issue' => $issue, 'targets' => [$target]];
+                $devices[] = ['name' => $plant['name'], 'status' => $power, 'issue' => $issue, 'targets' => [$target],
+                    'waitSeconds' => self::PV_TEST_RESPONSE_SECONDS];
             }
             $battery = $energy['battery'];
             if ($battery !== null) {
@@ -1331,7 +1334,8 @@ class PVOptimierung extends IPSModule
                     default => '',
                 };
                 $devices[] = ['name' => $this->batteryLabel($battery), 'status' => $soc, 'issue' => $issue,
-                    'targets' => $binding === null ? [] : ($binding['signed'] ? [$binding['power']] : [$binding['power'], $binding['mode']])];
+                    'targets' => $binding === null ? [] : ($binding['signed'] ? [$binding['power']] : [$binding['power'], $binding['mode']]),
+                    'waitSeconds' => self::BATTERY_TEST_RESPONSE_SECONDS];
             }
             return $devices === [] ? 'Keine PV-Anlagen oder Speicher in der gespeicherten Konfiguration gefunden.' : $this->testDeviceTargets($devices);
         } finally {
@@ -1370,7 +1374,9 @@ class PVOptimierung extends IPSModule
             }
             try {
                 if (@RequestAction($id, $current)) {
-                    $pending[$id] = ['result' => $index, 'label' => $label, 'before' => $before, 'value' => $current];
+                    $waitSeconds = $devices[$index]['waitSeconds'];
+                    $pending[$id] = ['result' => $index, 'label' => $label, 'before' => $before, 'value' => $current,
+                        'waitSeconds' => $waitSeconds, 'deadline' => microtime(true) + $waitSeconds];
                     continue;
                 }
             } catch (Throwable) {
@@ -1378,22 +1384,22 @@ class PVOptimierung extends IPSModule
             }
             $results[$index][] = $label . ' · Stellbefehl abgelehnt';
         }
-        $deadline = microtime(true) + 2.5;
         while ($pending !== []) {
             foreach ($pending as $id => $probe) {
                 $updated = IPS_GetVariable($id)['VariableUpdated'] > $probe['before'];
                 if ($updated && GetValue($id) === $probe['value']) {
                     $results[$probe['result']][] = $probe['label'] . ' · Stellwert in Symcon bestätigt';
                     unset($pending[$id]);
+                } elseif (microtime(true) >= $probe['deadline']) {
+                    $seconds = str_replace('.', ',', (string) $probe['waitSeconds']);
+                    $message = $updated ? 'kein passender Stellwert gemeldet' : 'keine neue Rückmeldung';
+                    $results[$probe['result']][] = $probe['label'] . ' · Stellbefehl angenommen, ' . $message . ' in ' . $seconds . ' s';
+                    unset($pending[$id]);
                 }
             }
-            if ($pending === [] || microtime(true) >= $deadline) {
-                break;
+            if ($pending !== []) {
+                IPS_Sleep(100);
             }
-            IPS_Sleep(100);
-        }
-        foreach ($pending as $probe) {
-            $results[$probe['result']][] = $probe['label'] . ' · Stellbefehl angenommen, keine neue Rückmeldung in 2,5 s';
         }
         $lines = ['Gerätetest mit gespeicherter Konfiguration'];
         foreach ($devices as $index => $device) {
