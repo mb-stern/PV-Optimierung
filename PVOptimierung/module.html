@@ -147,13 +147,9 @@
         </section>
         <section class="panel" aria-labelledby="priceTitle">
             <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
-            <div class="control" role="group" aria-label="Preisreihe auswählen">
-                <button id="tariffView" type="button" aria-pressed="true">Einspeisevergütung</button>
-                <button id="spotView" type="button" aria-pressed="false">Börsenpreis · EUR/MWh</button>
-            </div>
             <p id="peakHint" class="detail" hidden></p>
-            <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Preis pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
-            <p id="priceEmpty" class="empty" hidden>Für diese Ansicht liegen keine Preise vor.</p>
+            <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
+            <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
             <p id="marketError" class="detail" hidden></p>
         </section>
         <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
@@ -233,7 +229,6 @@
 </main>
 <script>
     let state = {};
-    let priceView = 'tariff';
     let showForecastHours = false;
     let forecastHourDay = -1;
     let forecastDay;
@@ -243,6 +238,10 @@
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
     const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
+    const priceScale = () => state.currency === 'CHF' ? 100 : 1;
+    const priceUnit = () => state.currency === 'CHF' ? 'Rp./kWh' : (state.currency || 'EUR') + '/kWh';
+    const displayPrice = (value, digits = 4) => display(Number.isFinite(value) ? value * priceScale() : null,
+        priceUnit(), state.currency === 'CHF' ? digits - 2 : digits);
     const netGridPower = data => Number.isFinite(data.import) && Number.isFinite(data.export) ? data.export - data.import : null;
     const palette = name => getComputedStyle(document.body).getPropertyValue('--' + name).trim();
     const clock = (time, options) => new Intl.DateTimeFormat('de-CH', {timeZone: state.zone || 'UTC', ...options}).format(time * 1000);
@@ -275,8 +274,6 @@
         }
         get('batteryPanel').hidden = !state.showBattery;
         get('batteryControls').hidden = typeof state.batteryControl !== 'boolean';
-        const unit = (state.currency || 'EUR') + '/kWh';
-        get('tariffView').textContent = 'Einspeisevergütung · ' + unit;
         get('peakHint').hidden = !state.peakHint;
         get('peakHint').textContent = state.peakHint || '';
         const integration = state.integration;
@@ -290,10 +287,10 @@
             const purchase = integration.purchase;
             get('buyTariffItem').hidden = !purchase;
             get('buyTariffLabel').textContent = purchase ? purchase.period + ' Bezug' : 'Bezugstarif';
-            get('buyTariff').textContent = display(purchase?.total, unit, 4);
+            get('buyTariff').textContent = displayPrice(purchase?.total);
             const breakdown = get('buyBreakdown');
             breakdown.hidden = !purchase?.split;
-            breakdown.textContent = purchase?.split ? 'Energie ' + display(purchase.energy, unit, 4) + ' · Netz ' + display(purchase.grid, unit, 4) : '';
+            breakdown.textContent = purchase?.split ? 'Energie ' + displayPrice(purchase.energy) + ' · Netz ' + displayPrice(purchase.grid) : '';
             get('integrationStatus').replaceChildren(...integration.status.map(text => {
                 const row = document.createElement('li');
                 row.textContent = text;
@@ -315,12 +312,12 @@
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
         get('batteryPriceThreshold').hidden = !Number.isFinite(batteryHistory?.priceThreshold);
         get('batteryPriceThreshold').textContent = Number.isFinite(batteryHistory?.priceThreshold)
-            ? 'Hochpreis ab ' + display(batteryHistory.priceThreshold, unit, 4) : '';
+            ? 'Hochpreis ab ' + displayPrice(batteryHistory.priceThreshold) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
-        get('purchasePrice').textContent = display(state.purchasePrice, unit, 4);
+        get('purchasePrice').textContent = displayPrice(state.purchasePrice);
         const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;
-        get('batteryMaximumPrice').textContent = display(batteryMaximum, unit, 4);
+        get('batteryMaximumPrice').textContent = displayPrice(batteryMaximum);
         get('power').textContent = display(state.power, 'kW', 2);
         const plants = Array.isArray(state.plants) ? state.plants : [];
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
@@ -341,7 +338,7 @@
             row.append(name, power, status);
             return row;
         }));
-        get('compensation').textContent = display(state.compensation, (state.currency || 'EUR') + '/kWh', 5);
+        get('compensation').textContent = displayPrice(state.compensation, 5);
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2);
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
@@ -439,7 +436,8 @@
             ctx.lineTo(right, y(value));
             ctx.stroke();
             ctx.fillStyle = palette('muted');
-            ctx.fillText(number(value, unit === 'kW' || unit === 'kWh' ? 1 : 4), left - 6, y(value));
+            const digits = unit === 'kW' || unit === 'kWh' ? 1 : unit === 'Rp./kWh' ? 2 : 4;
+            ctx.fillText(number(value, digits), left - 6, y(value));
         }
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
@@ -532,13 +530,13 @@
         }
     }
 
-    function priceReadout(viewport, rows, from, to, unit, now) {
+    function priceReadout(viewport, rows, from, to, now) {
         const {canvas, left, right} = viewport;
         const output = get('priceReadout');
         function show(index) {
             const row = rows[index];
             priceInterval = row?.start;
-            const text = row ? intervalLabel(row) + ' · ' + display(row.value, unit, 5) : unit;
+            const text = row ? intervalLabel(row) + ' · ' + displayPrice(row.value, 5) : priceUnit();
             if (output.textContent !== text) output.textContent = text;
         }
         const current = rows.findIndex(row => row.start <= now && now < row.end);
@@ -692,25 +690,26 @@
 
         const earliest = now - 2 * 3600;
         const latest = state.priceChartEnd ?? Infinity;
-        const rows = (state.prices || []).map(row => ({...row, value: priceView === 'spot' ? row.spot : row.value}))
+        const rows = (state.prices || [])
             .filter(row => Number.isFinite(row.value) && row.end > row.start && row.end > earliest && row.start < latest)
             .sort((a, b) => a.start - b.start);
         const price = view('price', rows.length > 0);
         if (price) {
             const from = Math.max(earliest, rows[0].start);
             const to = Math.min(latest, Math.max(...rows.map(row => row.end)));
-            const unit = priceView === 'spot' ? 'EUR/MWh' : (state.currency || 'EUR') + '/kWh';
             const spacing = (to - from) / Math.max(2, Math.floor((price.right - price.left) / 90));
             const step = [900, 1800, 3600, 7200, 10800, 14400, 21600, 28800].find(seconds => seconds >= spacing) ?? 43200;
             const ticks = [];
             for (let time = Math.ceil(from / step) * step; time <= to; time += step) ticks.push(time);
             const tickLabel = time => (time === ticks[0] || hour(time) === '00:00' ? date(time) + ' ' : '') + hour(time);
-            const chart = frame(price, rows.map(row => row.value), from, to, unit, tickLabel, ticks);
-            bars(price, rows, chart, from, to, 'price', now);
+            const factor = priceScale();
+            const barsInDisplayUnit = rows.map(row => ({...row, value: row.value * factor}));
+            const chart = frame(price, barsInDisplayUnit.map(row => row.value), from, to, priceUnit(), tickLabel, ticks);
+            bars(price, barsInDisplayUnit, chart, from, to, 'price', now);
             if (from <= now && now < to) marker(price.ctx, chart.x(now), price.top, price.bottom);
-            priceReadout(price, rows, from, to, unit, now);
+            priceReadout(price, rows, from, to, now);
         } else {
-            get('priceReadout').textContent = '';
+            get('priceReadout').textContent = priceUnit();
         }
     }
 
@@ -743,14 +742,6 @@
             gridMinutes = minutes;
             get('gridHistory30').setAttribute('aria-pressed', String(minutes === 30));
             get('gridHistory360').setAttribute('aria-pressed', String(minutes === 360));
-            draw();
-        });
-    }
-    for (const [id, viewName] of [['tariffView', 'tariff'], ['spotView', 'spot']]) {
-        get(id).addEventListener('click', () => {
-            priceView = viewName;
-            get('tariffView').setAttribute('aria-pressed', String(priceView === 'tariff'));
-            get('spotView').setAttribute('aria-pressed', String(priceView === 'spot'));
             draw();
         });
     }

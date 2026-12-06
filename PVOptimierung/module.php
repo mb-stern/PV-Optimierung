@@ -37,6 +37,10 @@ class PVOptimierung extends IPSModule
         ['übermorgen', 'DayAfterTomorrowForecast', 170],
     ];
     private const OVERLAPPING_FORECAST_AREAS = 'Für die Solarprognose entweder Quellen für die Gesamtanlage oder Teilflächen mit eigenem Ertrag verwenden.';
+    private const PURCHASE_PRICE_FIELDS = [
+        'PurchaseTotalPrice', 'FixedPurchasePrice', 'FixedGridPrice',
+        'OffPeakTotalPrice', 'OffPeakPurchasePrice', 'OffPeakGridPrice', 'PurchasePriceAdder',
+    ];
     private const LEGACY_BATTERY_SETTINGS = [
         'BatteryControlMode' => 'auto', 'BatteryPowerAction' => 0, 'BatteryPowerInvert' => false,
         'BatteryModeAction' => 0, 'BatteryIdleMode' => 0, 'BatteryChargeMode' => 0, 'BatteryDischargeMode' => 0,
@@ -58,7 +62,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyBoolean('AutomaticControl', false);
         $this->RegisterPropertyInteger('ControlVariable', 0);
         $this->RegisterPropertyBoolean('PurchasePriceEnabled', false);
-        $this->RegisterPropertyFloat('PurchasePriceAdder', 0);
         $this->RegisterPropertyInteger('BatteryActionVariable', 0);
         $this->RegisterPropertyInteger('BatteryMaximumPriceVariable', 0);
         $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
@@ -66,13 +69,11 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('BatterySelection', 0);
         $this->RegisterPropertyString('Batteries', '[]');
         $this->RegisterPropertyString('PurchaseTariffInput', 'total');
-        $this->RegisterPropertyFloat('PurchaseTotalPrice', 0);
-        $this->RegisterPropertyFloat('OffPeakTotalPrice', 0);
-        $this->RegisterPropertyFloat('FixedPurchasePrice', 0);
-        $this->RegisterPropertyFloat('FixedGridPrice', 0);
+        foreach (self::PURCHASE_PRICE_FIELDS as $field) {
+            $this->RegisterPropertyFloat($field, 0);
+            $this->RegisterPropertyFloat($field . 'Rappen', 0);
+        }
         $this->RegisterPropertyBoolean('DualTariff', false);
-        $this->RegisterPropertyFloat('OffPeakPurchasePrice', 0);
-        $this->RegisterPropertyFloat('OffPeakGridPrice', 0);
         $this->RegisterPropertyString('OffPeakStart', '22:00');
         $this->RegisterPropertyString('OffPeakEnd', '06:00');
         $this->RegisterPropertyBoolean('OffPeakWeekends', false);
@@ -162,6 +163,15 @@ class PVOptimierung extends IPSModule
         if (($config['BatteryLookahead'] ?? null) === 12) {
             $config['BatteryLookahead'] = 48;
         }
+        if (($config['Currency'] ?? '') === 'CHF') {
+            foreach (self::PURCHASE_PRICE_FIELDS as $field) {
+                $rappen = $field . 'Rappen';
+                if (isset($config[$field]) && !array_key_exists($rappen, $config)) {
+                    $config[$rappen] = (float) $config[$field] * 100;
+                    unset($config[$field]);
+                }
+            }
+        }
         $plants = json_decode($config['Plants'] ?? '[]', true);
         if (is_array($plants)) {
             $oldPlants = $plants;
@@ -216,7 +226,7 @@ class PVOptimierung extends IPSModule
         $energy = $this->energy();
         $state = json_decode($this->ReadAttributeString('State'), true) ?? [];
         $exchange = $state['exchange'] ?? [];
-        $tariffFields = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'));
+        $currency = $this->ReadPropertyString('Currency');
         foreach ($this->formFields($form['elements']) as &$element) {
             if (($element['name'] ?? '') === 'ManagedLoads') {
                 $element['columns'][0]['edit']['options'] = $this->managedLoadChoices($energy);
@@ -231,12 +241,8 @@ class PVOptimierung extends IPSModule
                 $element['visible'] = $schedule !== [];
                 $element['caption'] = implode(' · ', $schedule);
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
-                foreach ($element['items'] as &$item) {
-                    if (isset($tariffFields[$item['name'] ?? ''])) {
-                        $item['visible'] = $tariffFields[$item['name']];
-                    }
-                }
-                unset($item);
+                $visibility = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'), $currency);
+                $element['items'] = $this->tariffFormItems($element['items'], $visibility, $currency);
             } elseif (($element['name'] ?? '') === 'ForecastCalibrationSettings') {
                 $element['items'][0]['caption'] = $this->forecastCalibrationSummary();
             } elseif (($element['name'] ?? '') === 'Batteries') {
@@ -256,8 +262,7 @@ class PVOptimierung extends IPSModule
                 if ($element['visible']) {
                     $element['caption'] = $this->batteryLabel($battery) . ' · GoodWe automatisch zugeordnet';
                 }
-            } elseif (($element['name'] ?? '') === 'CompensationSettings' && $this->ReadPropertyString('Currency') !== 'EUR') {
-                $currency = $this->ReadPropertyString('Currency');
+            } elseif (($element['name'] ?? '') === 'CompensationSettings' && $currency !== 'EUR') {
                 $rate = $this->exchangeRate($exchange, $currency, time());
                 foreach ($element['items'] as &$item) {
                     if (($item['name'] ?? '') === 'ExchangeRateStatus' && $rate !== null) {
@@ -662,21 +667,50 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    public function UpdateTariffFields(string $mode, bool $dual): void
+    public function UpdateTariffFields(string $mode, bool $dual, string $currency = ''): void
     {
-        foreach ($this->tariffVisibility($mode, $dual) as $field => $visible) {
+        $currency = $currency !== '' ? $currency : $this->ReadPropertyString('Currency');
+        foreach ($this->tariffVisibility($mode, $dual, $currency) as $field => $visible) {
             $this->UpdateFormField($field, 'visible', $visible);
+        }
+        foreach (self::PURCHASE_PRICE_FIELDS as $field) {
+            $this->UpdateFormField($field, 'suffix', ' ' . $currency . '/kWh');
         }
     }
 
-    private function tariffVisibility(string $mode, bool $dual): array
+    private function tariffVisibility(string $mode, bool $dual, string $currency): array
     {
         $split = $mode === 'split';
-        return [
+        $visible = [
             'PurchaseTotalPrice' => !$split, 'FixedPurchasePrice' => $split, 'FixedGridPrice' => $split,
             'OffPeakTotalPrice' => $dual && !$split, 'OffPeakPurchasePrice' => $dual && $split, 'OffPeakGridPrice' => $dual && $split,
-            'OffPeakStart' => $dual, 'OffPeakEnd' => $dual, 'OffPeakWeekends' => $dual,
+            'OffPeakStart' => $dual, 'OffPeakEnd' => $dual, 'OffPeakWeekends' => $dual, 'PurchasePriceAdder' => true,
         ];
+        foreach (self::PURCHASE_PRICE_FIELDS as $field) {
+            $visible[$field . 'Rappen'] = $visible[$field] && $currency === 'CHF';
+            $visible[$field] = $visible[$field] && $currency !== 'CHF';
+        }
+        return $visible;
+    }
+
+    private function tariffFormItems(array $items, array $visibility, string $currency): array
+    {
+        $result = [];
+        foreach ($items as $item) {
+            $name = $item['name'] ?? '';
+            if (isset($visibility[$name])) {
+                $item['visible'] = $visibility[$name];
+            }
+            if (in_array($name, self::PURCHASE_PRICE_FIELDS, true)) {
+                $rappen = $name . 'Rappen';
+                $result[] = array_replace($item, ['name' => $rappen, 'suffix' => ' Rp./kWh', 'visible' => $visibility[$rappen]]);
+                $item['suffix'] = ' ' . $currency . '/kWh';
+            } elseif (isset($item['items'])) {
+                $item['items'] = $this->tariffFormItems($item['items'], $visibility, $currency);
+            }
+            $result[] = $item;
+        }
+        return $result;
     }
 
     public function GetVisualizationTile(): string
@@ -1882,7 +1916,7 @@ class PVOptimierung extends IPSModule
         $purchasePrices = [];
         $graphPrices = [];
         $purchaseEnabled = $this->ReadPropertyBoolean('PurchasePriceEnabled');
-        $purchaseAdder = $this->ReadPropertyFloat('PurchasePriceAdder');
+        $purchaseAdder = $this->purchasePriceProperty('PurchasePriceAdder');
         foreach ($market['rows'] ?? [] as $row) {
             $converted = $rate !== null
                 ? $row['value'] / 1000 * $rate * $this->ReadPropertyFloat('PriceFactor') / 100 - $this->ReadPropertyFloat('PriceFee')
@@ -1898,7 +1932,7 @@ class PVOptimierung extends IPSModule
                 $purchasePrices[] = ['start' => $row['start'], 'end' => $row['end'], 'price' => round($purchase * 100, 4)];
             }
             if ($row['end'] > $now - 7200 && $row['start'] < $now + 48 * 3600) {
-                $graphPrices[] = ['start' => $row['start'], 'end' => $row['end'], 'value' => $converted, 'spot' => $row['value']];
+                $graphPrices[] = ['start' => $row['start'], 'end' => $row['end'], 'value' => $converted];
             }
         }
 
@@ -2257,15 +2291,22 @@ class PVOptimierung extends IPSModule
         $split = $this->ReadPropertyString('PurchaseTariffInput') === 'split';
         return [
             'split' => $split,
-            'highEnergy' => $this->ReadPropertyFloat($split ? 'FixedPurchasePrice' : 'PurchaseTotalPrice'),
-            'highGrid' => $split ? $this->ReadPropertyFloat('FixedGridPrice') : 0,
-            'lowEnergy' => $this->ReadPropertyFloat($split ? 'OffPeakPurchasePrice' : 'OffPeakTotalPrice'),
-            'lowGrid' => $split ? $this->ReadPropertyFloat('OffPeakGridPrice') : 0,
+            'highEnergy' => $this->purchasePriceProperty($split ? 'FixedPurchasePrice' : 'PurchaseTotalPrice'),
+            'highGrid' => $split ? $this->purchasePriceProperty('FixedGridPrice') : 0,
+            'lowEnergy' => $this->purchasePriceProperty($split ? 'OffPeakPurchasePrice' : 'OffPeakTotalPrice'),
+            'lowGrid' => $split ? $this->purchasePriceProperty('OffPeakGridPrice') : 0,
             'dual' => $this->ReadPropertyBoolean('DualTariff'),
             'start' => trim($this->ReadPropertyString('OffPeakStart')),
             'end' => trim($this->ReadPropertyString('OffPeakEnd')),
             'weekends' => $this->ReadPropertyBoolean('OffPeakWeekends'),
         ];
+    }
+
+    private function purchasePriceProperty(string $field): float
+    {
+        return $this->ReadPropertyString('Currency') === 'CHF'
+            ? $this->ReadPropertyFloat($field . 'Rappen') / 100
+            : $this->ReadPropertyFloat($field);
     }
 
     private function energyOptions(int $now, DateTimeZone $zone): array
@@ -2369,12 +2410,16 @@ class PVOptimierung extends IPSModule
         }
         $from = (new DateTimeImmutable('@' . $window['start']))->setTimezone($zone)->format('d.m. H:i');
         $to = (new DateTimeImmutable('@' . $window['end']))->setTimezone($zone)->format('H:i');
+        $currency = $this->ReadPropertyString('Currency');
+        $factor = $currency === 'CHF' ? 100 : 1;
+        $digits = $currency === 'CHF' ? 2 : 4;
+        $unit = ($currency === 'CHF' ? 'Rp.' : $currency) . '/kWh';
         return [
             'start' => $window['start'],
             'end' => $window['end'],
             'text' => sprintf(
-                '%s bis %s Uhr · Vergütung bis %.4f %s/kWh · berechnete Schwelle %.4f',
-                $from, $to, $window['value'], $this->ReadPropertyString('Currency'), $minimum
+                '%s bis %s Uhr · Vergütung bis %.*f %s · Schwelle %.*f %s',
+                $from, $to, $digits, $window['value'] * $factor, $unit, $digits, $minimum * $factor, $unit
             ),
         ];
     }

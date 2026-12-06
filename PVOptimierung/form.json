@@ -52,6 +52,7 @@
                     "type": "Select",
                     "name": "Currency",
                     "caption": "Vergütungswährung",
+                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff, $Currency);",
                     "options": [
                         {
                             "value": "EUR",
@@ -365,29 +366,28 @@
                     "type": "Select",
                     "name": "PurchaseTariffInput",
                     "caption": "Preisangabe",
-                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);",
+                    "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff, $Currency);",
                     "options": [
                         {"value": "total", "caption": "Gesamtpreis je kWh"},
                         {"value": "split", "caption": "Energie- und Netzpreis getrennt"}
                     ]
                 },
-                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif, Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
-                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif, Währung/kWh)", "digits": 5},
-                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff);"},
-                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif (Währung/kWh)", "minimum": 0, "digits": 5},
-                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif (Währung/kWh)", "digits": 5},
-                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif (Währung/kWh)", "digits": 5},
+                {"type": "NumberSpinner", "name": "PurchaseTotalPrice", "caption": "Gesamtpreis (Einheitstarif oder Hochtarif)", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedPurchasePrice", "caption": "Energie (Einheitstarif oder Hochtarif)", "digits": 5},
+                {"type": "NumberSpinner", "name": "FixedGridPrice", "caption": "Netz und variable Abgaben (Einheitstarif oder Hochtarif)", "digits": 5},
+                {"type": "CheckBox", "name": "DualTariff", "caption": "Optionalen Niedertarif verwenden", "onChange": "PVOPT_UpdateTariffFields($id, $PurchaseTariffInput, $DualTariff, $Currency);"},
+                {"type": "NumberSpinner", "name": "OffPeakTotalPrice", "caption": "Gesamtpreis Niedertarif", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakPurchasePrice", "caption": "Energie Niedertarif", "digits": 5},
+                {"type": "NumberSpinner", "name": "OffPeakGridPrice", "caption": "Netz und variable Abgaben Niedertarif", "digits": 5},
                 {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
                 {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
                 {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
-                {"type": "Label", "caption": "Preise in der eingestellten Währung pro kWh eingeben. 24,82 Rp./kWh sind 0,2482 CHF/kWh."},
                 {
                     "type": "ExpansionPanel",
                     "caption": "Optional · Dynamischer Bezugstarif",
                     "items": [
                         {"type": "CheckBox", "name": "PurchasePriceEnabled", "caption": "Spotbasierten Bezugspreis berechnen"},
-                        {"type": "NumberSpinner", "name": "PurchasePriceAdder", "caption": "Aufschlag für den Bezug (Währung/kWh)", "digits": 5},
+                        {"type": "NumberSpinner", "name": "PurchasePriceAdder", "caption": "Aufschlag für den Bezug", "digits": 5},
                         {"type": "Label", "caption": "Der Aufschlag umfasst die zusätzlichen Kosten pro kWh zum Spotpreis. Als Quelle dienen die Marktdaten des gewählten Energie Managers."}
                     ]
                 }
