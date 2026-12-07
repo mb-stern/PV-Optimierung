@@ -16,23 +16,23 @@ final class EnergyManager
     {
         $settings = self::settings($instance, self::MODULE_ID);
         if ($settings === null) {
-            return ['available' => false, 'import' => null, 'export' => null, 'gridSource' => '', 'batteries' => [], 'loads' => [], 'plants' => [], 'market' => 0];
+            return ['available' => false, 'import' => null, 'export' => null, 'gridMeters' => [], 'batteries' => [], 'loads' => [], 'plants' => [], 'market' => 0];
         }
         $import = $export = null;
-        $gridSource = '';
+        $gridMeters = [];
         if (($settings['SourceMode'] ?? '') === 'relative') {
             $sourceId = (int) ($settings['SourceID'] ?? 0);
             $source = self::number($sourceId);
             if ($settings['IndividualDeficitVariable'] ?? false) {
                 $deficitId = (int) ($settings['DeficitID'] ?? 0);
                 $deficit = self::number($deficitId);
-                $gridSource = "$instance:$sourceId:deficit:$deficitId";
+                $gridMeters = $sourceId === $deficitId ? [$sourceId => 0.0] : [$sourceId => 0.001, $deficitId => -0.001];
                 if ($source !== null && $source >= 0 && $deficit !== null && $deficit >= 0) {
                     [$import, $export] = [$deficit, $source];
                 }
             } else {
                 $direction = (int) ($settings['SourceInvert'] ?? 1) === -1 ? -1 : 1;
-                $gridSource = "$instance:$sourceId:relative:$direction";
+                $gridMeters = [$sourceId => $direction / 1000];
                 if ($source !== null) {
                     $balance = $source * $direction;
                     [$import, $export] = [max(0, -$balance), max(0, $balance)];
@@ -92,7 +92,7 @@ final class EnergyManager
             'available' => true,
             'import' => $import,
             'export' => $export,
-            'gridSource' => $gridSource,
+            'gridMeters' => $gridMeters,
             'batteries' => $batteries,
             'loads' => $loads,
             'plants' => self::rows($settings, 'EnergyProductionVariables'),

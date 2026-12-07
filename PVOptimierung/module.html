@@ -127,7 +127,8 @@
     <div class="metrics">
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
         <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
-        <div class="metric"><div>Solarertrag morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
+        <div class="metric"><div>Solarertrag heute</div><output id="todayYield">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
+        <div class="metric"><div>Prognose morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
     </div>
     <div class="dashboard">
       <div class="dashboard-charts">
@@ -159,13 +160,13 @@
         <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle">
             <div class="heading"><h2 id="plantsTitle">Solarleistung · kW</h2><span class="detail">Letzte 6 Stunden</span></div>
             <canvas id="plantHistoryCanvas" role="img" aria-label="Verlauf der gemessenen PV-Leistung in Kilowatt" hidden></canvas>
-            <p id="plantHistoryEmpty" class="empty">Noch keine Messwerte zur Solarleistung.</p>
+            <p id="plantHistoryEmpty" class="empty">Für den Verlauf die PV-Leistungsvariablen im Symcon-Archiv aufzeichnen.</p>
             <ul id="plants" class="plants"></ul>
         </section>
         <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
             <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
             <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
-            <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
+            <p id="batteryHistoryEmpty" class="empty" hidden>Für den Verlauf den Ladezustand im Symcon-Archiv aufzeichnen.</p>
             <div class="chart-notes detail">
                 <p id="batteryHistoryGoal" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
@@ -188,7 +189,7 @@
                 <button id="gridHistory360" type="button" aria-pressed="true">6 Std.</button>
             </div>
             <canvas id="gridHistoryCanvas" role="img" aria-label="Netzverlauf in Kilowatt. Negative Werte zeigen Netzbezug, positive Werte Einspeisung."></canvas>
-            <p id="gridHistoryEmpty" class="empty" hidden>Noch keine Netzmesswerte.</p>
+            <p id="gridHistoryEmpty" class="empty" hidden>Für den Verlauf die Netzleistungsvariablen im Symcon-Archiv aufzeichnen.</p>
             <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
             <details id="manualTest" class="manual-test" hidden>
                 <summary>Manueller Gerätetest</summary>
@@ -345,6 +346,9 @@
         get('compensation').textContent = displayPrice(state.compensation, 5);
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2)
             + (state.hknSurcharge > 0 ? ' · HKN +' + displayPrice(state.hknSurcharge, 5) : '');
+        get('todayYield').textContent = display(state.todayYield, 'kWh', 1);
+        get('todayYieldDetail').textContent = Number.isFinite(state.todayYield)
+            ? 'Aus Messwerten seit Mitternacht' : 'Archivdaten seit Mitternacht fehlen';
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';
@@ -582,7 +586,7 @@
         get('forecastHourView').setAttribute('aria-pressed', String(showForecastHours));
         get('forecastHourlyRanges').hidden = !showForecastHours || !forecast?.hours?.some(row => Number.isFinite(row.value));
         get('dailyCanvas').setAttribute('aria-label', showForecastHours
-            ? 'Stündliche Solarleistung. Mit den Pfeiltasten zwischen Stunden wechseln.'
+            ? 'Solarertrag je Stunde in Kilowattstunden. Mit den Pfeiltasten zwischen Stunden wechseln.'
             : 'Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln.');
         forecastHourButtons.forEach((id, index) => get(id).setAttribute('aria-pressed', String(index === forecastHourDay + 1)));
     }
@@ -604,7 +608,7 @@
             return;
         }
         const {canvas, ctx, left, right} = daily;
-        const unit = hourly ? 'kW' : 'kWh';
+        const unit = 'kWh';
         const ticks = intervals.map(row => hourly ? row.start : (row.start + row.end) / 2);
         const stride = Math.max(hourly ? 2 : 1, Math.ceil((hourly ? 67 : 40) * ticks.length / Math.max(1, right - left)));
         const tickLabel = hourly ? time => hour(time) === '00:00' ? date(time) + ' ' + hour(time) : hour(time) : date;
@@ -677,9 +681,12 @@
         }
         if (state.integration) {
             const gridFrom = now - gridMinutes * 60;
-            const points = (state.integration.samples || []).filter(point => point.time >= gridFrom && point.time < now);
+            const points = (state.integration.samples || []).filter(point => point.time >= gridFrom && point.time <= now);
             const net = netGridPower(state.integration);
-            if (net !== null) points.push({time: now, value: net / 1000});
+            if (points.length > 0 && net !== null) {
+                if (points[points.length - 1].time === now) points.pop();
+                points.push({time: now, value: net / 1000});
+            }
             get('gridHistoryDirection').hidden = points.length === 0;
             const grid = view('gridHistory', points.length > 0);
             if (grid) {

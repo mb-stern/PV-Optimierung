@@ -8,11 +8,9 @@ use DateTimeImmutable;
 
 final class ForecastVerification
 {
-    private const ARCHIVE = '{43192F0B-135B-4CE7-A0A7-1475603F3060}';
-
     public static function compare(array $state, array $meters, string $key, DateTimeImmutable $today): array
     {
-        $archive = IPS_GetInstanceListByModuleID(self::ARCHIVE)[0] ?? 0;
+        $archive = ArchiveHistory::instance();
         if ($archive <= 0 || $meters === []) {
             return ['message' => 'Für den Vergleich braucht es ein Symcon-Archiv und mindestens eine PV-Leistungsvariable.', 'factor' => null];
         }

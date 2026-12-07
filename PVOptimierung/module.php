@@ -9,9 +9,11 @@ require_once __DIR__ . '/EnergyPlan.php';
 require_once __DIR__ . '/BatteryControl.php';
 require_once __DIR__ . '/GoodWeBattery.php';
 require_once __DIR__ . '/PurchaseTariff.php';
+require_once __DIR__ . '/ArchiveHistory.php';
 require_once __DIR__ . '/ForecastVerification.php';
 require_once __DIR__ . '/ForecastSources.php';
 
+use PVOptimization\ArchiveHistory;
 use PVOptimization\BatteryControl;
 use PVOptimization\EnergyManager;
 use PVOptimization\EnergyPlan;
@@ -124,6 +126,7 @@ class PVOptimierung extends IPSModule
     public function ApplyChanges(): void
     {
         parent::ApplyChanges();
+        $this->SetBuffer('ArchiveCharts', '');
         $this->removeObsoleteForecastVariables();
         $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1);
         $this->SetTimerInterval('Update', self::UPDATE_INTERVAL);
@@ -1961,7 +1964,8 @@ class PVOptimierung extends IPSModule
         $tomorrow = $mixedForecast[1]['value'];
         $forecastLabel = $forecast['label'];
         $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
-        $calibrationKey = $this->forecastCalibrationKey($this->forecastMeters($plants), $today->getTimezone(), $state);
+        $meters = $this->forecastMeters($plants);
+        $calibrationKey = $this->forecastCalibrationKey($meters, $today->getTimezone(), $state);
         if ($tomorrow !== null) {
             $date = $today->modify('+1 day')->format('Y-m-d');
             $state['forecastJournal'][$date] = ['key' => $calibrationKey, 'value' => $tomorrow];
@@ -1973,7 +1977,7 @@ class PVOptimierung extends IPSModule
             $tomorrow = $mixedForecast[1]['value'];
             $forecastLabel .= ' · korrigiert';
         }
-        $power = $this->measure($state, $plants, $now);
+        $power = $this->measure($plants);
         $manual = $this->manualControls($now);
         $manualPV = $manual['pv'] ?? null;
         $manualBattery = $manual['battery'] ?? null;
@@ -1984,8 +1988,26 @@ class PVOptimierung extends IPSModule
             $energy['battery']['binding'] = $energy['battery']['nativeBinding'];
             $energy['battery']['ready'] = BatteryControl::available($energy['battery']['binding']);
         }
-        $batteryHistory = $this->batteryHistory($state, $energy['battery'], $now);
-        $gridSamples = $this->gridHistory($state, $energy, $now);
+        $battery = $energy['battery'];
+        $levelVariable = $battery['levelVariable'] ?? 0;
+        $pvIds = $plants === [] ? array_keys($meters) : array_column($plants, 'power');
+        $archiveCache = json_decode($this->GetBuffer('ArchiveCharts'), true) ?? [];
+        $archive = $archiveCache['history'] ?? [];
+        $series = ArchiveHistory::read([...$pvIds, ...array_keys($energy['gridMeters']), $levelVariable], $now, $archive);
+        $production = $archiveCache['production'] ?? [];
+        $todayYield = ArchiveHistory::dailyEnergy($meters, $today->setTime(0, 0)->getTimestamp(), $now, $archive['archive'], $production);
+        $newCache = ['history' => $archive, 'production' => $production];
+        if ($newCache !== $archiveCache) {
+            $this->SetBuffer('ArchiveCharts', json_encode($newCache, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+        }
+        unset($state['samples'], $state['plantSamples'], $state['measurement'], $state['batteryHistory'], $state['gridHistory']);
+        $batterySeries = array_filter($series[$levelVariable] ?? [], static fn(float $value): bool => $value >= 0 && $value <= 100);
+        $batteryHistory = $levelVariable > 0 ? [
+            'level' => $battery['soc'],
+            'power' => $battery['power'],
+            'samples' => ArchiveHistory::points([$levelVariable => 1.0], [$levelVariable => $batterySeries], $battery['soc'], $now),
+        ] : null;
+        $gridSamples = ArchiveHistory::points($energy['gridMeters'], $series);
         $batteryIssue = $this->batteryArbitrageIssue($energy);
         $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
@@ -2027,7 +2049,7 @@ class PVOptimierung extends IPSModule
             $plantReadings[] = [
                 'name' => $plant['name'],
                 'power' => $plant['reading'],
-                'samples' => array_values($state['plantSamples'][$plant['measurementKey']] ?? []),
+                'samples' => ArchiveHistory::points([$plant['power'] => $plant['unit'] === 'w' ? 0.001 : 1.0], $series, $plant['reading'], $now),
                 'mode' => $plant['mode'],
                 'status' => $plantStatuses[$index] ?? ($plant['mode'] === 'monitor' ? 'Nur Anzeige' : 'Automatik aus'),
             ];
@@ -2090,7 +2112,13 @@ class PVOptimierung extends IPSModule
             ],
             'priceThreshold' => $priceThreshold,
             'projectedStorageProfit' => $projectedProfit,
-            'actual' => array_values($state['samples'] ?? []),
+            'actual' => $plants === [] ? ArchiveHistory::points(
+                array_map(static fn(string $unit): float => $unit === 'w' ? 0.001 : 1.0, $meters),
+                $series,
+                $power,
+                $now
+            ) : [],
+            'todayYield' => $todayYield,
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
@@ -2807,96 +2835,33 @@ class PVOptimierung extends IPSModule
         return $parent > 0 && IPS_InstanceExists($parent) && IPS_GetInstance($parent)['ModuleInfo']['ModuleID'] === EnergyManager::MODULE_ID;
     }
 
-    private function measure(array &$state, array &$plants, int $now): ?float
+    private function measure(array &$plants): ?float
     {
-        $slot = intdiv($now, 300) * 300;
         if ($plants === []) {
             $id = $this->ReadPropertyInteger('PowerVariable');
             $unit = $this->ReadPropertyString('PowerUnit');
-            $key = $id . ':' . $unit;
             $valid = $id > 0 && IPS_VariableExists($id) && IPS_GetParent($id) !== $this->InstanceID;
-            $power = $valid ? PlantBindings::power(['power' => $id, 'unit' => $unit]) : null;
-            unset($state['plantSamples']);
-        } else {
-            $readings = [];
-            $units = [];
-            $complete = true;
-            foreach ($plants as &$plant) {
-                $id = $plant['power'];
-                $unit = $plant['unit'];
-                $powerKey = $id . ':' . $unit;
-                $plant['measurementKey'] = $powerKey;
-                if (!array_key_exists($powerKey, $readings)) {
-                    $readings[$powerKey] = PlantBindings::power($plant);
-                }
-                $plant['reading'] = $readings[$powerKey];
-                if ($plant['reading'] === null || (isset($units[$id]) && $units[$id] !== $unit)) {
-                    $complete = false;
-                }
-                $units[$id] = $unit;
+            return $valid ? PlantBindings::power(['power' => $id, 'unit' => $unit]) : null;
+        }
+
+        $readings = [];
+        $units = [];
+        $complete = true;
+        foreach ($plants as &$plant) {
+            $id = $plant['power'];
+            $unit = $plant['unit'];
+            $powerKey = $id . ':' . $unit;
+            if (!array_key_exists($powerKey, $readings)) {
+                $readings[$powerKey] = PlantBindings::power($plant);
             }
-            unset($plant);
-            $sources = array_keys($readings);
-            sort($sources, SORT_STRING);
-            $key = implode(',', $sources);
-            $power = $complete ? array_sum($readings) : null;
-            $samplesBySource = [];
-            foreach ($readings as $source => $reading) {
-                $samplesBySource[$source] = $this->recordSample(
-                    $state['plantSamples'][$source] ?? [],
-                    $reading,
-                    $slot,
-                    $now - 6 * 3600
-                );
+            $plant['reading'] = $readings[$powerKey];
+            if ($plant['reading'] === null || (isset($units[$id]) && $units[$id] !== $unit)) {
+                $complete = false;
             }
-            $state['plantSamples'] = $samplesBySource;
+            $units[$id] = $unit;
         }
-        if (($state['measurement'] ?? null) !== $key) {
-            $state['measurement'] = $key;
-            $state['samples'] = [];
-        }
-        $state['samples'] = $this->recordSample($state['samples'], $power, $slot, $now - 18 * 3600);
-        return $power;
-    }
-
-    private function batteryHistory(array &$state, ?array $battery, int $now): ?array
-    {
-        if ($battery === null || $battery['levelVariable'] <= 0) {
-            return null;
-        }
-        $source = $battery['levelVariable'];
-        if (($state['batteryHistory']['source'] ?? null) !== $source) {
-            $state['batteryHistory'] = ['source' => $source, 'samples' => []];
-        }
-        $slot = intdiv($now, 300) * 300;
-        $samples = $this->recordSample($state['batteryHistory']['samples'], $battery['soc'], $slot, $now - 6 * 3600);
-        $state['batteryHistory']['samples'] = $samples;
-        return ['level' => $battery['soc'], 'power' => $battery['power'], 'samples' => array_values($samples)];
-    }
-
-    private function gridHistory(array &$state, array $energy, int $now): array
-    {
-        $source = $energy['gridSource'];
-        if ($source === '') {
-            return [];
-        }
-        if (($state['gridHistory']['source'] ?? null) !== $source) {
-            $state['gridHistory'] = ['source' => $source, 'samples' => []];
-        }
-        $slot = intdiv($now, 300) * 300;
-        $net = $energy['import'] === null || $energy['export'] === null ? null : ($energy['export'] - $energy['import']) / 1000;
-        $samples = $this->recordSample($state['gridHistory']['samples'], $net, $slot, $now - 6 * 3600);
-        $state['gridHistory']['samples'] = $samples;
-        return array_values($samples);
-    }
-
-    private function recordSample(array $samples, ?float $value, int $slot, int $cutoff): array
-    {
-        $samples = array_filter($samples, static fn(array $row): bool => $row['time'] > $cutoff);
-        if ($value !== null && !isset($samples[$slot])) {
-            $samples[$slot] = ['time' => $slot, 'value' => $value];
-        }
-        return $samples;
+        unset($plant);
+        return $complete ? array_sum($readings) : null;
     }
 
     private function recommendation(?float $compensation): ?bool
