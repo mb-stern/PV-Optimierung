@@ -276,7 +276,12 @@
                     {"name": "BatteryChargeMode", "visible": false, "add": 0, "save": true},
                     {"name": "BatteryDischargeMode", "visible": false, "add": 0, "save": true},
                     {"name": "BatteryChargeLimitVariable", "visible": false, "add": 0, "save": true},
-                    {"name": "BatteryDischargeLimitVariable", "visible": false, "add": 0, "save": true}
+                    {"name": "BatteryDischargeLimitVariable", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryChargeRatedPower", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryDischargeRatedPower", "visible": false, "add": 0, "save": true},
+                    {"name": "BatteryReserve", "caption": "Mindestladestand (%)", "width": "145px", "add": 20, "save": true},
+                    {"name": "BatteryTarget", "caption": "Höchstladestand (%)", "width": "145px", "add": 90, "save": true},
+                    {"name": "BatteryPreserveForPeak", "visible": false, "add": false, "save": true}
                 ],
                 "form": [
                     {
@@ -296,6 +301,9 @@
                         ]
                     },
                     {"type": "Label", "name": "GoodWeBatteryInfo", "caption": "GoodWe erkannt", "visible": false},
+                    {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Mindestladestand beim Entladen", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
+                    {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Höchstladestand beim Vorladen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
+                    {"type": "CheckBox", "name": "BatteryPreserveForPeak", "caption": "Optional · Batterieladung für ein Hochpreisfenster aufsparen", "visible": false},
                     {"type": "SelectVariable", "name": "BatteryPowerAction", "caption": "Aktionsvariable für Leistung in Watt", "validVariableTypes": [1, 2]},
                     {
                         "type": "ExpansionPanel", "name": "BatteryPolaritySettings", "caption": "Optional · Vorzeichen des Stellwerts ändern",
@@ -314,10 +322,12 @@
                         ]
                     },
                     {
-                        "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Optional · Leistungsgrenzen aus dem Gerät",
+                        "type": "ExpansionPanel", "name": "BatteryLimitSettings", "caption": "Leistungsgrenzen des Speichers",
                         "items": [
                             {"type": "SelectVariable", "name": "BatteryChargeLimitVariable", "caption": "Variable für maximal verfügbare Ladeleistung in Watt", "validVariableTypes": [1, 2]},
-                            {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]}
+                            {"type": "SelectVariable", "name": "BatteryDischargeLimitVariable", "caption": "Variable für maximal verfügbare Entladeleistung in Watt", "validVariableTypes": [1, 2]},
+                            {"type": "NumberSpinner", "name": "BatteryChargeRatedPower", "caption": "Maximale Ladeleistung ohne Variable", "minimum": 0, "digits": 0, "suffix": " W"},
+                            {"type": "NumberSpinner", "name": "BatteryDischargeRatedPower", "caption": "Maximale Entladeleistung ohne Variable", "minimum": 0, "digits": 0, "suffix": " W"}
                         ]
                     }
                 ],
@@ -336,14 +346,8 @@
                 "name": "BatterySettings",
                 "caption": "Optional · Vorladen für hohe Einspeisevergütung anpassen",
                 "items": [
-                    {"type": "CheckBox", "name": "BatteryPreserveForPeak", "caption": "GoodWe-Speicher für ein Hochpreisfenster reservieren"},
                     {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Basisvergütung für Batterie-Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
-                    {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                    {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
-                    {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
-                    {"type": "NumberSpinner", "name": "BatteryReserve", "caption": "Speicherreserve für den Eigenverbrauch", "minimum": 0, "maximum": 100, "digits": 1, "suffix": " %"},
-                    {"type": "NumberSpinner", "name": "BatteryTarget", "caption": "Ladeziel vor einem Hochpreisfenster", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
-                    {"type": "NumberSpinner", "name": "BatteryLookahead", "caption": "Preisvorschau für die Planung", "minimum": 1, "maximum": 48, "digits": 0, "suffix": " h"}
+                    {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"}
                 ]
             },
             {

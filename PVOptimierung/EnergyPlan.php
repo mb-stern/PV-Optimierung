@@ -6,6 +6,8 @@ namespace PVOptimization;
 
 final class EnergyPlan
 {
+    private const POWER_GUARD_SECONDS = 30;
+
     /**
      * Positive watts charge the battery; negative watts discharge it.
      */
@@ -25,7 +27,7 @@ final class EnergyPlan
         if (!$battery['ready']) {
             return [0, 'Schaltbare Speicher-Stellvariablen fehlen'];
         }
-        if ($options['cost'] === null || $options['cost'] <= 0 || $options['efficiency'] <= 0 || $options['target'] <= $options['reserve']) {
+        if ($options['cost'] === null || $options['efficiency'] <= 0 || $options['target'] <= $options['reserve']) {
             return [0, 'Bezugspreis, Wirkungsgrad, Ziel und Speicherreserve prüfen'];
         }
         if ($sellPrice === null) {
@@ -37,41 +39,41 @@ final class EnergyPlan
         $recent = $options['recentCharge'] ?? null;
         $recentFloor = max($options['reserve'], $recent['startSoc'] ?? 100);
         $recentPrice = $recent === null ? INF : (self::minimumSalePrice($recent['price'], $options) ?? INF);
+        if (($options['buySlots'] ?? null) !== null && $recent !== null) {
+            $dischargeSale = max($dischargeSale, $recentPrice);
+        }
         $useRecent = $recent !== null && $sellPrice >= $recentPrice && min($battery['soc'], $recent['chargedUpTo']) > $recentFloor;
         if (($sellPrice >= $dischargeSale && $battery['soc'] > $options['reserve']) || $useRecent) {
-            $watts = self::roundPower(min($options['maxDischarge'], $battery['dischargeMax']));
+            $remainingSoC = $battery['soc'] - $options['reserve'];
             if ($sellPrice < $dischargeSale) {
-                $energyRemaining = (min($battery['soc'], $recent['chargedUpTo']) - $recentFloor) / 100 * $battery['capacity'] * 1000;
-                $watts = min($watts, self::roundPower($energyRemaining * 3600 / 30));
+                $remainingSoC = min($battery['soc'], $recent['chargedUpTo']) - $recentFloor;
             }
+            $watts = self::wholeWatts(min($battery['dischargeMax'], self::powerBeforeBoundary($remainingSoC, $battery['capacity']) * $options['efficiency']));
             return [-$watts, $watts > 0 ? 'Hohe Einspeisevergütung · Entladen' : 'Batterie meldet keine verfügbare Entladeleistung'];
         }
         if ($sellPrice >= $minimumSale) {
             return [0, 'Hochpreisfenster läuft · Speicherreserve erreicht'];
         }
 
-        $peak = null;
-        $highPrice = self::highPriceThreshold($options['cost'], $options['highPriceDifference']) - $options['hkn'];
-        $highPriceSeen = $sellPrice >= $highPrice;
-        foreach ($prices as $slot) {
-            if ($slot['value'] === null || $slot['start'] <= $now || $slot['start'] > $now + $options['lookahead'] * 3600) {
-                continue;
+        $window = $options['batteryWindow'] ?? self::saleWindow($prices, $options, $now);
+        if ($window === null) {
+            $highPrice = self::highPriceThreshold($options['cost'], $options['highPriceDifference']) - $options['hkn'];
+            $highPriceSeen = $sellPrice >= $highPrice;
+            foreach ($prices as $slot) {
+                $highPriceSeen = $highPriceSeen || ($slot['value'] !== null && $slot['start'] > $now && $slot['value'] >= $highPrice);
             }
-            if ($slot['value'] >= $minimumSale) {
-                $peak = $slot['start'];
-                break;
-            }
-            $highPriceSeen = $highPriceSeen || $slot['value'] >= $highPrice;
-        }
-        if ($peak === null) {
             return [0, $highPriceSeen ? 'Bereit · Hochpreis erkannt, Vorladen braucht eine höhere Basisvergütung'
                 : 'Bereit · Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
         }
         if ($battery['soc'] >= $options['target']) {
             return [0, 'Ladeziel erreicht · Hochpreisfenster steht bevor', true];
         }
+        $remainingSoC = $options['target'] - $battery['soc'] - ($options['solarBeforeWindow'] ?? 0.0) / $battery['capacity'] * 100;
+        if ($remainingSoC <= 0.000001) {
+            return [0, 'Solarüberschuss vor dem Hochpreisfenster reicht voraussichtlich zum Laden', true];
+        }
 
-        $maximum = min($options['maxCharge'], $battery['chargeMax']);
+        $maximum = $battery['chargeMax'];
         if ($maximum <= 0) {
             return [0, 'Batterie meldet keine verfügbare Ladeleistung', true];
         }
@@ -84,21 +86,27 @@ final class EnergyPlan
             $baseImport = ($data['import'] > 0 ? $data['import'] : -$data['export']) - $currentCharge;
             $available = min($available, $options['importLimit'] - $options['headroom'] - $baseImport);
         }
-        $secondsToCharge = $battery['capacity'] * 1000 * ($options['target'] - $battery['soc']) / 100
-            / (max(100, $available) * $options['efficiency']) * 3600;
-        if ($options['nextCheaper'] !== null && $options['nextCheaper'] + $secondsToCharge + 15 * 60 < $peak) {
+        if ($available <= 0) {
+            return [0, 'Netzbezugsgrenze lässt keine Ladeleistung frei'];
+        }
+        $secondsToCharge = $battery['capacity'] * $remainingSoC / 100 * 3_600_000
+            / ($available * $options['efficiency']);
+        if (($options['buySlots'] ?? null) !== null) {
+            $plan = self::chargeSlots($options, $window, $now, $secondsToCharge);
+            if (!$plan['chargeNow']) {
+                return [0, 'Hochpreisfenster steht bevor · günstigere Ladezeiten eingeplant', true];
+            }
+        } elseif (($options['nextCheaper'] ?? null) !== null && $options['nextCheaper'] + $secondsToCharge <= $window['start']) {
             return [0, 'Niedertarif vor dem Hochpreisfenster abwarten', true];
         }
-        if ($peak - $now > $secondsToCharge + 15 * 60) {
-            return [0, 'Hochpreisfenster steht bevor · Vorladen beginnt später', true];
-        }
-        $watts = self::roundPower($available);
-        return [$watts, $watts > 0 ? 'Vor einem Hochpreisfenster laden' : 'Netzbezugsgrenze lässt keine Ladeleistung frei'];
+        $watts = self::wholeWatts(min($available, self::powerBeforeBoundary($remainingSoC, $battery['capacity'])));
+        $reason = ($options['buySlots'] ?? null) === null ? 'Vor einem Hochpreisfenster laden' : 'Günstiges Bezugsintervall vor dem Hochpreisfenster nutzen';
+        return [$watts, $watts > 0 ? $reason : 'Für das verbleibende Ladeziel ist keine Ladeleistung frei'];
     }
 
     public static function highPriceThreshold(?float $buyPrice, float $difference): ?float
     {
-        return $buyPrice !== null && $buyPrice > 0 ? $buyPrice + $difference : null;
+        return $buyPrice !== null && is_finite($buyPrice) ? $buyPrice + $difference : null;
     }
 
     public static function minimumSalePrice(?float $buyPrice, array $options): ?float
@@ -110,6 +118,82 @@ final class EnergyPlan
         return max($options['minimumSale'], $buyPrice / $options['efficiency'], $highPrice - $options['hkn']);
     }
 
+    public static function saleWindow(array $prices, array $options, int $now): ?array
+    {
+        $buySlots = $options['buySlots'] ?? null;
+        $buyPrice = $options['cost'];
+        $minimum = self::minimumSalePrice($buyPrice, $options);
+        $cheapest = null;
+        $buyIndex = 0;
+        $window = null;
+        foreach ($prices as $slot) {
+            if ($slot['start'] <= $now) {
+                continue;
+            }
+            if ($window === null && $buySlots !== null) {
+                while (isset($buySlots[$buyIndex]) && $buySlots[$buyIndex]['start'] < $slot['start']) {
+                    $buy = $buySlots[$buyIndex++];
+                    if ($buy['end'] > $now) {
+                        $cheapest = min($cheapest ?? $buy['value'], $buy['value']);
+                    }
+                }
+                $minimum = self::minimumSalePrice($cheapest, $options);
+            }
+            if ($minimum === null || $slot['value'] === null || $slot['value'] < $minimum
+                || ($window !== null && $slot['start'] !== $window['end'])) {
+                if ($window !== null) {
+                    break;
+                }
+                continue;
+            }
+            $window = $window === null ? $slot : [
+                'start' => $window['start'], 'end' => $slot['end'], 'value' => max($window['value'], $slot['value']),
+            ];
+        }
+        return $window;
+    }
+
+    private static function chargeSlots(array $options, array $window, int $now, float $secondsNeeded): array
+    {
+        $eligible = [];
+        foreach ($options['buySlots'] as $slot) {
+            $start = max($now, $slot['start']);
+            $end = min($window['start'], $slot['end']);
+            if ($end > $start && self::minimumSalePrice($slot['value'], $options) <= $window['value']) {
+                $eligible[] = ['start' => $start, 'end' => $end, 'value' => $slot['value']];
+            }
+        }
+        usort($eligible, static fn(array $a, array $b): int => $a['value'] <=> $b['value'] ?: $a['start'] <=> $b['start']);
+        $seconds = $cost = 0.0;
+        $chargeNow = false;
+        foreach ($eligible as $slot) {
+            $duration = min($secondsNeeded - $seconds, $slot['end'] - $slot['start']);
+            if ($duration <= 0) {
+                break;
+            }
+            $seconds += $duration;
+            $cost += $duration * $slot['value'];
+            $chargeNow = $chargeNow || $slot['start'] === $now;
+        }
+        return ['chargeNow' => $chargeNow, 'seconds' => $seconds, 'cost' => $seconds > 0 ? $cost / $seconds : null];
+    }
+
+    public static function solarBeforeWindow(array $hourly, int $now, int $windowStart, float $loadKW, float $batteryWatts, float $efficiency): float
+    {
+        $stored = 0.0;
+        foreach ($hourly as $hour) {
+            $duration = $hour['end'] - $hour['start'];
+            $overlap = min($windowStart, $hour['end']) - max($now, $hour['start']);
+            if ($duration <= 0 || $overlap <= 0 || $hour['value'] === null) {
+                continue;
+            }
+            $solarKW = $hour['value'] * 3600 / $duration;
+            $surplusKW = max(0.0, min($batteryWatts / 1000, $solarKW - $loadKW));
+            $stored += $surplusKW * $overlap / 3600 * $efficiency;
+        }
+        return $stored;
+    }
+
     public static function projectedStorageProfit(array $data, array $prices, array $options, ?array $window, int $now): ?float
     {
         $battery = $data['battery'];
@@ -117,26 +201,36 @@ final class EnergyPlan
         $efficiency = $options['efficiency'];
         if ($battery === null || $battery['direct'] || $battery['soc'] === null || !is_finite($battery['capacity'])
             || $battery['capacity'] <= 0 || $battery['chargeMax'] === null || $battery['dischargeMax'] === null
-            || $cost === null || !is_finite($cost) || $cost <= 0 || $efficiency <= 0 || $options['target'] <= $options['reserve']) {
+            || $cost === null || !is_finite($cost) || $efficiency <= 0 || $options['target'] <= $options['reserve']) {
             return null;
         }
         if ($window === null) {
             return 0.0;
         }
-        $chargePower = min($options['maxCharge'], $battery['chargeMax']);
+        $chargePower = $battery['chargeMax'];
         if ($options['importLimit'] !== null) {
             if ($data['import'] === null) {
                 return null;
             }
             $chargePower = min($chargePower, $options['importLimit'] - $options['headroom'] - $data['import']);
         }
-        $chargePower = self::roundPower($chargePower);
-        $dischargePower = self::roundPower(min($options['maxDischarge'], $battery['dischargeMax']));
+        $chargePower = self::wholeWatts($chargePower);
+        $dischargePower = self::wholeWatts($battery['dischargeMax']);
         $capacity = $battery['capacity'];
         $stored = $capacity * $battery['soc'] / 100;
         $reserve = $capacity * $options['reserve'] / 100;
         $target = $capacity * $options['target'] / 100;
-        $charge = min(max(0, $target - $stored), $chargePower * ($window['start'] - $now) / 3600000 * $efficiency);
+        $needed = max(0.0, $target - $stored);
+        $solar = min($needed, $options['solarBeforeWindow'] ?? 0.0);
+        $needed -= $solar;
+        $stored += $solar;
+        $seconds = max(0, $window['start'] - $now);
+        if (($options['buySlots'] ?? null) !== null && $chargePower > 0) {
+            $plan = self::chargeSlots($options, $window, $now, $needed * 3_600_000 / ($chargePower * $efficiency));
+            $seconds = $plan['seconds'];
+            $cost = $plan['cost'] ?? $cost;
+        }
+        $charge = min($needed, $chargePower * $seconds / 3_600_000 * $efficiency);
         $existing = max(0, $stored - $reserve);
         $additional = max(0, $stored + $charge - $reserve) - $existing;
         $profit = 0.0;
@@ -172,8 +266,7 @@ final class EnergyPlan
         if ($requested > 0 && $battery['soc'] >= 100) {
             return [0, 'Manueller Speichertest · Speicher voll'];
         }
-        $maximum = $requested > 0 ? min($options['maxCharge'], $battery['chargeMax'] ?? 0)
-            : min($options['maxDischarge'], $battery['dischargeMax'] ?? 0);
+        $maximum = $requested > 0 ? ($battery['chargeMax'] ?? 0) : ($battery['dischargeMax'] ?? 0);
         if ($requested > 0 && $options['importLimit'] !== null) {
             if ($data['import'] === null || $data['export'] === null || $battery['power'] === null) {
                 return [0, 'Manueller Speichertest · Netzmessung für die Bezugsgrenze fehlt'];
@@ -181,7 +274,7 @@ final class EnergyPlan
             $baseImport = $data['import'] - $data['export'] - ($owned ? max(0, $battery['power']) : 0);
             $maximum = min($maximum, $options['importLimit'] - $options['headroom'] - $baseImport);
         }
-        $watts = (int) floor(max(0, min(abs($requested), $maximum)));
+        $watts = self::wholeWatts(min(abs($requested), $maximum));
         if ($watts === 0) {
             return [0, 'Manueller Speichertest · Batterie- oder Bezugsgrenze gibt keine Leistung frei'];
         }
@@ -234,8 +327,14 @@ final class EnergyPlan
         return [];
     }
 
-    private static function roundPower(float $power): int
+    private static function powerBeforeBoundary(float $remainingSoC, float $capacity): float
     {
-        return (int) (floor(max(0, $power) / 100) * 100);
+        // Leave enough room for the command to run until the next measurement reaches the controller.
+        return $remainingSoC / 100 * $capacity * 3_600_000 / self::POWER_GUARD_SECONDS;
+    }
+
+    private static function wholeWatts(float $power): int
+    {
+        return (int) floor(max(0, $power));
     }
 }

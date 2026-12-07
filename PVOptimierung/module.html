@@ -621,6 +621,7 @@
         if (event.window) add('Hochpreisfenster', intervalLabel(event.window) + ' · Basisvergütung bis ' + journalPrice(event.window.value, event.currency));
         if (Number.isFinite(event.price)) add(event.basePrice ? 'Basisvergütung beim Stellbefehl' : 'Einspeisevergütung beim Stellbefehl', journalPrice(event.price, event.currency));
         if (Number.isFinite(event.purchase)) add('Bezugstarif', journalPrice(event.purchase, event.currency));
+        if (event.solarBeforeWindow > 0) add('PV-Ladung vor dem Hochpreisfenster geschätzt', display(event.solarBeforeWindow, 'kWh', 1));
         if (Number.isFinite(event.export)) add('Netzeinspeisung beim Stellbefehl', display(event.export, 'W', 0));
         if (Number.isFinite(event.import)) add('Netzbezug beim Stellbefehl', display(event.import, 'W', 0));
         if (Number.isFinite(event.importLimit)) add('Bezugsgrenze', display(event.importLimit, 'W', 0));
