@@ -200,7 +200,8 @@
             <div class="chart-notes detail">
                 <p id="batteryHistoryGoal" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
-                <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
+                <p id="storageProfitItem" hidden>Möglicher Mehrerlös über die Preisvorschau · <output id="storageProfit">—</output></p>
+                <p id="storageProjectionDetail" hidden></p>
             </div>
         </section>
         <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
@@ -320,6 +321,21 @@
         }
         get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
         get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
+        const storageProjection = state.storageProjection;
+        const projectionDetail = get('storageProjectionDetail');
+        projectionDetail.hidden = !storageProjection;
+        if (storageProjection) {
+            const parts = [display(storageProjection.capacity, 'kWh', 1) + ' nutzbar'];
+            if (storageProjection.feedIn > 0) {
+                if (storageProjection.solarCharge > 0) parts.push('Solarladung ' + display(storageProjection.solarCharge, 'kWh', 2));
+                if (storageProjection.gridCharge > 0) parts.push('Netzladung ' + display(storageProjection.gridCharge, 'kWh', 2));
+                parts.push('zusätzliche Einspeisung ' + display(storageProjection.feedIn, 'kWh', 2));
+            }
+            if (Number.isFinite(storageProjection.until)) {
+                parts.push('bis ' + date(storageProjection.until) + ' ' + hour(storageProjection.until));
+            }
+            projectionDetail.textContent = parts.join(' · ');
+        }
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
         const batteryPower = batteryHistory?.power;

@@ -2119,12 +2119,15 @@ class PVOptimierung extends IPSModule
         $peakHint = $this->peakHint($graphPrices, $priceThreshold, $today->getTimezone(), $now);
         $batteryWindow = EnergyPlan::saleWindow($batteryPrices, $energyOptions, $now);
         $energyOptions['batteryWindow'] = $batteryWindow;
-        if ($batteryWindow !== null && $power !== null && $battery !== null && $battery['chargeMax'] !== null
+        $loadKW = null;
+        if ($power !== null && $battery !== null && $battery['chargeMax'] !== null
             && $energy['import'] !== null && $energy['export'] !== null && $battery['power'] !== null) {
             $loadKW = max(0, $power + ($energy['import'] - $energy['export'] - $battery['power']) / 1000);
-            $energyOptions['solarBeforeWindow'] = EnergyPlan::solarBeforeWindow(
-                $hourlyForecast, $now, $batteryWindow['start'], $loadKW, $battery['chargeMax'], $energyOptions['efficiency']
-            );
+            if ($batteryWindow !== null) {
+                $energyOptions['solarBeforeWindow'] = EnergyPlan::solarBeforeWindow(
+                    $hourlyForecast, $now, $batteryWindow['start'], $loadKW, $battery['chargeMax'], $energyOptions['efficiency']
+                );
+            }
         }
         $integration = $this->coordinateEnergy(
             $state, $energy, $batteryPrices, $batteryPrice, $compensation, $now, $energyOptions,
@@ -2144,8 +2147,9 @@ class PVOptimierung extends IPSModule
             $batteryHistory['status'] = $integration['batteryStatus'];
             $batteryHistory['goal'] = $windowPlanned ? $energyOptions['target'] : null;
         }
-        $projectedProfit = $batteryReady && $batteryPrices !== []
-            ? EnergyPlan::projectedStorageProfit($energy, $batteryPrices, $energyOptions, $batteryWindow, $now) : null;
+        $storageProjection = $batteryReady && $batteryPrices !== []
+            ? EnergyPlan::storageProjection($energy, $batteryPrices, $energyOptions, $now, $hourlyForecast, $loadKW) : null;
+        $projectedProfit = $storageProjection['profit'] ?? null;
         $this->notifyPeak($state, $peakHint, $now);
         if ($manualPV === null) {
             [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $integration['surplusChanging']);
@@ -2236,6 +2240,7 @@ class PVOptimierung extends IPSModule
             ],
             'priceThreshold' => $priceThreshold,
             'projectedStorageProfit' => $projectedProfit,
+            'storageProjection' => $storageProjection,
             'measuredSolar' => [
                 'today' => [
                     'start' => $midnight->getTimestamp(),

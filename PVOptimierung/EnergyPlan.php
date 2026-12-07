@@ -194,8 +194,9 @@ final class EnergyPlan
         return $stored;
     }
 
-    public static function projectedStorageProfit(array $data, array $prices, array $options, ?array $window, int $now): ?float
-    {
+    public static function storageProjection(
+        array $data, array $prices, array $options, int $now, array $hourly = [], ?float $houseLoadKW = null
+    ): ?array {
         $battery = $data['battery'];
         $cost = $options['cost'];
         $efficiency = $options['efficiency'];
@@ -203,9 +204,6 @@ final class EnergyPlan
             || $battery['capacity'] <= 0 || $battery['chargeMax'] === null || $battery['dischargeMax'] === null
             || $cost === null || !is_finite($cost) || $efficiency <= 0 || $options['target'] <= $options['reserve']) {
             return null;
-        }
-        if ($window === null) {
-            return 0.0;
         }
         $chargePower = $battery['chargeMax'];
         if ($options['importLimit'] !== null) {
@@ -220,38 +218,162 @@ final class EnergyPlan
         $stored = $capacity * $battery['soc'] / 100;
         $reserve = $capacity * $options['reserve'] / 100;
         $target = $capacity * $options['target'] / 100;
-        $needed = max(0.0, $target - $stored);
-        $solar = min($needed, $options['solarBeforeWindow'] ?? 0.0);
-        $needed -= $solar;
-        $stored += $solar;
-        $seconds = max(0, $window['start'] - $now);
-        if (($options['buySlots'] ?? null) !== null && $chargePower > 0) {
-            $plan = self::chargeSlots($options, $window, $now, $needed * 3_600_000 / ($chargePower * $efficiency));
-            $seconds = $plan['seconds'];
-            $cost = $plan['cost'] ?? $cost;
+        $best = ['profit' => 0.0, 'gridCharge' => 0.0, 'solarCharge' => 0.0, 'feedIn' => 0.0];
+        $summary = ['capacity' => $target - $reserve, 'until' => $prices === [] ? null : max(array_column($prices, 'end'))];
+        if ($battery['chargeMax'] <= 0 || $dischargePower <= 0 || $stored >= $target || $summary['until'] === null) {
+            return $best + $summary;
         }
-        $charge = min($needed, $chargePower * $seconds / 3_600_000 * $efficiency);
-        $existing = max(0, $stored - $reserve);
-        $additional = max(0, $stored + $charge - $reserve) - $existing;
-        $profit = 0.0;
-        $sold = 0.0;
-        foreach ($prices as $slot) {
-            if ($slot['start'] < $window['start'] || $slot['start'] >= $window['end'] || $slot['value'] === null) {
+
+        $buySlots = $options['buySlots'] ?? [['start' => $now, 'end' => $summary['until'] ?? $now, 'value' => $cost]];
+        $inputs = self::projectionInputs($prices, $buySlots, $hourly, $houseLoadKW, $now, $summary['until'],
+            $battery['chargeMax'], $chargePower, $options['hkn']);
+        if ($inputs === []) {
+            return $best + $summary;
+        }
+        usort($inputs, static fn(array $a, array $b): int => ($b['solar'] <=> $a['solar'])
+            ?: ($a['value'] <=> $b['value']) ?: ($a['start'] <=> $b['start']));
+        $minimum = self::minimumSalePrice(min(array_column($inputs, 'value')), $options);
+        $sales = array_values(array_filter($prices, static fn(array $slot): bool =>
+            $slot['start'] > $now && $slot['end'] > $slot['start'] && $slot['value'] !== null && $slot['value'] >= $minimum));
+        usort($sales, static fn(array $a, array $b): int => $b['value'] <=> $a['value'] ?: $a['start'] <=> $b['start']);
+
+        // Check when charging could finish, then sell across the best later intervals within one cycle.
+        foreach ($sales as $sale) {
+            $cutoff = $sale['start'];
+            $base = $stored + ($houseLoadKW === null ? ($options['solarBeforeWindow'] ?? 0.0) : 0.0);
+            if ($base >= $target) {
                 continue;
             }
-            $slotEnergy = $dischargePower * ($slot['end'] - $slot['start']) / 3600000;
+            $later = array_filter($sales, static fn(array $laterSale): bool => $laterSale['start'] >= $cutoff);
+            $bestPrice = $later[array_key_first($later)]['value'];
+            $purchase = self::projectionPurchases($inputs, $cutoff, $target - $base, $bestPrice, $options);
+            $candidate = self::projectionSales($later, $purchase, $dischargePower, $base, $reserve, $options);
+            if ($candidate['profit'] > $best['profit']) {
+                $best = $candidate;
+            }
+        }
+        $best['profit'] = round($best['profit'], 2);
+        return $best + $summary;
+    }
+
+    private static function projectionInputs(
+        array $sales, array $buys, array $hourly, ?float $houseLoadKW, int $now, int $until,
+        float $batteryWatts, float $gridWatts, float $hkn
+    ): array {
+        $boundaries = [$now, $until];
+        foreach ([$sales, $buys, $hourly] as $rows) {
+            foreach ($rows as $row) {
+                if ($row['end'] > $now && $row['start'] < $until) {
+                    $boundaries[] = max($now, $row['start']);
+                    $boundaries[] = min($until, $row['end']);
+                }
+            }
+        }
+        $boundaries = array_values(array_unique($boundaries));
+        sort($boundaries, SORT_NUMERIC);
+        $indices = [0, 0, 0];
+        $inputs = [];
+        for ($i = 0, $last = count($boundaries) - 1; $i < $last; $i++) {
+            $start = $boundaries[$i];
+            $end = $boundaries[$i + 1];
+            $sale = self::projectionSlot($sales, $indices[0], $start);
+            $buy = self::projectionSlot($buys, $indices[1], $start);
+            $sun = self::projectionSlot($hourly, $indices[2], $start);
+            $solarWatts = 0.0;
+            if ($houseLoadKW !== null && ($sun['value'] ?? null) !== null && ($sale['value'] ?? null) !== null) {
+                $productionKW = $sun['value'] * 3600 / ($sun['end'] - $sun['start']);
+                $solarWatts = max(0.0, min($batteryWatts, ($productionKW - $houseLoadKW) * 1000));
+                if ($solarWatts > 0) {
+                    // PV surplus could alternatively be exported now, unless the compensation is negative.
+                    $inputs[] = ['start' => $start, 'end' => $end, 'watts' => $solarWatts,
+                        'value' => max(0.0, $sale['value'] + $hkn), 'solar' => true];
+                }
+            }
+            $availableGrid = min($gridWatts, $batteryWatts - $solarWatts);
+            if ($availableGrid > 0 && ($buy['value'] ?? null) !== null) {
+                $inputs[] = ['start' => $start, 'end' => $end, 'watts' => $availableGrid,
+                    'value' => $buy['value'], 'solar' => false];
+            }
+        }
+        return $inputs;
+    }
+
+    private static function projectionSlot(array $rows, int &$index, int $time): ?array
+    {
+        while (isset($rows[$index]) && $rows[$index]['end'] <= $time) {
+            $index++;
+        }
+        return isset($rows[$index]) && $rows[$index]['start'] <= $time ? $rows[$index] : null;
+    }
+
+    private static function projectionPurchases(array $inputs, int $before, float $room, float $bestPrice, array $options): array
+    {
+        $purchases = [];
+        foreach ($inputs as $slot) {
+            $seconds = min($slot['end'], $before) - $slot['start'];
+            if ($seconds <= 0 || self::minimumSalePrice($slot['value'], $options) > $bestPrice) {
+                continue;
+            }
+            $energy = min($room, $slot['watts'] * $seconds / 3_600_000 * $options['efficiency']);
+            if ($energy <= 0) {
+                break;
+            }
+            $purchases[] = ['energy' => $energy, 'price' => $slot['value'], 'solar' => $slot['solar']];
+            $room -= $energy;
+        }
+        usort($purchases, static fn(array $a, array $b): int => $a['price'] <=> $b['price']);
+        return $purchases;
+    }
+
+    private static function projectionSales(
+        array $sales, array $purchases, int $watts, float $stored, float $reserve, array $options
+    ): array {
+        $efficiency = $options['efficiency'];
+        $reserveDeficit = max(0.0, $reserve - $stored);
+        $cost = $sold = $revenue = 0.0;
+        $charged = ['gridCharge' => 0.0, 'solarCharge' => 0.0];
+        $purchaseIndex = 0;
+        foreach ($purchases as $i => &$purchase) {
+            if ($reserveDeficit <= 0) {
+                break;
+            }
+            $energy = min($reserveDeficit, $purchase['energy']);
+            $cost += $energy * $purchase['price'] / $efficiency;
+            $charged[$purchase['solar'] ? 'solarCharge' : 'gridCharge'] += $energy / $efficiency;
+            $reserveDeficit -= $energy;
+            $purchase['energy'] -= $energy;
+            $purchaseIndex = $purchase['energy'] > 0 ? $i : $i + 1;
+        }
+        unset($purchase);
+        $existing = max(0.0, $stored - $reserve);
+        foreach ($sales as $sale) {
+            if (!isset($purchases[$purchaseIndex])) {
+                break;
+            }
+            $slotEnergy = $watts * ($sale['end'] - $sale['start']) / 3_600_000;
             $fromExisting = min($existing, $slotEnergy);
             $existing -= $fromExisting;
-            $fromCharge = min($additional, $slotEnergy - $fromExisting);
-            $additional -= $fromCharge;
-            $sold += $fromCharge;
-            $profit += $fromCharge * ($slot['value'] - $cost / $efficiency);
+            $remaining = $slotEnergy - $fromExisting;
+            while ($remaining > 0 && isset($purchases[$purchaseIndex])) {
+                $purchase = &$purchases[$purchaseIndex];
+                if ($sale['value'] < self::minimumSalePrice($purchase['price'], $options)) {
+                    unset($purchase);
+                    break 2;
+                }
+                $energy = min($remaining, $purchase['energy']);
+                $revenue += $energy * $sale['value'];
+                $cost += $energy * $purchase['price'] / $efficiency;
+                $sold += $energy;
+                $charged[$purchase['solar'] ? 'solarCharge' : 'gridCharge'] += $energy / $efficiency;
+                $remaining -= $energy;
+                $purchase['energy'] -= $energy;
+                if ($purchase['energy'] <= 0) {
+                    $purchaseIndex++;
+                }
+                unset($purchase);
+            }
         }
-        // Charging up to the reserve is required before the new energy can be sold.
-        if ($sold > 0) {
-            $profit -= max(0, $reserve - $stored) * $cost / $efficiency;
-        }
-        return round(max(0, $profit), 2);
+        return ['profit' => $sold > 0 ? $revenue - $cost : 0.0, 'feedIn' => $sold] + $charged;
     }
 
     public static function manualBattery(array $data, array $options, int $requested, bool $owned): array
