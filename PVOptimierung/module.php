@@ -62,6 +62,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyFloat('PriceHknRappen', 0);
 
         $this->RegisterPropertyString('SolarForecasts', '[]');
+        $this->RegisterPropertyBoolean('ForecastAutoCalibration', true);
 
         $this->RegisterPropertyString('Plants', '[]');
         $this->RegisterPropertyInteger('PowerVariable', 0);
@@ -296,8 +297,9 @@ class PVOptimierung extends IPSModule
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
                 $visibility = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'), $currency);
                 $element['items'] = $this->tariffFormItems($element['items'], $visibility, $currency);
-            } elseif (($element['name'] ?? '') === 'ForecastCalibrationSettings') {
-                $element['items'][0]['caption'] = $this->forecastCalibrationSummary();
+            } elseif (($element['name'] ?? '') === 'ForecastCalibrationSummary') {
+                $key = $this->forecastCalibrationKey($this->configuredForecastMeters($energy), new DateTimeZone(date_default_timezone_get()), $state);
+                $element['caption'] = $this->forecastCalibrationSummary($key);
             } elseif (($element['name'] ?? '') === 'Batteries') {
                 $element['columns'][0]['edit']['options'] = $this->batteryChoices($energy);
                 $element['values'] = $this->batteryFormRows($this->batterySettings(), $energy);
@@ -1132,24 +1134,28 @@ class PVOptimierung extends IPSModule
     public function EvaluateForecast(bool $apply): string
     {
         $today = new DateTimeImmutable('today');
-        $zone = $today->getTimezone();
-        $energy = $this->energy();
-        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
-        $meters = $this->forecastMeters($plants);
+        $meters = $this->configuredForecastMeters($this->energy());
         $state = json_decode($this->ReadAttributeString('State'), true) ?? [];
-        $key = $this->forecastCalibrationKey($meters, $zone, $state);
+        $key = $this->forecastCalibrationKey($meters, $today->getTimezone(), $state);
         $result = ForecastVerification::compare($state, $meters, $key, $today);
         if ($result['factor'] === null) {
             return $result['message'] . "\nFür eine Korrektur braucht es mindestens drei vergleichbare Tage.";
         }
-        $before = $this->forecastCorrection($key);
+        $current = $this->storedForecastCalibration();
+        $before = $this->forecastCorrection($current, $key);
         $message = sprintf('Bisheriger Faktor %.3f · Vorschlag %.3f anhand von %d Tagen.', $before, $result['factor'], $result['count']);
         if ($apply) {
-            $this->WriteAttributeString('ForecastCalibration', json_encode(
-                ['key' => $key, 'factor' => $result['factor'], 'count' => $result['count'], 'date' => $today->format('Y-m-d')],
-                JSON_THROW_ON_ERROR
-            ));
-            $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary());
+            $lock = $this->updateLock();
+            if (!IPS_SemaphoreEnter($lock, 5000)) {
+                return 'Eine Aktualisierung läuft. Den Faktor danach erneut übernehmen.';
+            }
+            try {
+                $this->saveForecastCalibration($this->forecastCalibrationResult($key, $today, $result, false));
+            } finally {
+                IPS_SemaphoreLeave($lock);
+            }
+            $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary($key));
+            $this->SetTimerInterval('Update', 250);
             $message = sprintf('Faktor von %.3f auf %.3f geändert · %d Vergleichstage.', $before, $result['factor'], $result['count']);
         }
         return $message . "\n" . $result['message'];
@@ -1157,8 +1163,18 @@ class PVOptimierung extends IPSModule
 
     public function ResetForecastCalibration(): void
     {
-        $this->WriteAttributeString('ForecastCalibration', '{}');
-        $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary());
+        $lock = $this->updateLock();
+        if (!IPS_SemaphoreEnter($lock, 5000)) {
+            throw new RuntimeException('Eine Aktualisierung läuft. Den Faktor danach erneut zurücksetzen.');
+        }
+        try {
+            $current = $this->storedForecastCalibration();
+            $this->saveForecastCalibration(array_intersect_key($current, ['review' => true]));
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+        $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary($current['review']['key'] ?? ''));
+        $this->SetTimerInterval('Update', 250);
     }
 
     public function TestSolarForecasts(): string
@@ -2067,7 +2083,11 @@ class PVOptimierung extends IPSModule
             $date = $today->modify('+1 day')->format('Y-m-d');
             $state['forecastJournal'][$date] = ['key' => $calibrationKey, 'value' => $tomorrow];
         }
-        $correction = $this->forecastCorrection($calibrationKey);
+        $calibration = $this->storedForecastCalibration();
+        if ($forecast['hasSources'] && $this->ReadPropertyBoolean('ForecastAutoCalibration')) {
+            $calibration = $this->reviewForecastCalibration($calibration, $state, $meters, $calibrationKey, $today);
+        }
+        $correction = $this->forecastCorrection($calibration, $calibrationKey);
         if ($correction !== 1.0) {
             $mixedForecast = $this->correctForecast($mixedForecast, $correction);
             $hourlyForecast = $this->correctForecast($hourlyForecast, $correction);
@@ -2477,17 +2497,81 @@ class PVOptimierung extends IPSModule
         return hash('sha256', serialize([$meters, $zone->getName(), $signature]));
     }
 
-    private function forecastCorrection(string $key): float
+    private function configuredForecastMeters(array $energy): array
     {
-        $current = json_decode($this->ReadAttributeString('ForecastCalibration'), true) ?? [];
+        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
+        return $this->forecastMeters($plants);
+    }
+
+    private function storedForecastCalibration(): array
+    {
+        return json_decode($this->ReadAttributeString('ForecastCalibration'), true) ?? [];
+    }
+
+    private function forecastCorrection(array $current, string $key): float
+    {
         return ($current['key'] ?? '') === $key ? (float) ($current['factor'] ?? 1.0) : 1.0;
     }
 
-    private function forecastCalibrationSummary(): string
+    private function reviewForecastCalibration(array $current, array $state, array $meters, string $key, DateTimeImmutable $today): array
     {
-        $current = json_decode($this->ReadAttributeString('ForecastCalibration'), true) ?? [];
-        return isset($current['date']) ? sprintf('Korrekturfaktor %.3f · %s · %d Vergleichstage', $current['factor'], $current['date'], $current['count'])
-            : 'Korrekturfaktor 1,00';
+        $date = $today->format('Y-m-d');
+        $review = $current['review'] ?? [];
+        if (($review['key'] ?? '') === $key && ($review['date'] ?? '') === $date) {
+            return $current;
+        }
+        try {
+            $result = ForecastVerification::compare($state, $meters, $key, $today);
+        } catch (Throwable $error) {
+            $this->SendDebug('Solarprognose', $error->getMessage(), 0);
+            $result = ['factor' => null, 'count' => 0];
+        }
+        if ($result['factor'] !== null) {
+            $current = $this->forecastCalibrationResult($key, $today, $result, true);
+        } else {
+            $current['review'] = ['key' => $key, 'date' => $date, 'count' => $result['count']];
+        }
+        $this->saveForecastCalibration($current);
+        return $current;
+    }
+
+    private function forecastCalibrationResult(string $key, DateTimeImmutable $today, array $result, bool $automatic): array
+    {
+        $date = $today->format('Y-m-d');
+        return [
+            'key' => $key, 'date' => $date, 'automatic' => $automatic,
+            'factor' => $result['factor'], 'count' => $result['count'],
+            'predicted' => $result['predicted'], 'measured' => $result['measured'],
+            'review' => ['key' => $key, 'date' => $date, 'count' => $result['count']],
+        ];
+    }
+
+    private function saveForecastCalibration(array $current): void
+    {
+        $this->WriteAttributeString('ForecastCalibration', json_encode((object) $current, JSON_THROW_ON_ERROR));
+    }
+
+    private function forecastCalibrationSummary(string $key): string
+    {
+        $current = $this->storedForecastCalibration();
+        $factor = $this->forecastCorrection($current, $key);
+        $change = round(($factor - 1) * 100, 1);
+        $auto = $this->ReadPropertyBoolean('ForecastAutoCalibration');
+        $summary = ($auto ? 'Automatische Korrektur ein' : 'Automatische Korrektur aus') . ' · Faktor '
+            . number_format($factor, 3, ',', '') . ' (' . ($change > 0 ? '+' : '') . number_format($change, 1, ',', '') . ' %)';
+        if (($current['key'] ?? '') === $key && isset($current['date'])) {
+            $summary .= sprintf(' · %s am %s · %d Vergleichstage', ($current['automatic'] ?? false) ? 'Automatisch berechnet' : 'Manuell übernommen',
+                $current['date'], $current['count']);
+            if (isset($current['predicted'], $current['measured'])) {
+                $summary .= ' · Prognose ' . number_format($current['predicted'], 1, ',', '') . ' kWh · gemessen '
+                    . number_format($current['measured'], 1, ',', '') . ' kWh';
+            }
+        } elseif ($auto) {
+            $count = ($current['review']['key'] ?? '') === $key ? $current['review']['count'] : 0;
+            $summary .= $count < ForecastVerification::MINIMUM_DAYS
+                ? sprintf(' · %d von %d Vergleichstagen', $count, ForecastVerification::MINIMUM_DAYS) : ' · Berechnung bei der nächsten Tagesprüfung';
+        }
+        return $summary;
     }
 
     private function plantSettings(array $energy, bool $merge = false): array

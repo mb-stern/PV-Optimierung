@@ -759,12 +759,13 @@
                 "onClick": "echo PVOPT_TestSolarForecasts($id);",
                 "link": false
             },
+            {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Automatische Korrektur · Faktor 1,000"},
             {
                 "type": "ExpansionPanel",
                 "name": "ForecastCalibrationSettings",
-                "caption": "Optional · Prognose mit Messung vergleichen",
+                "caption": "Optional · Prognosekorrektur",
                 "items": [
-                    {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Korrekturfaktor 1,00"},
+                    {"type": "CheckBox", "name": "ForecastAutoCalibration", "caption": "Prognose automatisch mit den Archivmessungen korrigieren"},
                     {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
                     {"type": "Button", "caption": "Vorgeschlagenen Faktor übernehmen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, true);"},
                     {"type": "Button", "caption": "Korrekturfaktor zurücksetzen", "onClick": "PVOPT_ResetForecastCalibration($id);"}

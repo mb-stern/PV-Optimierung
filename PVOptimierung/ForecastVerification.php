@@ -8,15 +8,17 @@ use DateTimeImmutable;
 
 final class ForecastVerification
 {
+    public const MINIMUM_DAYS = 3;
+
     public static function compare(array $state, array $meters, string $key, DateTimeImmutable $today): array
     {
         $archive = ArchiveHistory::instance();
         if ($archive <= 0 || $meters === []) {
-            return ['message' => 'Für den Vergleich braucht es ein Symcon-Archiv und mindestens eine PV-Leistungsvariable.', 'factor' => null];
+            return ['message' => 'Für den Vergleich braucht es ein Symcon-Archiv und mindestens eine PV-Leistungsvariable.', 'factor' => null, 'count' => 0];
         }
         foreach ($meters as $id => $unit) {
-            if (!IPS_VariableExists($id) || !AC_GetLoggingStatus($archive, $id)) {
-                return ['message' => 'Alle PV-Leistungsvariablen müssen im Symcon-Archiv aufgezeichnet werden.', 'factor' => null];
+            if (!IPS_VariableExists($id) || !@AC_GetLoggingStatus($archive, $id)) {
+                return ['message' => 'Alle PV-Leistungsvariablen müssen im Symcon-Archiv aufgezeichnet werden.', 'factor' => null, 'count' => 0];
             }
         }
         $checks = [];
@@ -44,11 +46,13 @@ final class ForecastVerification
             $measured += $actual;
             $count++;
         }
-        $factor = $count >= 3 && $predicted > 0 ? round(max(0.5, min(1.5, $measured / $predicted)), 3) : null;
+        $factor = $count >= self::MINIMUM_DAYS && $predicted > 0 ? round(max(0.5, min(1.5, $measured / $predicted)), 3) : null;
         return [
             'message' => $checks === [] ? 'Noch keine vergleichbaren Tagesprognosen gespeichert.' : implode("\n", $checks),
             'factor' => $factor,
             'count' => $count,
+            'predicted' => $predicted,
+            'measured' => $measured,
         ];
     }
 
@@ -58,13 +62,13 @@ final class ForecastVerification
         $to = $day->modify('+1 day')->getTimestamp();
         $total = 0.0;
         foreach ($meters as $id => $unit) {
-            $rows = AC_GetLoggedValues($archive, $id, $from, $to - 1, 10000);
-            if (!is_array($rows) || count($rows) >= 10000) {
+            $rows = @AC_GetLoggedValues($archive, $id, $from, $to - 1, 10000);
+            if (!is_array($rows) || $rows === [] || count($rows) >= 10000) {
                 return null;
             }
             $rows = array_reverse($rows);
             if (($rows[0]['TimeStamp'] ?? null) !== $from) {
-                $previous = AC_GetLoggedValues($archive, $id, 0, $from - 1, 1);
+                $previous = @AC_GetLoggedValues($archive, $id, 0, $from - 1, 1);
                 if (!is_array($previous) || $previous === [] || ($previous[0]['TimeStamp'] ?? 0) < $from - 72 * 3600) {
                     return null;
                 }
