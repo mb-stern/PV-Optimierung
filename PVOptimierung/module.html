@@ -343,7 +343,8 @@
             return row;
         }));
         get('compensation').textContent = displayPrice(state.compensation, 5);
-        get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2);
+        get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2)
+            + (state.hknSurcharge > 0 ? ' · HKN +' + displayPrice(state.hknSurcharge, 5) : '');
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';

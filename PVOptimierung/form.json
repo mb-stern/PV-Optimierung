@@ -101,10 +101,11 @@
                 },
                 {
                     "type": "ExpansionPanel",
-                    "caption": "Optional · Anteil und Abzug",
+                    "caption": "Optional · Anteil, Zuschlag und Abzug",
                     "items": [
                         {"type": "NumberSpinner", "name": "PriceFactor", "caption": "Anteil am umgerechneten Börsenpreis", "digits": 2, "suffix": " %", "minimum": 0},
-                        {"type": "NumberSpinner", "name": "PriceFee", "caption": "Abzug in Vergütungswährung pro kWh", "digits": 5}
+                        {"type": "NumberSpinner", "name": "PriceFee", "caption": "Abzug in Vergütungswährung pro kWh", "digits": 5},
+                        {"type": "NumberSpinner", "name": "PriceHknRappen", "caption": "HKN-Zuschlag für eingespeisten Solarstrom", "digits": 3, "suffix": " Rp./kWh", "minimum": 0}
                     ]
                 },
                 {
