@@ -112,10 +112,11 @@
                     "caption": "Optional · Push-Hinweise",
                     "items": [
                         {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
+                        {"type": "Label", "caption": "Symcon sendet den Hinweis an alle Geräte, die in der jeweiligen Kachel-Visualisierung unter «Benachrichtigungen» für Push aktiviert sind."},
                         {
                             "type": "List",
                             "name": "PeakPushVisualizations",
-                            "caption": "Kachel-Visualisierungen für Push-Hinweise",
+                            "caption": "Zielvisualisierungen für Push-Hinweise",
                             "rowCount": 4,
                             "add": true,
                             "delete": true,
