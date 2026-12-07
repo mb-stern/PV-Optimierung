@@ -39,7 +39,7 @@ class PVOptimierung extends IPSModule
     private const OVERLAPPING_FORECAST_AREAS = 'Für die Solarprognose entweder Quellen für die Gesamtanlage oder Teilflächen mit eigenem Ertrag verwenden.';
     private const PURCHASE_PRICE_FIELDS = [
         'PurchaseTotalPrice', 'FixedPurchasePrice', 'FixedGridPrice',
-        'OffPeakTotalPrice', 'OffPeakPurchasePrice', 'OffPeakGridPrice', 'PurchasePriceAdder',
+        'OffPeakTotalPrice', 'OffPeakPurchasePrice', 'OffPeakGridPrice', 'PurchasePriceAdder', 'HighPriceDifference',
     ];
     private const LEGACY_BATTERY_SETTINGS = [
         'BatteryControlMode' => 'auto', 'BatteryPowerAction' => 0, 'BatteryPowerInvert' => false,
@@ -71,8 +71,9 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyString('Batteries', '[]');
         $this->RegisterPropertyString('PurchaseTariffInput', 'total');
         foreach (self::PURCHASE_PRICE_FIELDS as $field) {
-            $this->RegisterPropertyFloat($field, 0);
-            $this->RegisterPropertyFloat($field . 'Rappen', 0);
+            $default = $field === 'HighPriceDifference' ? 0.03 : 0.0;
+            $this->RegisterPropertyFloat($field, $default);
+            $this->RegisterPropertyFloat($field . 'Rappen', $default * 100);
         }
         $this->RegisterPropertyBoolean('DualTariff', false);
         $this->RegisterPropertyString('OffPeakStart', '22:00');
@@ -80,7 +81,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyBoolean('OffPeakWeekends', false);
         $this->RegisterPropertyFloat('BatteryEfficiency', 90);
         $this->RegisterPropertyFloat('MinimumSalePrice', 0);
-        $this->RegisterPropertyFloat('MinimumBatteryMargin', 0.03);
         $this->RegisterPropertyInteger('BatteryChargeMaximum', 2000);
         $this->RegisterPropertyInteger('BatteryDischargeMaximum', 2000);
         $this->RegisterPropertyFloat('BatteryReserve', 20);
@@ -163,6 +163,12 @@ class PVOptimierung extends IPSModule
         }
         if (($config['BatteryLookahead'] ?? null) === 12) {
             $config['BatteryLookahead'] = 48;
+        }
+        if (isset($config['MinimumBatteryMargin'])) {
+            $swiss = ($config['Currency'] ?? '') === 'CHF';
+            $field = $swiss ? 'HighPriceDifferenceRappen' : 'HighPriceDifference';
+            $config[$field] ??= (float) $config['MinimumBatteryMargin'] * ($swiss ? 100 : 1);
+            unset($config['MinimumBatteryMargin']);
         }
         if (($config['Currency'] ?? '') === 'CHF') {
             foreach (self::PURCHASE_PRICE_FIELDS as $field) {
@@ -253,9 +259,6 @@ class PVOptimierung extends IPSModule
             } elseif (($element['name'] ?? '') === 'BatterySelection') {
                 $element['options'] = $this->batteryChoices($energy);
                 $element['visible'] = count($energy['batteries']) > 1 || $this->ReadPropertyInteger('BatterySelection') !== 0;
-            } elseif (($element['name'] ?? '') === 'MinimumBatteryMargin') {
-                $element['visible'] = $energy['batteries'] !== [];
-                $element['suffix'] = ' ' . $this->ReadPropertyString('Currency') . '/kWh';
             } elseif (($element['name'] ?? '') === 'PriceHknRappen') {
                 $element['visible'] = $currency === 'CHF';
             } elseif (($element['name'] ?? '') === 'StorageSetupStatus') {
@@ -689,6 +692,7 @@ class PVOptimierung extends IPSModule
             'PurchaseTotalPrice' => !$split, 'FixedPurchasePrice' => $split, 'FixedGridPrice' => $split,
             'OffPeakTotalPrice' => $dual && !$split, 'OffPeakPurchasePrice' => $dual && $split, 'OffPeakGridPrice' => $dual && $split,
             'OffPeakStart' => $dual, 'OffPeakEnd' => $dual, 'OffPeakWeekends' => $dual, 'PurchasePriceAdder' => true,
+            'HighPriceDifference' => true,
         ];
         foreach (self::PURCHASE_PRICE_FIELDS as $field) {
             $visible[$field . 'Rappen'] = $visible[$field] && $currency === 'CHF';
@@ -1221,8 +1225,7 @@ class PVOptimierung extends IPSModule
             $lines[] = sprintf('Bezugstarif · %.4f %s/kWh', $options['purchase']['total'], $currency);
         }
 
-        $threshold = $options['efficiency'] > 0
-            ? max($options['minimumSale'], $options['saleCost'] / $options['efficiency'] + $options['margin']) + 0.10 : 0.50;
+        $threshold = (EnergyPlan::minimumSalePrice($options['saleCost'], $options) ?? 0.40) + 0.10;
         foreach ($setups as $setup) {
             $example = $energy;
             $example['import'] = 0.0;
@@ -1287,7 +1290,9 @@ class PVOptimierung extends IPSModule
             $lines[] = 'PV · ' . (!$this->automaticControlEnabled() ? 'Automatik aus'
                 : ($decision === false ? 'Abregelungsgrenze · bei eingebundenem GoodWe zuerst dort' : 'Normalbetrieb des Wechselrichters'));
             if ($setup === 'charge') {
-                $hint = $this->peakHint($future, $options, $zone, $now);
+                $future[0]['value'] += $options['hkn'];
+                $highPrice = EnergyPlan::highPriceThreshold($options['cost'], $options['highPriceDifference']);
+                $hint = $this->peakHint($future, $highPrice, $options['lookahead'], $zone, $now);
                 $lines[] = $hint === null ? 'Push · kein Hochpreishinweis' : 'Push-Vorschau · ' . $hint['text'];
             }
         }
@@ -1913,6 +1918,7 @@ class PVOptimierung extends IPSModule
     private function publish(array &$state, DateTimeImmutable $today, array $energy, array $market): void
     {
         $now = time();
+        $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $currency = $this->ReadPropertyString('Currency');
         $exchange = $state['exchange'] ?? [];
         $rate = $this->exchangeRate($exchange, $currency, $now);
@@ -1923,7 +1929,7 @@ class PVOptimierung extends IPSModule
         $purchasePrices = [];
         $graphPrices = [];
         $batteryPrices = [];
-        $hkn = $currency === 'CHF' ? max(0.0, $this->ReadPropertyFloat('PriceHknRappen')) / 100 : 0.0;
+        $hkn = $energyOptions['hkn'];
         $priceFactor = $this->ReadPropertyFloat('PriceFactor') / 100;
         $priceFee = $this->ReadPropertyFloat('PriceFee');
         $purchaseEnabled = $this->ReadPropertyBoolean('PurchasePriceEnabled');
@@ -1983,18 +1989,18 @@ class PVOptimierung extends IPSModule
         $batteryIssue = $this->batteryArbitrageIssue($energy);
         $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
-        $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $integration = $this->coordinateEnergy($state, $energy, $batteryPrices, $batteryPrice, $compensation, $now, $energyOptions, $manualBattery['command'] ?? null);
-        $peakHint = $this->peakHint($batteryPrices, $energyOptions, $today->getTimezone(), $now, $hkn);
-        $windowPlanned = $peakHint !== null && $manualBattery === null && $this->batteryArbitrageEnabled() && $batteryReady;
-        $priceThreshold = $batteryHistory !== null || $peakHint !== null
-            ? EnergyPlan::minimumSalePrice($energyOptions['cost'], $energyOptions) : null;
+        $priceThreshold = EnergyPlan::highPriceThreshold($energyOptions['cost'], $energyOptions['highPriceDifference']);
+        $peakHint = $this->peakHint($graphPrices, $priceThreshold, $energyOptions['lookahead'], $today->getTimezone(), $now);
+        $batteryThreshold = EnergyPlan::minimumSalePrice($energyOptions['cost'], $energyOptions);
+        $batteryWindow = $this->peakHint($batteryPrices, $batteryThreshold, $energyOptions['lookahead'], $today->getTimezone(), $now);
+        $windowPlanned = $batteryWindow !== null && $manualBattery === null && $this->batteryArbitrageEnabled() && $batteryReady;
         if ($batteryHistory !== null) {
             $batteryHistory['status'] = $integration['batteryStatus'];
             $batteryHistory['goal'] = $windowPlanned ? $energyOptions['target'] : null;
         }
         $projectedProfit = $batteryReady && $batteryPrices !== []
-            ? EnergyPlan::projectedStorageProfit($energy, $batteryPrices, $energyOptions, $peakHint, $now) : null;
+            ? EnergyPlan::projectedStorageProfit($energy, $batteryPrices, $energyOptions, $batteryWindow, $now) : null;
         $this->notifyPeak($state, $peakHint, $now);
         if ($manualPV === null) {
             [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $integration['surplusChanging']);
@@ -2079,9 +2085,10 @@ class PVOptimierung extends IPSModule
                 'status' => $integration['status'],
             ] : null,
             'peakHint' => $peakHint === null ? null : [
-                'start' => $peakHint['start'], 'end' => $peakHint['end'], 'value' => $peakHint['value'] + $hkn, 'planned' => $windowPlanned,
+                'start' => $peakHint['start'], 'end' => $peakHint['end'], 'value' => $peakHint['value'],
+                'planned' => $windowPlanned && $peakHint['start'] === $batteryWindow['start'] && $peakHint['end'] === $batteryWindow['end'],
             ],
-            'priceThreshold' => $priceThreshold === null ? null : $priceThreshold + $hkn,
+            'priceThreshold' => $priceThreshold,
             'projectedStorageProfit' => $projectedProfit,
             'actual' => array_values($state['samples'] ?? []),
             'batteryHistory' => $batteryHistory,
@@ -2343,7 +2350,8 @@ class PVOptimierung extends IPSModule
             'nextCheaper' => $nextCheaper,
             'efficiency' => min(1.0, $this->ReadPropertyFloat('BatteryEfficiency') / 100),
             'minimumSale' => $this->ReadPropertyFloat('MinimumSalePrice'),
-            'margin' => max(0, $this->ReadPropertyFloat('MinimumBatteryMargin')),
+            'highPriceDifference' => max(0.0, $this->purchasePriceProperty('HighPriceDifference')),
+            'hkn' => $this->ReadPropertyString('Currency') === 'CHF' ? max(0.0, $this->ReadPropertyFloat('PriceHknRappen')) / 100 : 0.0,
             'maxCharge' => max(0, min(10000, $this->ReadPropertyInteger('BatteryChargeMaximum'))),
             'maxDischarge' => max(0, min(10000, $this->ReadPropertyInteger('BatteryDischargeMaximum'))),
             'reserve' => max(0, min(100, $this->ReadPropertyFloat('BatteryReserve'))),
@@ -2400,15 +2408,14 @@ class PVOptimierung extends IPSModule
         return $choices;
     }
 
-    private function peakHint(array $prices, array $options, DateTimeZone $zone, int $now, float $hkn = 0.0): ?array
+    private function peakHint(array $prices, ?float $minimum, int $lookahead, DateTimeZone $zone, int $now): ?array
     {
-        $minimum = EnergyPlan::minimumSalePrice($options['cost'], $options);
         if ($minimum === null) {
             return null;
         }
         $window = null;
         foreach ($prices as $row) {
-            if ($row['start'] <= $now || $row['start'] > $now + $options['lookahead'] * 3600) {
+            if ($row['start'] <= $now || $row['start'] > $now + $lookahead * 3600) {
                 continue;
             }
             if ($row['value'] === null || $row['value'] < $minimum || ($window !== null && $row['start'] !== $window['end'])) {
@@ -2436,7 +2443,7 @@ class PVOptimierung extends IPSModule
             'value' => $window['value'],
             'text' => sprintf(
                 '%s bis %s Uhr · Vergütung bis %.*f %s · Schwelle %.*f %s',
-                $from, $to, $digits, ($window['value'] + $hkn) * $factor, $unit, $digits, ($minimum + $hkn) * $factor, $unit
+                $from, $to, $digits, $window['value'] * $factor, $unit, $digits, $minimum * $factor, $unit
             ),
         ];
     }

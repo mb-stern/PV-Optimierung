@@ -36,7 +36,7 @@ final class EnergyPlan
         $dischargeSale = self::minimumSalePrice($options['saleCost'], $options) ?? $minimumSale;
         $recent = $options['recentCharge'] ?? null;
         $recentFloor = max($options['reserve'], $recent['startSoc'] ?? 100);
-        $recentPrice = $recent === null ? INF : max($options['minimumSale'], $recent['price'] / $options['efficiency'] + $options['margin']);
+        $recentPrice = $recent === null ? INF : (self::minimumSalePrice($recent['price'], $options) ?? INF);
         $useRecent = $recent !== null && $sellPrice >= $recentPrice && min($battery['soc'], $recent['chargedUpTo']) > $recentFloor;
         if (($sellPrice >= $dischargeSale && $battery['soc'] > $options['reserve']) || $useRecent) {
             $watts = self::roundPower(min($options['maxDischarge'], $battery['dischargeMax']));
@@ -51,15 +51,21 @@ final class EnergyPlan
         }
 
         $peak = null;
+        $highPrice = self::highPriceThreshold($options['cost'], $options['highPriceDifference']) - $options['hkn'];
+        $highPriceSeen = $sellPrice >= $highPrice;
         foreach ($prices as $slot) {
-            if ($slot['value'] !== null && $slot['start'] > $now
-                && $slot['start'] <= $now + $options['lookahead'] * 3600 && $slot['value'] >= $minimumSale) {
+            if ($slot['value'] === null || $slot['start'] <= $now || $slot['start'] > $now + $options['lookahead'] * 3600) {
+                continue;
+            }
+            if ($slot['value'] >= $minimumSale) {
                 $peak = $slot['start'];
                 break;
             }
+            $highPriceSeen = $highPriceSeen || $slot['value'] >= $highPrice;
         }
         if ($peak === null) {
-            return [0, 'Bereit · Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
+            return [0, $highPriceSeen ? 'Bereit · Hochpreis erkannt, Vorladen braucht eine höhere Basisvergütung'
+                : 'Bereit · Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
         }
         if ($battery['soc'] >= $options['target']) {
             return [0, 'Ladeziel erreicht · Hochpreisfenster steht bevor', true];
@@ -90,12 +96,18 @@ final class EnergyPlan
         return [$watts, $watts > 0 ? 'Vor einem Hochpreisfenster laden' : 'Netzbezugsgrenze lässt keine Ladeleistung frei'];
     }
 
+    public static function highPriceThreshold(?float $buyPrice, float $difference): ?float
+    {
+        return $buyPrice !== null && $buyPrice > 0 ? $buyPrice + $difference : null;
+    }
+
     public static function minimumSalePrice(?float $buyPrice, array $options): ?float
     {
-        if ($buyPrice === null || $buyPrice <= 0 || $options['efficiency'] <= 0) {
+        $highPrice = self::highPriceThreshold($buyPrice, $options['highPriceDifference']);
+        if ($highPrice === null || $options['efficiency'] <= 0) {
             return null;
         }
-        return max($options['minimumSale'], $buyPrice / $options['efficiency'] + $options['margin']);
+        return max($options['minimumSale'], $buyPrice / $options['efficiency'], $highPrice - $options['hkn']);
     }
 
     public static function projectedStorageProfit(array $data, array $prices, array $options, ?array $window, int $now): ?float

@@ -331,14 +331,13 @@
             },
             {"type": "Label", "name": "StorageSetupStatus", "caption": "", "visible": false},
             {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Preisregelung", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]},
-            {"type": "NumberSpinner", "name": "MinimumBatteryMargin", "caption": "Mindestgewinn nach Bezugskosten und Speicherverlusten", "minimum": 0, "digits": 5},
             {
                 "type": "ExpansionPanel",
                 "name": "BatterySettings",
                 "caption": "Optional · Vorladen für hohe Einspeisevergütung anpassen",
                 "items": [
                     {"type": "CheckBox", "name": "BatteryPreserveForPeak", "caption": "GoodWe-Speicher für ein Hochpreisfenster reservieren"},
-                    {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Vergütung für Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
+                    {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Basisvergütung für Batterie-Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"},
                     {"type": "NumberSpinner", "name": "BatteryChargeMaximum", "caption": "Maximale Ladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
                     {"type": "NumberSpinner", "name": "BatteryDischargeMaximum", "caption": "Maximale Entladeleistung", "minimum": 0, "maximum": 10000, "digits": 0, "suffix": " W"},
@@ -382,6 +381,7 @@
                 {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
                 {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
                 {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
+                {"type": "NumberSpinner", "name": "HighPriceDifference", "caption": "Hochpreis-Differenz zum Bezugspreis", "minimum": 0, "digits": 5},
                 {
                     "type": "ExpansionPanel",
                     "caption": "Optional · Dynamischer Bezugstarif",
