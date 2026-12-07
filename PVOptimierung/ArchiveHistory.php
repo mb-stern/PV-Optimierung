@@ -16,21 +16,26 @@ final class ArchiveHistory
         return IPS_GetInstanceListByModuleID(self::MODULE_ID)[0] ?? 0;
     }
 
-    public static function enableLogging(int $archive, array $ids, int $owner): void
+    public static function enableLogging(int $archive, array $ids, ?int $excludedOwner = null): bool
     {
         if ($archive <= 0) {
-            return;
+            return false;
         }
+        $types = $excludedOwner === null ? [0, 1, 2] : [1, 2];
+        $success = true;
         foreach (array_unique($ids) as $id) {
             try {
                 if ($id > 0 && IPS_VariableExists($id) && !@AC_GetLoggingStatus($archive, $id)
-                    && IPS_GetParent($id) !== $owner && in_array(IPS_GetVariable($id)['VariableType'], [1, 2], true)) {
-                    @AC_SetLoggingStatus($archive, $id, true);
+                    && ($excludedOwner === null || IPS_GetParent($id) !== $excludedOwner)
+                    && in_array(IPS_GetVariable($id)['VariableType'], $types, true)
+                    && !@AC_SetLoggingStatus($archive, $id, true)) {
+                    $success = false;
                 }
             } catch (\Throwable) {
-                // A logging failure affects the history display only.
+                $success = false;
             }
         }
+        return $success;
     }
 
     public static function read(int $archive, array $ids, int $now, array &$cache): array
