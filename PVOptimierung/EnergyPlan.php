@@ -218,8 +218,11 @@ final class EnergyPlan
         $stored = $capacity * $battery['soc'] / 100;
         $reserve = $capacity * $options['reserve'] / 100;
         $target = $capacity * $options['target'] / 100;
-        $best = ['profit' => 0.0, 'gridCharge' => 0.0, 'solarCharge' => 0.0, 'feedIn' => 0.0];
+        $best = ['profit' => 0.0, 'solarProfit' => 0.0, 'gridProfit' => 0.0, 'gridCharge' => 0.0, 'solarCharge' => 0.0, 'feedIn' => 0.0];
         $summary = ['capacity' => $target - $reserve, 'until' => $prices === [] ? null : max(array_column($prices, 'end'))];
+        $summary['solarForecastAvailable'] = $houseLoadKW !== null && $summary['until'] !== null
+            && array_filter($hourly, static fn(array $row): bool =>
+                $row['value'] !== null && $row['end'] > $now && $row['start'] < $summary['until']) !== [];
         if ($battery['chargeMax'] <= 0 || $dischargePower <= 0 || $stored >= $target || $summary['until'] === null) {
             return $best + $summary;
         }
@@ -232,7 +235,10 @@ final class EnergyPlan
         }
         usort($inputs, static fn(array $a, array $b): int => ($b['solar'] <=> $a['solar'])
             ?: ($a['value'] <=> $b['value']) ?: ($a['start'] <=> $b['start']));
-        $minimum = self::minimumSalePrice(min(array_column($inputs, 'value')), $options);
+        $minimum = max(
+            self::minimumSalePrice(min(array_column($inputs, 'value')), $options),
+            self::highPriceThreshold($cost, $options['highPriceDifference']) - $options['hkn']
+        );
         $sales = array_values(array_filter($prices, static fn(array $slot): bool =>
             $slot['start'] > $now && $slot['end'] > $slot['start'] && $slot['value'] !== null && $slot['value'] >= $minimum));
         usort($sales, static fn(array $a, array $b): int => $b['value'] <=> $a['value'] ?: $a['start'] <=> $b['start']);
@@ -253,6 +259,8 @@ final class EnergyPlan
             }
         }
         $best['profit'] = round($best['profit'], 2);
+        $best['solarProfit'] = round($best['solarProfit'], 2);
+        $best['gridProfit'] = round($best['profit'] - $best['solarProfit'], 2);
         return $best + $summary;
     }
 
@@ -330,15 +338,16 @@ final class EnergyPlan
     ): array {
         $efficiency = $options['efficiency'];
         $reserveDeficit = max(0.0, $reserve - $stored);
-        $cost = $sold = $revenue = 0.0;
+        $sold = 0.0;
         $charged = ['gridCharge' => 0.0, 'solarCharge' => 0.0];
+        $profit = ['gridProfit' => 0.0, 'solarProfit' => 0.0];
         $purchaseIndex = 0;
         foreach ($purchases as $i => &$purchase) {
             if ($reserveDeficit <= 0) {
                 break;
             }
             $energy = min($reserveDeficit, $purchase['energy']);
-            $cost += $energy * $purchase['price'] / $efficiency;
+            $profit[$purchase['solar'] ? 'solarProfit' : 'gridProfit'] -= $energy * $purchase['price'] / $efficiency;
             $charged[$purchase['solar'] ? 'solarCharge' : 'gridCharge'] += $energy / $efficiency;
             $reserveDeficit -= $energy;
             $purchase['energy'] -= $energy;
@@ -361,8 +370,7 @@ final class EnergyPlan
                     break 2;
                 }
                 $energy = min($remaining, $purchase['energy']);
-                $revenue += $energy * $sale['value'];
-                $cost += $energy * $purchase['price'] / $efficiency;
+                $profit[$purchase['solar'] ? 'solarProfit' : 'gridProfit'] += $energy * ($sale['value'] - $purchase['price'] / $efficiency);
                 $sold += $energy;
                 $charged[$purchase['solar'] ? 'solarCharge' : 'gridCharge'] += $energy / $efficiency;
                 $remaining -= $energy;
@@ -373,7 +381,7 @@ final class EnergyPlan
                 unset($purchase);
             }
         }
-        return ['profit' => $sold > 0 ? $revenue - $cost : 0.0, 'feedIn' => $sold] + $charged;
+        return ['profit' => $sold > 0 ? array_sum($profit) : 0.0, 'feedIn' => $sold] + $profit + $charged;
     }
 
     public static function manualBattery(array $data, array $options, int $requested, bool $owned): array
@@ -404,15 +412,10 @@ final class EnergyPlan
         return [$requested > 0 ? $watts : -$watts, $label . ($watts === abs($requested) ? '' : ' · auf ' . $watts . ' W begrenzt')];
     }
 
-    public static function loads(array $data, array $selection, array $owned, array $options, ?float $price): array
+    public static function loads(array $data, array $selection, array $owned, ?float $limit, float $headroom): array
     {
         $import = $data['import'];
-        $export = $data['export'];
-        $limit = $options['limit'];
-        $headroom = $options['headroom'];
         $over = $import !== null && $limit !== null && $import > $limit;
-        $surplus = $options['surplus'] && $price !== null && $price < 0 && $import !== null && $export !== null
-            && !$over && $import <= $headroom;
 
         foreach ($owned as $id => $previous) {
             $load = $data['loads'][$id] ?? null;
@@ -426,10 +429,12 @@ final class EnergyPlan
                 if ($limit === null || !($selected['shed'] ?? false) || $spare) {
                     return ['id' => $id, 'mode' => EnergyManager::LOAD_AUTOMATIC, 'reason' => 'Netzbezugssperre beendet · zurück auf Automatisch', 'restore' => true];
                 }
-            } elseif ($previous['set'] === EnergyManager::LOAD_ACTIVE
-                && (!$surplus || !($selected['surplus'] ?? false) || !$load['condition'])) {
+            } elseif ($previous['set'] === EnergyManager::LOAD_ACTIVE) {
                 return ['id' => $id, 'mode' => EnergyManager::LOAD_AUTOMATIC, 'reason' => 'Überschussnutzung beendet · zurück auf Automatisch', 'restore' => true];
             }
+        }
+        if (!$over) {
+            return [];
         }
 
         foreach ($selection as $id => $choice) {
@@ -437,13 +442,8 @@ final class EnergyPlan
             if ($load === null || !$load['controllable'] || $load['mode'] === null || isset($owned[$id])) {
                 continue;
             }
-            if ($over && $choice['shed'] && $load['mode'] !== EnergyManager::LOAD_INACTIVE && ($load['power'] ?? 0) > 50) {
+            if ($choice['shed'] && $load['mode'] !== EnergyManager::LOAD_INACTIVE && ($load['power'] ?? 0) > 50) {
                 return ['id' => $id, 'mode' => EnergyManager::LOAD_INACTIVE, 'reason' => 'Netzbezugsgrenze überschritten · auf Inaktiv gesetzt', 'restore' => false];
-            }
-            if ($surplus && !($options['settling'] ?? false) && $choice['surplus'] && $load['mode'] === EnergyManager::LOAD_AUTOMATIC
-                && $load['condition'] && !$load['locked'] && ($load['power'] ?? 0) <= 50 && $choice['watts'] > 0
-                && $choice['watts'] <= $export - $import - $headroom) {
-                return ['id' => $id, 'mode' => EnergyManager::LOAD_ACTIVE, 'reason' => 'PV-Überschuss bei negativer Vergütung · auf Aktiv gesetzt', 'restore' => false];
             }
         }
         return [];

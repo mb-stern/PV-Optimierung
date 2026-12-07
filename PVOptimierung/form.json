@@ -13,25 +13,17 @@
                     "items": [
                         {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
                         {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
-                        {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"}
-                    ]
-                },
-                {
-                    "type": "ExpansionPanel",
-                    "caption": "Optional · Steuerbare Verbraucher",
-                    "items": [
-                        {"type": "CheckBox", "name": "AllowSurplusLoads", "caption": "Überschussautomatik bei negativer Einspeisevergütung freigeben"},
+                        {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"},
                         {
                             "type": "List",
                             "name": "ManagedLoads",
-                            "caption": "Verbraucher",
+                            "caption": "Verbraucher für die Netzbezugsgrenze",
                             "rowCount": 4,
                             "add": true,
                             "delete": true,
                             "columns": [
                                 {"name": "ModeVariable", "caption": "Gerät", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
                                 {"name": "Shed", "caption": "Bei hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                                {"name": "Surplus", "caption": "PV-Überschuss nutzen", "width": "215px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
                                 {"name": "RatedPower", "caption": "Max. Leistung (W, 0 = automatisch)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
                             ],
                             "values": []
@@ -138,7 +130,7 @@
             "name": "PlantSection",
             "caption": "PV-Anlagen und Abregelung",
             "items": [
-            {"type": "Label", "caption": "Die Automatik begrenzt die PV bei negativer Einspeisevergütung, wenn nach der Überschussnutzung zu viel Strom ins Netz fliesst."},
+            {"type": "Label", "caption": "Die Automatik begrenzt die PV bei aktuell negativer Einspeisevergütung, wenn nach der Regelung durch den Energie Manager zu viel Strom ins Netz fliesst."},
             {
                 "type": "List",
                 "name": "Plants",

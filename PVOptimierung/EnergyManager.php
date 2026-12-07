@@ -73,7 +73,6 @@ final class EnergyManager
                 $power = self::number($meter);
                 $modeValue = self::number($mode);
                 if ($mode > 0) {
-                    $locked = self::ident($instance, 'Locked' . $id);
                     $name = trim((string) ($row['Name'] ?? ''));
                     $loads[$mode] = [
                         'name' => $name !== '' ? $name : IPS_GetName($mode),
@@ -81,8 +80,6 @@ final class EnergyManager
                         'power' => $power,
                         'nominal' => (float) ($row['Usage'] ?? 0),
                         'controllable' => self::loadActionAvailable($mode, $instance),
-                        'condition' => self::loadCondition($row['Condition'] ?? '[]'),
-                        'locked' => $locked > 0 && IPS_VariableExists($locked) && GetValue($locked) === true,
                     ];
                 }
             }
@@ -95,6 +92,8 @@ final class EnergyManager
             'gridMeters' => $gridMeters,
             'batteries' => $batteries,
             'loads' => $loads,
+            'plannedLoad' => self::number(self::ident($instance, 'UsedPower')),
+            'updateInterval' => max(0, (int) ($settings['Interval'] ?? 0)),
             'plants' => self::rows($settings, 'EnergyProductionVariables'),
             'market' => (int) ($settings['EnergyPricesID'] ?? 0),
         ];
@@ -108,25 +107,6 @@ final class EnergyManager
         }
         $variable = IPS_GetVariable($mode);
         return $variable['VariableType'] === 1 && ($variable['VariableCustomAction'] ?: $variable['VariableAction']) === $manager;
-    }
-
-    private static function loadCondition(mixed $condition): bool
-    {
-        if (!is_array($condition) && !is_string($condition)) {
-            return false;
-        }
-        $items = is_array($condition) ? $condition : json_decode($condition === '' ? '[]' : $condition, true);
-        if (!is_array($items)) {
-            return false;
-        }
-        if ($items === []) {
-            return true;
-        }
-        try {
-            return @IPS_IsConditionPassing(json_encode($items, JSON_THROW_ON_ERROR));
-        } catch (\Throwable) {
-            return false;
-        }
     }
 
     public static function prices(int $variable): array

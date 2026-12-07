@@ -90,7 +90,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyBoolean('ImportLimitEnabled', false);
         $this->RegisterPropertyInteger('MaximumGridImport', 0);
         $this->RegisterPropertyInteger('ImportHeadroom', 200);
-        $this->RegisterPropertyBoolean('AllowSurplusLoads', false);
         $this->RegisterPropertyString('ManagedLoads', '[]');
         $this->RegisterPropertyBoolean('PeakPushEnabled', false);
         $this->RegisterPropertyString('PeakPushVisualizations', '[]');
@@ -163,7 +162,25 @@ class PVOptimierung extends IPSModule
         foreach (['MinimumPrice', 'UseForecast', 'MinimumForecast', 'OnMissingData', 'CurtailmentMode', 'BatteryLevelVariable', 'BatteryFullLevel'] as $property) {
             unset($config[$property]);
         }
-        unset($config['BatteryLookahead']);
+        unset($config['BatteryLookahead'], $config['AllowSurplusLoads'], $state['surplusAt'], $state['loadChangedAt']);
+        $loads = json_decode($config['ManagedLoads'] ?? '[]', true);
+        if (is_array($loads)) {
+            $oldLoads = $loads;
+            foreach ($loads as $index => &$load) {
+                if (!is_array($load)) {
+                    continue;
+                }
+                if (($load['Surplus'] ?? false) && !($load['Shed'] ?? false)) {
+                    unset($loads[$index]);
+                    continue;
+                }
+                unset($load['Surplus']);
+            }
+            unset($load);
+            if ($loads !== $oldLoads) {
+                $config['ManagedLoads'] = json_encode(array_values($loads), JSON_THROW_ON_ERROR);
+            }
+        }
         if (isset($config['MinimumBatteryMargin'])) {
             $swiss = ($config['Currency'] ?? '') === 'CHF';
             $field = $swiss ? 'HighPriceDifferenceRappen' : 'HighPriceDifference';
@@ -217,7 +234,7 @@ class PVOptimierung extends IPSModule
         $config = array_diff_key($config, self::LEGACY_BATTERY_SETTINGS);
         $this->migrateBatteryOperatingLimits($config, $source);
         ForecastSources::migrate($config, $state, new DateTimeZone(date_default_timezone_get()));
-        if ($config === $original) {
+        if ($config === $original && $state === $originalState) {
             return '';
         }
         if ($state !== $originalState) {
@@ -420,7 +437,6 @@ class PVOptimierung extends IPSModule
         $batteryPricing = $this->batteryArbitrageEnabled();
         $peakPush = $this->ReadPropertyBoolean('PeakPushEnabled');
         $limit = $this->ReadPropertyBoolean('ImportLimitEnabled');
-        $surplus = $this->ReadPropertyBoolean('AllowSurplusLoads');
         $issues = [];
         if (!$energy['available']) {
             $instances = IPS_GetInstanceListByModuleID(EnergyManager::MODULE_ID);
@@ -489,11 +505,11 @@ class PVOptimierung extends IPSModule
                 }
             }
         }
-        if ($energy['available'] && ($limit || $surplus)) {
+        if ($energy['available'] && $limit) {
             if ($energy['import'] === null || $energy['export'] === null) {
                 $issues[] = 'Im Energie Manager den relativen Überschussmodus mit gültigen Netzbezugs- und Einspeisewerten einrichten.';
             }
-            array_push($issues, ...$this->loadConfigurationIssues($energy, $limit, $surplus));
+            array_push($issues, ...$this->loadConfigurationIssues($energy));
         }
         array_push($issues, ...$this->plantConfigurationIssues($energy), ...$this->forecastConfigurationIssues());
         if ($this->ReadPropertyInteger('BatteryActionVariable') > 0 && $this->batteryControlTarget() === null) {
@@ -502,19 +518,14 @@ class PVOptimierung extends IPSModule
         return $issues;
     }
 
-    private function loadConfigurationIssues(array $energy, bool $limit, bool $surplus): array
+    private function loadConfigurationIssues(array $energy): array
     {
         $issues = [];
         $rows = $this->managedLoadSettings();
-        $selected = $this->selectedLoads($energy);
-        $surplusSelected = false;
         foreach ($rows as $index => $row) {
-            $shed = $limit && ($row['Shed'] ?? false);
-            $useSurplus = $surplus && ($row['Surplus'] ?? false);
-            if (!$shed && !$useSurplus) {
+            if (!($row['Shed'] ?? false)) {
                 continue;
             }
-            $surplusSelected = $surplusSelected || $useSurplus;
             $id = (int) ($row['ModeVariable'] ?? 0);
             $load = $energy['loads'][$id] ?? null;
             $name = $load['name'] ?? 'Verbraucher in Zeile ' . ((int) $index + 1);
@@ -522,15 +533,9 @@ class PVOptimierung extends IPSModule
                 $issues[] = $name . ' benötigt eine schaltbare Modusvariable aus dem ausgewählten Energie Manager.';
                 continue;
             }
-            if ($shed && $load['power'] === null) {
+            if ($load['power'] === null) {
                 $issues[] = $name . ' benötigt einen aktuellen Leistungsmesswert im Energie Manager.';
             }
-            if ($useSurplus && $selected[$id]['watts'] <= 0) {
-                $issues[] = 'Für ' . $name . ' die Maximalleistung für das Einschalten bei Überschuss hinterlegen.';
-            }
-        }
-        if ($surplus && !$surplusSelected) {
-            $issues[] = 'Für die Überschussnutzung mindestens einen Verbraucher auswählen und die entsprechende Checkbox setzen.';
         }
         return $issues;
     }
@@ -1209,14 +1214,14 @@ class PVOptimierung extends IPSModule
             if (in_array($id, $existing, true)) {
                 continue;
             }
-            $rows[] = ['ModeVariable' => $id, 'Shed' => false, 'Surplus' => false, 'RatedPower' => 0];
+            $rows[] = ['ModeVariable' => $id, 'Shed' => false, 'RatedPower' => 0];
             $added++;
         }
         if ($added === 0) {
             return 'Alle steuerbaren Verbraucher aus dem Energie Manager sind bereits in der Tabelle.';
         }
         $this->UpdateFormField('ManagedLoads', 'values', json_encode($rows, JSON_THROW_ON_ERROR));
-        return sprintf('%d Verbraucher in die Tabelle aufgenommen. Gewünschte Steuerung markieren und übernehmen.', $added);
+        return sprintf('%d Verbraucher in die Tabelle aufgenommen. Geräte für die Netzbezugsgrenze markieren und übernehmen.', $added);
     }
 
     public function ImportEnergyManagerPlants(): string
@@ -1341,11 +1346,6 @@ class PVOptimierung extends IPSModule
             } elseif ($setup === 'curtail') {
                 $price = -0.05;
                 $example['export'] = 4000.0;
-                foreach ($selection as $id => $selected) {
-                    if ($selected['surplus']) {
-                        $example['loads'][$id]['mode'] = 1;
-                    }
-                }
             } elseif ($setup === 'import') {
                 $example['import'] = ($options['importLimit'] ?? 4000) + 500;
                 foreach ($selection as $id => $selected) {
@@ -1359,9 +1359,7 @@ class PVOptimierung extends IPSModule
                 $example['import'] = $example['export'] = null;
             }
             [$watts, $batteryStatus] = EnergyPlan::battery($example, $future, $price, $options, $now, false);
-            $loadPlan = EnergyPlan::loads($example, $selection, [], [
-                'limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus'],
-            ], $price);
+            $loadPlan = EnergyPlan::loads($example, $selection, [], $options['importLimit'], $options['headroom']);
             $decision = $this->recommendation($price);
             $lines[] = '';
             $lines[] = $label;
@@ -1371,7 +1369,7 @@ class PVOptimierung extends IPSModule
                 $id = $loadPlan['id'];
                 $example['loads'][$id]['mode'] = $loadPlan['mode'];
                 $after = EnergyPlan::loads($example, [], [$id => ['set' => $loadPlan['mode'], 'watts' => $selection[$id]['watts']]],
-                    ['limit' => null, 'headroom' => $options['headroom'], 'surplus' => false], null);
+                    null, $options['headroom']);
                 if (($after['mode'] ?? null) === EnergyManager::LOAD_AUTOMATIC) {
                     $lines[] = 'Verbraucher nach Ende · zurück auf Automatisch';
                 }
@@ -2130,7 +2128,7 @@ class PVOptimierung extends IPSModule
             }
         }
         $integration = $this->coordinateEnergy(
-            $state, $energy, $batteryPrices, $batteryPrice, $compensation, $now, $energyOptions,
+            $state, $energy, $batteryPrices, $batteryPrice, $now, $energyOptions,
             $journal, $journalContext, $batteryWindow, $manualBattery['command'] ?? null
         );
         $windowPlanned = $batteryWindow !== null && $manualBattery === null && $this->batteryArbitrageEnabled() && $batteryReady;
@@ -2152,9 +2150,9 @@ class PVOptimierung extends IPSModule
         $projectedProfit = $storageProjection['profit'] ?? null;
         $this->notifyPeak($state, $peakHint, $now);
         if ($manualPV === null) {
-            [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $integration['surplusChanging']);
+            [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now);
         } else {
-            unset($state['pvCurtailment']);
+            unset($state['pvCurtailment'], $state['pvSurplusWait']);
             $pvDecision = $manualPV['command'] === 'release';
             $goodWeFirst = false;
             $pvWait = '';
@@ -2560,7 +2558,6 @@ class PVOptimierung extends IPSModule
             'preserveForPeak' => $battery['preserveForPeak'] ?? false,
             'importLimit' => $this->ReadPropertyBoolean('ImportLimitEnabled') ? max(0, $this->ReadPropertyInteger('MaximumGridImport')) : null,
             'headroom' => max(0, $this->ReadPropertyInteger('ImportHeadroom')),
-            'surplus' => $this->ReadPropertyBoolean('AllowSurplusLoads'),
         ];
     }
 
@@ -2576,7 +2573,6 @@ class PVOptimierung extends IPSModule
             $nominal = $energy['loads'][$id]['nominal'];
             $selected[$id] = [
                 'shed' => (bool) ($row['Shed'] ?? false),
-                'surplus' => (bool) ($row['Surplus'] ?? false),
                 'watts' => max(is_finite($power) ? $power : 0, is_finite($nominal) ? $nominal : 0, 0),
             ];
         }
@@ -2693,7 +2689,7 @@ class PVOptimierung extends IPSModule
     }
 
     private function coordinateEnergy(
-        array &$state, array $energy, array $prices, ?float $batteryPrice, ?float $pvPrice, int $now, array $options,
+        array &$state, array $energy, array $prices, ?float $batteryPrice, int $now, array $options,
         ControlJournal $journal, array $context, ?array $window, ?int $manualWatts = null
     ): array {
         $owner = $state['batteryCommand'] ?? [];
@@ -2760,7 +2756,7 @@ class PVOptimierung extends IPSModule
             if (!isset($energy['loads'][$id]) && EnergyManager::loadActionAvailable($id, $record['manager'] ?? 0)) {
                 $mode = EnergyManager::number($id);
                 $energy['loads'][$id] = ['name' => IPS_GetName($id), 'mode' => $mode === null ? null : (int) $mode,
-                    'power' => null, 'controllable' => true, 'condition' => false, 'locked' => false];
+                    'power' => null, 'controllable' => true];
             }
             $current = $energy['loads'][$id]['mode'] ?? null;
             if ($current !== null && $current !== $record['set'] && $now - $record['at'] >= 45) {
@@ -2769,12 +2765,7 @@ class PVOptimierung extends IPSModule
                 unset($selection[$id]);
             }
         }
-        $loadOptions = [
-            'limit' => $options['importLimit'], 'headroom' => $options['headroom'], 'surplus' => $options['surplus'],
-            'settling' => $now - ($state['loadChangedAt'] ?? 0) < 45 || $watts > max(0, $owner['watts'] ?? 0),
-        ];
-        $loadPlan = EnergyPlan::loads($energy, $selection, $owned, $loadOptions, $pvPrice);
-        $surplusChanging = false;
+        $loadPlan = EnergyPlan::loads($energy, $selection, $owned, $options['importLimit'], $options['headroom']);
         if ($loadPlan !== []) {
             $id = $loadPlan['id'];
             $name = $energy['loads'][$id]['name'];
@@ -2794,18 +2785,12 @@ class PVOptimierung extends IPSModule
             if ($attempted) {
                 $journal->command('load:' . $id, [
                     'kind' => 'load', 'device' => $name, 'reason' => $loadPlan['reason'],
-                    'action' => match ($loadPlan['mode']) {
-                        EnergyManager::LOAD_ACTIVE => 'Überschussnutzung einschalten',
-                        EnergyManager::LOAD_INACTIVE => 'Verbraucher sperren',
-                        default => 'Automatik wieder freigeben',
-                    },
+                    'action' => $loadPlan['restore'] ? 'Automatik wieder freigeben' : 'Verbraucher sperren',
                     'importLimit' => $options['importLimit'],
                 ] + $context, [$id => $loadPlan['mode']], (bool) $accepted || $applied, !$loadPlan['restore']);
             }
             if ($attempted && ($accepted || $applied)) {
                 $status[] = $name . ' · ' . $loadPlan['reason'];
-                $state['loadChangedAt'] = $now;
-                $surplusChanging = $loadPlan['mode'] === EnergyManager::LOAD_ACTIVE;
                 if ($loadPlan['restore']) {
                     if ($applied) {
                         unset($owned[$id]);
@@ -2834,7 +2819,7 @@ class PVOptimierung extends IPSModule
             }
         }
         return [
-            'status' => $status, 'batteryStatus' => $batteryStatus, 'surplusChanging' => $surplusChanging,
+            'status' => $status, 'batteryStatus' => $batteryStatus,
             'batteryReason' => $batteryReason, 'preparing' => $manualWatts === null && ($watts > 0 || ($plan[2] ?? false)),
         ];
     }
@@ -2929,17 +2914,15 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now, bool $surplusChanging): array
+    private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now): array
     {
         if ($decision !== false || !$this->automaticControlEnabled()) {
-            unset($state['pvCurtailment'], $state['surplusAt']);
+            unset($state['pvCurtailment'], $state['pvSurplusWait']);
             return [$decision, false, ''];
         }
         if ($energy['export'] === null) {
+            unset($state['pvCurtailment'], $state['pvSurplusWait']);
             return [null, false, 'PV-Abregelung wartet auf den Netzzähler'];
-        }
-        if ($surplusChanging) {
-            $state['surplusAt'] = $now;
         }
         $stage = $state['pvCurtailment'] ?? [];
         $goodWeLimit = null;
@@ -2952,8 +2935,12 @@ class PVOptimierung extends IPSModule
             }
         }
         $exportLimit = max(50.0, $goodWeLimit ?? 0);
+        $excess = $energy['export'] > $exportLimit;
+        if (!$excess) {
+            unset($state['pvSurplusWait']);
+        }
         if ($stage === []) {
-            if ($energy['export'] <= $exportLimit) {
+            if (!$excess) {
                 return [null, false, 'Netzeinspeisung innerhalb der Abregelungsgrenze'];
             }
         } elseif ($energy['import'] !== null && $energy['import'] > 50 && $energy['export'] <= 50) {
@@ -2965,16 +2952,42 @@ class PVOptimierung extends IPSModule
         } else {
             unset($stage['importSince']);
         }
-        if ($now - ($state['surplusAt'] ?? 0) < 45) {
-            $state['pvCurtailment'] = $stage;
-            return [$stage === [] ? null : false, $stage !== [] && !$stage['all'], 'PV-Abregelung wartet auf die Überschussnutzung der Verbraucher'];
+        if ($excess && !($stage['all'] ?? false) && !$this->consumersSettled($state, $energy, $now)) {
+            if ($stage !== []) {
+                $state['pvCurtailment'] = $stage;
+            }
+            return [$stage === [] ? null : false, $stage !== [], 'PV-Abregelung wartet auf den Energie Manager'];
         }
         $stage = $stage === [] ? ['start' => $now, 'all' => $goodWeLimit === null] : $stage;
-        if ($now - $stage['start'] >= 45 && $energy['export'] > $exportLimit) {
+        if ($excess && $now - $stage['start'] >= 45) {
             $stage['all'] = true;
         }
         $state['pvCurtailment'] = $stage;
         return [false, !$stage['all'], ''];
+    }
+
+    private function consumersSettled(array &$state, array $energy, int $now): bool
+    {
+        if ($energy['loads'] === []) {
+            unset($state['pvSurplusWait']);
+            return true;
+        }
+        $measurements = ['planned' => $energy['plannedLoad'] ?? null]
+            + array_map(static fn(array $load): ?float => $load['power'], $energy['loads']);
+        $previous = $state['pvSurplusWait']['measurements'] ?? [];
+        $changed = count($measurements) !== count($previous);
+        foreach ($measurements as $id => $watts) {
+            $last = $previous[$id] ?? null;
+            if (!array_key_exists($id, $previous) || ($watts === null) !== ($last === null)
+                || ($watts !== null && abs($watts - $last) >= 50)) {
+                $changed = true;
+                break;
+            }
+        }
+        if ($changed) {
+            $state['pvSurplusWait'] = ['since' => $now, 'measurements' => $measurements];
+        }
+        return $now - $state['pvSurplusWait']['since'] >= max(45, $energy['updateInterval'] ?? 0);
     }
 
     private function automaticControlEnabled(): bool

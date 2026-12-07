@@ -135,6 +135,7 @@
                 <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
             </button>
             <span id="batteryArbitrageFeedback" class="detail" role="status"></span>
+            <button id="openJournal" type="button" aria-controls="journalPanel" aria-expanded="false">Regelungsverlauf</button>
         </div>
         <p id="status" aria-live="polite"></p>
     </header>
@@ -201,6 +202,10 @@
                 <p id="batteryHistoryGoal" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
                 <p id="storageProfitItem" hidden>Möglicher Mehrerlös über die Preisvorschau · <output id="storageProfit">—</output></p>
+                <dl id="storageProfitSources" class="battery-prices" hidden>
+                    <div><dt>Solarüberschuss</dt><dd id="storageSolarProfit">—</dd></div>
+                    <div><dt>Netzladung</dt><dd id="storageGridProfit">—</dd></div>
+                </dl>
                 <p id="storageProjectionDetail" hidden></p>
             </div>
         </section>
@@ -219,7 +224,7 @@
         </section>
     </div>
     <details id="journalPanel" class="panel journal">
-        <summary>Regelungsverlauf</summary>
+        <summary id="journalSummary">Regelungsverlauf</summary>
         <div class="control journal-filters">
             <label>Datum <input id="journalDate" type="date"></label>
             <label>Bereich
@@ -320,15 +325,19 @@
             }));
         }
         get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
-        get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
+        const storageCurrency = state.currency || 'EUR';
+        get('storageProfit').textContent = display(state.projectedStorageProfit, storageCurrency, 2);
         const storageProjection = state.storageProjection;
+        get('storageProfitSources').hidden = !storageProjection;
         const projectionDetail = get('storageProjectionDetail');
         projectionDetail.hidden = !storageProjection;
         if (storageProjection) {
+            const sourceSummary = (profit, energy) => display(profit, storageCurrency, 2) + ' · ' + display(energy, 'kWh', 2) + ' laden';
+            get('storageSolarProfit').textContent = storageProjection.solarForecastAvailable
+                ? sourceSummary(storageProjection.solarProfit, storageProjection.solarCharge) : 'Stundenprognose oder Hausverbrauch fehlt';
+            get('storageGridProfit').textContent = sourceSummary(storageProjection.gridProfit, storageProjection.gridCharge);
             const parts = [display(storageProjection.capacity, 'kWh', 1) + ' nutzbar'];
             if (storageProjection.feedIn > 0) {
-                if (storageProjection.solarCharge > 0) parts.push('Solarladung ' + display(storageProjection.solarCharge, 'kWh', 2));
-                if (storageProjection.gridCharge > 0) parts.push('Netzladung ' + display(storageProjection.gridCharge, 'kWh', 2));
                 parts.push('zusätzliche Einspeisung ' + display(storageProjection.feedIn, 'kWh', 2));
             }
             if (Number.isFinite(storageProjection.until)) {
@@ -898,6 +907,15 @@
             draw();
         });
     }
+    get('openJournal').addEventListener('click', () => {
+        const panel = get('journalPanel');
+        panel.open = true;
+        panel.scrollIntoView?.({block: 'start'});
+        get('journalSummary').focus?.({preventScroll: true});
+    });
+    get('journalPanel').addEventListener('toggle', event => {
+        get('openJournal').setAttribute('aria-expanded', String(event.currentTarget.open));
+    });
     get('journalDate').addEventListener('change', event => {
         journalDay = event.target.value || undefined;
         renderJournal();
