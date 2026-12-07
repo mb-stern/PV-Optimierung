@@ -77,6 +77,22 @@
     .chart-notes p { margin: 0; }
     .chart-notes:not(:has(> :not([hidden]))) { display: none; }
     .price-context { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+    .price-plot { position: relative; }
+    .event-pins { position: absolute; inset: 0; pointer-events: none; }
+    .event-pin { position: absolute; top: 4px; transform: translateX(-50%); display: grid; place-items: center; width: 21px; height: 21px; padding: 0; border: 1px solid var(--price); border-radius: 50%; background: var(--surface); color: var(--ink); font: 600 11px system-ui; pointer-events: auto; cursor: pointer; }
+    .event-pin:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .journal { margin-top: 8px; }
+    .journal summary { cursor: pointer; padding: 3px 0; }
+    .journal > summary { font-weight: 700; }
+    .journal-filters label { display: flex; gap: 6px; align-items: center; }
+    .journal-filters input, .journal-filters select { min-height: 34px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
+    .journal-list { margin: 10px 0 0; padding: 0; list-style: none; }
+    .journal-list li { border-top: 1px solid var(--line); padding: 6px 0; }
+    .journal-line { display: inline-grid; width: calc(100% - 23px); grid-template-columns: minmax(112px, auto) minmax(0, 1fr) auto; gap: 5px 12px; align-items: baseline; margin-left: 6px; vertical-align: top; }
+    .journal-context { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 4px 16px; }
+    .journal-context dt { font-size: 12px; color: var(--muted); }
+    .journal-context dd { margin: 2px 0 0; }
+    .journal-context > div:first-child { flex: 0 0 100%; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
     #gridHistoryDirection { margin: 4px 0 0; }
@@ -91,6 +107,9 @@
         .metric output { font-size: clamp(17px, 4.7vw, 22px); }
         .panel { padding: 9px; }
         canvas { height: clamp(140px, 42vw, 190px); }
+        .journal-line { grid-template-columns: minmax(0, 1fr) auto; }
+        .journal-line strong { grid-column: 1 / -1; grid-row: 2; }
+        .journal-context { margin-inline-start: 6px; }
     }
     @media (max-width: 360px) {
         .metrics { grid-template-columns: minmax(0, 1fr); }
@@ -150,7 +169,10 @@
                 <p id="peakHint" hidden></p>
                 <p id="priceThreshold" hidden></p>
             </div>
-            <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
+            <div class="price-plot">
+                <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
+                <div id="priceMarkers" class="event-pins" aria-label="Eingriffe im angezeigten Zeitraum"></div>
+            </div>
             <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
             <p id="marketError" class="detail" hidden></p>
         </section>
@@ -195,6 +217,22 @@
             </div>
         </section>
     </div>
+    <details id="journalPanel" class="panel journal">
+        <summary>Regelungsverlauf</summary>
+        <div class="control journal-filters">
+            <label>Datum <input id="journalDate" type="date"></label>
+            <label>Bereich
+                <select id="journalKind">
+                    <option value="all">Alle</option>
+                    <option value="pv">PV-Anlagen</option>
+                    <option value="battery">Speicher</option>
+                    <option value="load">Verbraucher</option>
+                </select>
+            </label>
+        </div>
+        <p id="journalEmpty" class="empty" hidden>Für diese Auswahl gibt es keine Einträge.</p>
+        <ol id="journalEntries" class="journal-list" aria-label="Regelentscheide und Stellbefehle"></ol>
+    </details>
 </main>
 <script>
     let state = {};
@@ -203,6 +241,13 @@
     let forecastDay;
     let priceInterval;
     let gridMinutes = 360;
+    let journalDay;
+    let journalCategory = 'all';
+    let selectedJournalEvent;
+    let journalRenderKey;
+    let journalMarkerKey;
+    let journalZone;
+    let journalDayFormat;
     const forecastHourButtons = ['forecastHoursBoth', 'forecastHoursToday', 'forecastHoursTomorrow'];
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
@@ -324,6 +369,7 @@
             get(id).textContent = state[id] || '';
             get(id).hidden = !state[id];
         }
+        renderJournal();
         draw();
     }
 
@@ -521,6 +567,133 @@
         return startDay + ' ' + hour(row.start) + '–' + (startDay === endDay ? '' : endDay + ' ') + hour(row.end);
     }
 
+    const journalStatus = {
+        planned: 'Geplant', sent: 'Gesendet', confirmed: 'In Symcon bestätigt',
+        rejected: 'Abgelehnt', unconfirmed: 'Rückmeldung fehlt', superseded: 'Vor Rückmeldung abgelöst',
+    };
+
+    function journalDateKey(time) {
+        const zone = state.zone || 'UTC';
+        if (journalZone !== zone) {
+            journalZone = zone;
+            journalDayFormat = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'});
+        }
+        return journalDayFormat.format(time * 1000);
+    }
+
+    function journalPrice(value, currency) {
+        return currency === 'CHF' ? display(value * 100, 'Rp./kWh', 2) : display(value, (currency || 'EUR') + '/kWh', 4);
+    }
+
+    function journalRow(event) {
+        const row = document.createElement('li');
+        const details = document.createElement('details');
+        details.open = selectedJournalEvent === event.id;
+        const summary = document.createElement('summary');
+        summary.id = 'journal-entry-' + event.id;
+        summary.addEventListener('click', () => { selectedJournalEvent = details.open ? undefined : event.id; });
+        const line = document.createElement('span');
+        line.className = 'journal-line';
+        const time = document.createElement('span');
+        time.className = 'detail readout';
+        time.textContent = event.end === null ? 'Seit ' + date(event.start) + ' ' + hour(event.start)
+            : event.end === event.start ? date(event.start) + ' ' + hour(event.start) : intervalLabel(event);
+        const title = document.createElement('strong');
+        title.textContent = event.device + ' · ' + event.action;
+        const status = document.createElement('span');
+        status.className = 'detail';
+        status.textContent = journalStatus[event.status] || '';
+        line.append(time, title, status);
+        summary.append(line);
+
+        const context = document.createElement('dl');
+        context.className = 'journal-context';
+        const add = (label, content) => {
+            const item = document.createElement('div');
+            const key = document.createElement('dt');
+            const value = document.createElement('dd');
+            key.textContent = label;
+            value.textContent = content;
+            item.append(key, value);
+            context.append(item);
+        };
+        add('Grund', event.reason);
+        if (event.window) add('Hochpreisfenster', intervalLabel(event.window) + ' · Basisvergütung bis ' + journalPrice(event.window.value, event.currency));
+        if (Number.isFinite(event.price)) add(event.basePrice ? 'Basisvergütung beim Stellbefehl' : 'Einspeisevergütung beim Stellbefehl', journalPrice(event.price, event.currency));
+        if (Number.isFinite(event.purchase)) add('Bezugstarif', journalPrice(event.purchase, event.currency));
+        if (Number.isFinite(event.export)) add('Netzeinspeisung beim Stellbefehl', display(event.export, 'W', 0));
+        if (Number.isFinite(event.import)) add('Netzbezug beim Stellbefehl', display(event.import, 'W', 0));
+        if (Number.isFinite(event.importLimit)) add('Bezugsgrenze', display(event.importLimit, 'W', 0));
+        if (Number.isFinite(event.soc)) add('Speicher beim Start', display(event.soc, '%', 1));
+        if (event.feedbackAt) add('Stellwert bestätigt um', hour(event.feedbackAt));
+        if (Number.isFinite(event.measured)) add('Gemessene Leistung um ' + hour(event.measuredAt), display(Math.abs(event.measured), 'W', 0));
+        if (event.error) add('Rückmeldung', event.error);
+        details.append(summary, context);
+        row.append(details);
+        return row;
+    }
+
+    function renderJournal() {
+        const now = state.now || Date.now() / 1000;
+        const today = journalDateKey(now);
+        const day = journalDay || today;
+        const dateInput = get('journalDate');
+        dateInput.value = day;
+        dateInput.max = today;
+        dateInput.min = journalDateKey(now - 30 * 86400);
+        get('journalKind').value = journalCategory;
+        const events = state.controlJournal || [];
+        const key = JSON.stringify([day, today, journalCategory, selectedJournalEvent, events]);
+        if (key === journalRenderKey) return;
+        journalRenderKey = key;
+        const selected = events.filter(event => (journalCategory === 'all' || event.kind === journalCategory)
+            && journalDateKey(event.start) <= day && journalDateKey(event.end ?? now) >= day);
+        get('journalEmpty').hidden = selected.length > 0;
+        get('journalEntries').replaceChildren(...selected.map(journalRow));
+    }
+
+    function openJournal(event) {
+        journalDay = journalDateKey(event.start);
+        if (journalCategory !== 'all' && journalCategory !== event.kind) journalCategory = 'all';
+        selectedJournalEvent = event.id;
+        get('journalPanel').open = true;
+        renderJournal();
+        const target = get('journal-entry-' + event.id);
+        target?.scrollIntoView?.({block: 'nearest'});
+        target?.focus?.({preventScroll: true});
+    }
+
+    function drawJournalMarkers(chart, from, to) {
+        const markers = get('priceMarkers');
+        const groups = [];
+        if (chart) {
+            const actions = (state.controlJournal || [])
+                .filter(event => event.status !== 'planned' && event.start >= from && event.start < to)
+                .sort((a, b) => a.start - b.start);
+            for (const event of actions) {
+                const x = chart.x(event.start);
+                const last = groups.at(-1);
+                if (last && x - last.x < 23) last.events.push(event);
+                else groups.push({x, events: [event]});
+            }
+        }
+        const key = JSON.stringify(groups.map(group => group.events.map(event => event.id)));
+        if (journalMarkerKey !== key) {
+            journalMarkerKey = key;
+            markers.replaceChildren(...groups.map(({events}) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'event-pin';
+                button.textContent = events.length > 1 ? String(events.length) : '•';
+                button.title = events.map(event => hour(event.start) + ' · ' + event.device + ' · ' + event.action).join('\n');
+                button.setAttribute('aria-label', 'Regelungsverlauf öffnen · ' + button.title);
+                button.addEventListener('click', () => openJournal(events.at(-1)));
+                return button;
+            }));
+        }
+        groups.forEach((group, index) => { markers.children[index].style.left = group.x + 'px'; });
+    }
+
     function totalForecast() {
         const chart = state.forecastChart;
         return chart?.rows ? chart : chart?.mixed;
@@ -679,8 +852,10 @@
             bars(price, barsInDisplayUnit, chart, from, to, 'price', now);
             if (from <= now && now < to) marker(price.ctx, chart.x(now), price.top, price.bottom);
             priceReadout(price, rows, from, to, now);
+            drawJournalMarkers(chart, from, to);
         } else {
             get('priceReadout').textContent = priceUnit();
+            drawJournalMarkers(null, 0, 0);
         }
     }
 
@@ -706,6 +881,14 @@
             draw();
         });
     }
+    get('journalDate').addEventListener('change', event => {
+        journalDay = event.target.value || undefined;
+        renderJournal();
+    });
+    get('journalKind').addEventListener('change', event => {
+        journalCategory = event.target.value;
+        renderJournal();
+    });
     handleMessage(__PV_INITIAL_DATA__);
     let pending;
     new ResizeObserver(() => {

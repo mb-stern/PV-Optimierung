@@ -10,11 +10,13 @@ require_once __DIR__ . '/BatteryControl.php';
 require_once __DIR__ . '/GoodWeBattery.php';
 require_once __DIR__ . '/PurchaseTariff.php';
 require_once __DIR__ . '/ArchiveHistory.php';
+require_once __DIR__ . '/ControlJournal.php';
 require_once __DIR__ . '/ForecastVerification.php';
 require_once __DIR__ . '/ForecastSources.php';
 
 use PVOptimization\ArchiveHistory;
 use PVOptimization\BatteryControl;
+use PVOptimization\ControlJournal;
 use PVOptimization\EnergyManager;
 use PVOptimization\EnergyPlan;
 use PVOptimization\GoodWeBattery;
@@ -99,6 +101,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('PeakPushHours', 3);
 
         $this->RegisterAttributeString('State', '{}');
+        $this->RegisterAttributeString('ControlJournal', '{}');
         $this->RegisterAttributeString('Tile', '{}');
         $this->RegisterAttributeInteger('AutomaticControlState', -1);
         $this->RegisterAttributeInteger('BatteryArbitrageState', -1);
@@ -2015,15 +2018,29 @@ class PVOptimierung extends IPSModule
             'samples' => ArchiveHistory::points([$levelVariable => 1.0], [$levelVariable => $batterySeries]),
         ] : null;
         $gridSamples = ArchiveHistory::points($energy['gridMeters'], $series);
+        $storedJournal = $this->ReadAttributeString('ControlJournal');
+        $journal = new ControlJournal(json_decode($storedJournal, true) ?? [], $now);
+        $journalContext = ['currency' => $currency, 'price' => $compensation, 'import' => $energy['import'], 'export' => $energy['export']];
         $batteryIssue = $this->batteryArbitrageIssue($energy);
         $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
-        $integration = $this->coordinateEnergy($state, $energy, $batteryPrices, $batteryPrice, $compensation, $now, $energyOptions, $manualBattery['command'] ?? null);
         $priceThreshold = EnergyPlan::highPriceThreshold($energyOptions['cost'], $energyOptions['highPriceDifference']);
         $peakHint = $this->peakHint($graphPrices, $priceThreshold, $energyOptions['lookahead'], $today->getTimezone(), $now);
         $batteryThreshold = EnergyPlan::minimumSalePrice($energyOptions['cost'], $energyOptions);
         $batteryWindow = $this->peakHint($batteryPrices, $batteryThreshold, $energyOptions['lookahead'], $today->getTimezone(), $now);
+        $integration = $this->coordinateEnergy(
+            $state, $energy, $batteryPrices, $batteryPrice, $compensation, $now, $energyOptions,
+            $journal, $journalContext, $batteryWindow, $manualBattery['command'] ?? null
+        );
         $windowPlanned = $batteryWindow !== null && $manualBattery === null && $this->batteryArbitrageEnabled() && $batteryReady;
+        $planning = $windowPlanned && $integration['preparing'];
+        if ($planning) {
+            $journal->plan('battery-plan', [
+                'kind' => 'battery', 'device' => $battery['name'], 'action' => 'Hochpreisfenster vorgemerkt',
+                'reason' => $integration['batteryReason'], 'window' => $batteryWindow,
+                'currency' => $currency, 'purchase' => $energyOptions['cost'], 'soc' => $battery['soc'],
+            ]);
+        }
         if ($batteryHistory !== null) {
             $batteryHistory['status'] = $integration['batteryStatus'];
             $batteryHistory['goal'] = $windowPlanned ? $energyOptions['target'] : null;
@@ -2039,7 +2056,10 @@ class PVOptimierung extends IPSModule
             $goodWeFirst = false;
             $pvWait = '';
         }
-        [$status, $plantStatuses] = $this->control($state, $plants, $pvDecision, $now, onlyGoodWe: $goodWeFirst, manualTargets: $manualPV['targets'] ?? null);
+        [$status, $plantStatuses] = $this->control(
+            $state, $plants, $pvDecision, $now, onlyGoodWe: $goodWeFirst, manualTargets: $manualPV['targets'] ?? null,
+            journal: $journal, context: $journalContext, handBackReason: $pvWait
+        );
         if ($pvWait !== '') {
             $status = $pvWait;
         }
@@ -2050,6 +2070,7 @@ class PVOptimierung extends IPSModule
         foreach (['forecastJournal', 'forecastCurtailment'] as $key) {
             $state[$key] = array_filter($state[$key] ?? [], static fn(string $date): bool => $date >= $oldestForecast, ARRAY_FILTER_USE_KEY);
         }
+        $this->updateControlJournal($state, $energy, $journal, $storedJournal, $planning);
         $batteryTarget = $this->batteryControlTarget($plants);
         $plantReadings = [];
         foreach ($plants as $index => $plant) {
@@ -2130,10 +2151,38 @@ class PVOptimierung extends IPSModule
             'forecastLabel' => $forecastLabel,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
+            'controlJournal' => $journal->entries(),
             'priceChartEnd' => $today->modify('+2 days')->getTimestamp(),
             'marketError' => $market['error'] ?? ($rate !== null ? '' : $this->exchangeMessage($exchange, $currency)),
             'forecastError' => $forecast['error'] ?? '',
         ]);
+    }
+
+    private function updateControlJournal(array $state, array $energy, ControlJournal $journal, string $stored, bool $planning): void
+    {
+        $active = $planning ? ['battery-plan' => []] : [];
+        foreach (json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [] as $id => $record) {
+            $active['pv:' . $id] = [];
+        }
+        foreach ($state['managedLoads'] ?? [] as $id => $record) {
+            $active['load:' . $id] = ['watts' => $energy['loads'][$id]['power'] ?? null];
+        }
+        $batteryCommand = $state['batteryCommand'] ?? [];
+        $binding = $batteryCommand['binding'] ?? null;
+        if ($binding !== null && (($batteryCommand['watts'] ?? 0) !== 0 || ($batteryCommand['holdMode'] ?? null) !== null)) {
+            $active['battery:' . $binding['power']] = ['watts' => $energy['batteries'][$binding['battery']]['power'] ?? null];
+        }
+        $journal->update($active, static function (int $id): mixed {
+            try {
+                return IPS_VariableExists($id) ? GetValue($id) : null;
+            } catch (Throwable) {
+                return null;
+            }
+        });
+        $updated = json_encode($journal->data(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        if ($updated !== $stored) {
+            $this->WriteAttributeString('ControlJournal', $updated);
+        }
     }
 
     private function forecastDaylightStatus(array $state, DateTimeImmutable $now): array
@@ -2527,8 +2576,10 @@ class PVOptimierung extends IPSModule
         $state['pushTargets'] = $deliveries;
     }
 
-    private function coordinateEnergy(array &$state, array $energy, array $prices, ?float $batteryPrice, ?float $pvPrice, int $now, array $options, ?int $manualWatts = null): array
-    {
+    private function coordinateEnergy(
+        array &$state, array $energy, array $prices, ?float $batteryPrice, ?float $pvPrice, int $now, array $options,
+        ControlJournal $journal, array $context, ?array $window, ?int $manualWatts = null
+    ): array {
         $owner = $state['batteryCommand'] ?? [];
         $battery = $energy['battery'];
         $cost = $manualWatts === null ? ($state['recentBatteryCharge'] ?? []) : [];
@@ -2560,7 +2611,12 @@ class PVOptimierung extends IPSModule
                 $batteryStatus .= ' · Netzbezugsgrenze hat Vorrang';
             }
         }
-        $actionStatus = $this->applyBatteryPlan($state, $energy, $watts, $now, $hold ? GoodWeBattery::SOLAR_CHARGE : null);
+        $batteryReason = $manualWatts === null ? $batteryStatus : 'Manueller Speicherbefehl';
+        $batteryContext = [
+            'reason' => $batteryReason, 'price' => $batteryPrice, 'basePrice' => true, 'purchase' => $options['cost'],
+            'window' => $manualWatts === null && ($watts > 0 || $hold) ? $window : null,
+        ] + $context;
+        $actionStatus = $this->applyBatteryPlan($state, $energy, $watts, $now, $hold ? GoodWeBattery::SOLAR_CHARGE : null, $journal, $batteryContext);
         if ($manualWatts === null && $cost === [] && $watts > 0 && ($state['batteryCommand']['watts'] ?? 0) > 0 && $battery !== null) {
             $cost = [
                 'battery' => $battery['key'], 'currency' => $currency, 'price' => $options['cost'],
@@ -2618,6 +2674,17 @@ class PVOptimierung extends IPSModule
                 // The mode is read back below in case the change took effect before the error.
             }
             $applied = EnergyManager::number($id) === (float) $loadPlan['mode'];
+            if ($attempted) {
+                $journal->command('load:' . $id, [
+                    'kind' => 'load', 'device' => $name, 'reason' => $loadPlan['reason'],
+                    'action' => match ($loadPlan['mode']) {
+                        EnergyManager::LOAD_ACTIVE => 'Überschussnutzung einschalten',
+                        EnergyManager::LOAD_INACTIVE => 'Verbraucher sperren',
+                        default => 'Automatik wieder freigeben',
+                    },
+                    'importLimit' => $options['importLimit'],
+                ] + $context, [$id => $loadPlan['mode']], (bool) $accepted || $applied, !$loadPlan['restore']);
+            }
             if ($attempted && ($accepted || $applied)) {
                 $status[] = $name . ' · ' . $loadPlan['reason'];
                 $state['loadChangedAt'] = $now;
@@ -2649,11 +2716,15 @@ class PVOptimierung extends IPSModule
                 $status[] = $load['name'] . ' · ' . round($load['power']) . ' W';
             }
         }
-        return ['status' => $status, 'batteryStatus' => $batteryStatus, 'surplusChanging' => $surplusChanging];
+        return [
+            'status' => $status, 'batteryStatus' => $batteryStatus, 'surplusChanging' => $surplusChanging,
+            'batteryReason' => $batteryReason, 'preparing' => $manualWatts === null && ($watts > 0 || ($plan[2] ?? false)),
+        ];
     }
 
-    private function applyBatteryPlan(array &$state, array $energy, int $watts, int $now, ?int $holdMode = null): string
-    {
+    private function applyBatteryPlan(
+        array &$state, array $energy, int $watts, int $now, ?int $holdMode, ControlJournal $journal, array $context
+    ): string {
         $previous = $state['batteryCommand'] ?? [];
         if ($previous === [] && $watts === 0 && $holdMode === null) {
             return '';
@@ -2707,8 +2778,25 @@ class PVOptimierung extends IPSModule
             'attempt' => $now,
             'status' => $message,
         ];
+        $expected = $binding['signed'] ? [$binding['power'] => $next] : [$binding['mode'] => $next, $binding['power'] => abs($watts)];
+        $needsCommand = $current !== (float) $next || EnergyManager::number($binding['power']) !== (float) $expected[$binding['power']];
+        $battery = $energy['batteries'][$binding['battery']] ?? null;
+        $journalEntry = [
+            'kind' => 'battery', 'device' => $battery['name'] ?? 'Batteriespeicher', 'soc' => $battery['soc'] ?? null,
+            'action' => match (true) {
+                $holdMode !== null => 'Speicher für Hochpreisfenster reservieren',
+                $watts > 0 => 'Speicher laden · ' . $watts . ' W',
+                $watts < 0 => 'Speicher entladen · ' . abs($watts) . ' W',
+                default => 'Speicher an Normalbetrieb zurückgeben',
+            },
+            'direction' => $watts < 0 ? -1 : 1,
+        ] + $context;
+        $key = 'battery:' . $binding['power'];
         try {
             BatteryControl::apply($binding, $watts, $holdMode);
+            if ($needsCommand) {
+                $journal->command($key, $journalEntry, $expected, true, $watts !== 0 || $holdMode !== null);
+            }
             if ($watts === 0 && BatteryControl::current($binding) === (float) $next && EnergyManager::number($binding['power']) === 0.0) {
                 if ($holdMode !== null) {
                     return 'Speicher reserviert · Laden nur aus Solarstrom';
@@ -2718,6 +2806,7 @@ class PVOptimierung extends IPSModule
             }
             return $message;
         } catch (Throwable $error) {
+            $journal->command($key, $journalEntry + ['error' => $error->getMessage()], $expected, false, false);
             $state['batteryCommand']['status'] = $error->getMessage();
             return $error->getMessage();
         }
@@ -2876,20 +2965,24 @@ class PVOptimierung extends IPSModule
         return $compensation === null ? null : $compensation >= 0;
     }
 
-    private function control(array &$state, array $plants, ?bool $decision, int $now, bool $simulate = false, bool $onlyGoodWe = false, ?array $manualTargets = null): array
-    {
+    private function control(
+        array &$state, array $plants, ?bool $decision, int $now, bool $simulate = false, bool $onlyGoodWe = false,
+        ?array $manualTargets = null, ?ControlJournal $journal = null, array $context = [], string $handBackReason = ''
+    ): array {
         $description = $manualTargets !== null ? ($decision ? 'Manueller PV-Test · Gerätegrenze' : 'Manueller PV-Test · Abregelungsgrenze') : match ($decision) {
             true => 'Keine preisbedingte PV-Abregelung',
             false => 'Negative Einspeisevergütung',
             null => 'Regeldaten fehlen',
         };
+        $names = array_column($plants, 'name', 'target');
         if (!$simulate && $manualTargets === null && !$this->automaticControlEnabled()) {
             unset($state['control']);
-            return [$this->restorePVSetpoints($now), []];
+            return [$this->restorePVSetpoints($now, $journal, $names, ['reason' => 'PV-Automatik ausgeschaltet'] + $context), []];
         }
         if ($decision !== false) {
             unset($state['control']);
-            $release = $simulate ? '' : $this->restorePVSetpoints($now);
+            $reason = $handBackReason !== '' ? $handBackReason : $description;
+            $release = $simulate ? '' : $this->restorePVSetpoints($now, $journal, $names, ['reason' => $reason] + $context);
             $statuses = array_map(static fn(array $plant): string => $plant['mode'] === 'monitor' ? 'Nur Anzeige' : 'Normalbetrieb des Wechselrichters', $plants);
             return [$description . ($release !== '' ? ' · ' . $release : ''), $statuses];
         }
@@ -2917,7 +3010,8 @@ class PVOptimierung extends IPSModule
                 $statuses[$index] = 'Aktionsvariable mehrfach zugeordnet';
             } else {
                 $command = $previous[$target] ?? [];
-                $statuses[$index] = $this->controlPlant($plant, $command, $now, $legacy, $simulate);
+                $reason = $manualTargets === null ? 'Überschuss am Netzanschluss bei negativer Einspeisevergütung' : 'Manueller PV-Befehl';
+                $statuses[$index] = $this->controlPlant($plant, $command, $now, $legacy, $simulate, $journal, ['reason' => $reason] + $context);
                 if ($command !== []) {
                     $commands[$target] = $command;
                 }
@@ -2930,8 +3024,9 @@ class PVOptimierung extends IPSModule
         return [$description, $statuses];
     }
 
-    private function controlPlant(array $plant, array &$command, int $now, bool $legacy, bool $simulate): string
-    {
+    private function controlPlant(
+        array $plant, array &$command, int $now, bool $legacy, bool $simulate, ?ControlJournal $journal, array $context
+    ): string {
         $target = $plant['target'];
         $binary = $plant['mode'] === 'binary';
         $variable = $target > 0 && IPS_VariableExists($target) && IPS_GetParent($target) !== $this->InstanceID
@@ -2978,15 +3073,21 @@ class PVOptimierung extends IPSModule
         $command['requested'] = $value;
         $command['attempt'] = $now;
         $this->rememberPVSetpoint($target, $guard, $current, $value, $now);
+        $accepted = false;
         try {
             if (@RequestAction($target, $value) === false) {
                 throw new RuntimeException('Aktion fehlgeschlagen.');
             }
             $command['last'] = $value;
             $command['status'] = $label . ' angefordert';
+            $accepted = true;
         } catch (Throwable $error) {
             $command['status'] = 'Schaltbefehl fehlgeschlagen · Wiederholung in einer Minute';
         }
+        $journal?->command('pv:' . $target, [
+            'kind' => 'pv', 'device' => $plant['name'] ?? IPS_GetName($target),
+            'action' => $binary ? 'Einspeisung sperren' : $label,
+        ] + $context, [$target => $value], $accepted, true);
         return $command['status'];
     }
 
@@ -3016,7 +3117,7 @@ class PVOptimierung extends IPSModule
         $this->WriteAttributeString('PVControlOwnership', json_encode($owned, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
     }
 
-    private function restorePVSetpoints(int $now): string
+    private function restorePVSetpoints(int $now, ?ControlJournal $journal, array $names, array $context): string
     {
         $stored = $this->ReadAttributeString('PVControlOwnership');
         $owned = json_decode($stored, true) ?? [];
@@ -3043,12 +3144,17 @@ class PVOptimierung extends IPSModule
                 continue;
             }
             $control['restoreAttempt'] = $now;
+            $accepted = false;
             try {
-                @RequestAction($target, $control['original']);
+                $accepted = @RequestAction($target, $control['original']) !== false;
             } catch (Throwable) {
                 // Keep the ownership record so the next timer can retry a failed handoff.
             }
-            if ($this->samePVSetpoint(GetValue($target), $control['original'])) {
+            $applied = $this->samePVSetpoint(GetValue($target), $control['original']);
+            $journal?->command('pv:' . $target, [
+                'kind' => 'pv', 'device' => $names[$target] ?? IPS_GetName($target), 'action' => 'PV-Stellwert zurückgeben',
+            ] + $context, [$target => $control['original']], $accepted || $applied, false);
+            if ($applied) {
                 $restored = true;
                 unset($owned[$target]);
             }

@@ -22,6 +22,12 @@ Die Kachel liest aktuelle Messwerte und Preise alle 15 Sekunden ein. Beim Speich
 
 **Solarertrag heute** zeigt den bisher erzeugten Ertrag in kWh. Das Modul integriert dafür die archivierten Leistungswerte aller eingebundenen PV-Anlagen seit Mitternacht in der Symcon-Zeitzone. Die Anzeige benötigt für jede Anlage eine vollständige Grundlage ab Tagesbeginn. Vom Energie Manager übernommene Anlagen verwenden dafür deren bereits zugeordnete Leistungsvariablen. Das Diagramm **Solarertrag** zeigt **Ist · gemessen** in Grün und **Soll · Prognose** in Orange. Die Stundenansicht zeigt die gemessenen und prognostizierten kWh je Stunde, die Tagesansicht die kWh je Tag. Für den laufenden Zeitraum zeigt der grüne Balken den bisherigen Ertrag.
 
+### Regelungsverlauf
+
+Unter den Diagrammen lässt sich der **Regelungsverlauf** nach Datum und Bereich filtern. Er zeigt geplante Hochpreisfenster, Stellbefehle für PV-Anlagen, Speicher und Verbraucher sowie die Rückgabe an deren Normalbetrieb. Ein aufgeklappter Eintrag zeigt den Auslöser und die verfügbaren Werte zum Zeitpunkt des Eingriffs, etwa Vergütung, Netzleistung, Ladezustand und erwartetes Hochpreisfenster. In der Preisübersicht führen Markierungen während des sichtbaren Zeitraums zum passenden Eintrag.
+
+**In Symcon bestätigt** bedeutet, dass die zugeordneten Stellvariablen den gewünschten Wert zurückmelden. Die zusätzlich angezeigte gemessene Leistung ist ein separater Messwert. Mehrere Versuche desselben Stellbefehls während desselben Eingriffs bleiben in einem Eintrag. Der Verlauf beginnt nach dem Modulupdate und bewahrt abgeschlossene Vorgänge bis zu 30 Tage auf. Bei vielen Schaltungen werden ältere Einträge ab rund 500 Einträgen entfernt. Messreihen werden weiterhin im Symcon-Archiv geführt.
+
 Bei einer bekannten Instanz ordnet das Modul die Leistungs- und Stellvariablen automatisch zu. Sobald eine Abregelungsgrenze gespeichert ist, steht die Anlage für die Steuerung bereit. Die erkannten Variablen stehen mit Objekt-ID und Ident im Dialog. Die Freigabe der Automatik erfolgt über den Schalter in der Kachel.
 
 Weitere Wechselrichter- oder Energiemanager-Module lassen sich als Symcon-Instanz auswählen. Deren Leistungs- und Aktionsvariablen werden in der jeweiligen Anlagenzeile manuell zugeordnet.
