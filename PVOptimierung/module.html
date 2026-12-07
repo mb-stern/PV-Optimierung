@@ -73,10 +73,12 @@
     .chart-notes { display: grid; gap: 3px; margin-top: 5px; }
     .chart-notes p { margin: 0; }
     .chart-notes:not(:has(> :not([hidden]))) { display: none; }
+    .price-context { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+    #batteryHistoryPanel { align-self: start; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
-    .manual-test { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
-    .manual-test summary { cursor: pointer; font-weight: 600; }
+    .manual-test, .battery-history { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+    .manual-test summary, .battery-history summary { cursor: pointer; font-weight: 600; }
     .manual-test label { display: block; margin-top: 8px; }
     .manual-test input { width: 7em; max-width: 100%; padding: 4px; font: inherit; }
     .manual-test p { margin: 5px 0 0; }
@@ -147,7 +149,10 @@
         </section>
         <section class="panel" aria-labelledby="priceTitle">
             <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
-            <p id="peakHint" class="detail" hidden></p>
+            <div class="chart-notes price-context detail">
+                <p id="peakHint" hidden></p>
+                <p id="priceThreshold" hidden></p>
+            </div>
             <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
             <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
             <p id="marketError" class="detail" hidden></p>
@@ -159,16 +164,17 @@
             <ul id="plants" class="plants"></ul>
         </section>
         <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-            <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
-            <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
-            <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
+            <div class="heading"><h2 id="batteryHistoryTitle">Batteriespeicher</h2><span id="batteryLevel" class="detail"></span></div>
             <div class="chart-notes detail">
-                <p id="batteryHistoryPlan" hidden></p>
                 <p id="batteryHistoryGoal" hidden></p>
-                <p id="batteryPriceThreshold" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
                 <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
             </div>
+            <details id="batteryHistoryDetails" class="battery-history">
+                <summary>Verlauf der letzten 6 Stunden</summary>
+                <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
+                <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
+            </details>
         </section>
       </div>
       <aside class="dashboard-info" aria-label="Energie Manager und Batterie">
@@ -274,8 +280,15 @@
         }
         get('batteryPanel').hidden = !state.showBattery;
         get('batteryControls').hidden = typeof state.batteryControl !== 'boolean';
-        get('peakHint').hidden = !state.peakHint;
-        get('peakHint').textContent = state.peakHint || '';
+        const peak = state.peakHint;
+        const hasPeak = Number.isFinite(peak?.start) && Number.isFinite(peak?.end) && Number.isFinite(peak?.value);
+        get('peakHint').hidden = !hasPeak;
+        get('peakHint').textContent = hasPeak
+            ? (peak.planned ? 'Geplantes Einspeisefenster' : 'Hochpreisfenster in der Vorschau') + ' · '
+                + intervalLabel(peak) + ' · bis ' + displayPrice(peak.value)
+            : '';
+        get('priceThreshold').hidden = !Number.isFinite(state.priceThreshold);
+        get('priceThreshold').textContent = Number.isFinite(state.priceThreshold) ? 'Hochpreis ab ' + displayPrice(state.priceThreshold) : '';
         const integration = state.integration;
         get('integrationPanel').hidden = !integration;
         if (integration) {
@@ -306,13 +319,8 @@
         const batteryFlow = Number.isFinite(batteryPower) && Math.abs(batteryPower) >= 50
             ? ' · ' + (batteryPower > 0 ? 'lädt ' : 'entlädt ') + display(Math.abs(batteryPower), 'W', 0) : '';
         get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1) + batteryFlow;
-        get('batteryHistoryPlan').hidden = !batteryHistory?.plan;
-        get('batteryHistoryPlan').textContent = batteryHistory?.plan || '';
         get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
-        get('batteryPriceThreshold').hidden = !Number.isFinite(batteryHistory?.priceThreshold);
-        get('batteryPriceThreshold').textContent = Number.isFinite(batteryHistory?.priceThreshold)
-            ? 'Hochpreis ab ' + displayPrice(batteryHistory.priceThreshold) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
         get('purchasePrice').textContent = displayPrice(state.purchasePrice);
@@ -560,7 +568,9 @@
     }
 
     function intervalLabel(row) {
-        return date(row.start) + ' ' + hour(row.start) + '–' + hour(row.end);
+        const startDay = date(row.start);
+        const endDay = date(row.end);
+        return startDay + ' ' + hour(row.start) + '–' + (startDay === endDay ? '' : endDay + ' ') + hour(row.end);
     }
 
     function totalForecast() {
@@ -649,7 +659,7 @@
                 measured(plantChart.ctx, series.points, chart, series.color, 300, series.dash);
             }
         }
-        if (state.batteryHistory) {
+        if (state.batteryHistory && get('batteryHistoryDetails').open) {
             const points = state.batteryHistory.samples.filter(point => point.time >= plantFrom && point.time <= now);
             const history = view('batteryHistory', points.length > 0);
             if (history) {
@@ -737,6 +747,7 @@
         });
     }
     get('manualBatteryAuto').addEventListener('click', () => requestAction('SetManualBattery', 0));
+    get('batteryHistoryDetails').addEventListener('toggle', draw);
     for (const minutes of [30, 360]) {
         get('gridHistory' + minutes).addEventListener('click', () => {
             gridMinutes = minutes;

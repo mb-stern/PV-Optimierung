@@ -4,7 +4,6 @@
             "type": "ExpansionPanel",
             "name": "EnergyManagerSettings",
             "caption": "Energie Manager und Netzanschluss",
-            "expanded": true,
             "items": [
                 {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle", "validModules": ["{2E863560-5434-7166-C3F6-111D5D471A43}"]},
                 {"type": "Button", "caption": "Energie Manager finden", "onClick": "echo PVOPT_FindEnergyManager($id);", "link": false},
@@ -46,7 +45,6 @@
             "type": "ExpansionPanel",
             "name": "CompensationSettings",
             "caption": "Einspeisevergütung",
-            "expanded": true,
             "items": [
                 {
                     "type": "Select",
@@ -305,7 +303,7 @@
                         ]
                     },
                     {
-                        "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts", "expanded": true,
+                        "type": "ExpansionPanel", "name": "BatteryModeSettings", "caption": "Betriebsarten des Geräts",
                         "items": [
                             {"type": "SelectVariable", "name": "BatteryModeAction", "caption": "Aktionsvariable für Betriebsart", "validVariableTypes": [1]},
                             {"type": "NumberSpinner", "name": "BatteryIdleMode", "caption": "Wert für Normalbetrieb", "digits": 0},

@@ -828,9 +828,11 @@ class PVOptimierung extends IPSModule
             } else {
                 $tile['batteryArbitrageReady'] = $batteryIssue === '';
                 $tile['batteryArbitrageIssue'] = $batteryIssue;
+                if (is_array($tile['peakHint'] ?? null)) {
+                    $tile['peakHint']['planned'] = false;
+                }
                 if (isset($tile['batteryHistory'])) {
                     $tile['batteryHistory']['status'] = $enabled ? 'Batterie-Preisregelung ein · Prüfung läuft' : 'Batterie-Preisregelung aus';
-                    $tile['batteryHistory']['plan'] = '';
                     $tile['batteryHistory']['goal'] = null;
                 }
             }
@@ -1973,13 +1975,12 @@ class PVOptimierung extends IPSModule
         $energyOptions = $this->energyOptions($now, $today->getTimezone());
         $integration = $this->coordinateEnergy($state, $energy, $graphPrices, $compensation, $now, $energyOptions, $manualBattery['command'] ?? null);
         $peakHint = $this->peakHint($graphPrices, $energyOptions, $today->getTimezone(), $now);
+        $windowPlanned = $peakHint !== null && $manualBattery === null && $this->batteryArbitrageEnabled() && $batteryReady;
+        $priceThreshold = $batteryHistory !== null || $peakHint !== null
+            ? EnergyPlan::minimumSalePrice($energyOptions['cost'], $energyOptions) : null;
         if ($batteryHistory !== null) {
-            $windowPlanned = $manualBattery === null && $this->batteryArbitrageEnabled() && $batteryReady && $peakHint !== null;
             $batteryHistory['status'] = $integration['batteryStatus'];
             $batteryHistory['goal'] = $windowPlanned ? $energyOptions['target'] : null;
-            $batteryHistory['priceThreshold'] = EnergyPlan::minimumSalePrice($energyOptions['cost'], $energyOptions);
-            $batteryHistory['plan'] = $peakHint === null ? '' : ($windowPlanned
-                ? 'Geplantes Einspeisefenster · ' : 'Hochpreisfenster in der Vorschau · ') . $peakHint['text'];
         }
         $projectedProfit = $batteryReady && $graphPrices !== []
             ? EnergyPlan::projectedStorageProfit($energy, $graphPrices, $energyOptions, $peakHint, $now) : null;
@@ -2065,7 +2066,10 @@ class PVOptimierung extends IPSModule
                 'purchase' => $energyOptions['purchase'],
                 'status' => $integration['status'],
             ] : null,
-            'peakHint' => $batteryHistory === null ? $peakHint['text'] ?? null : null,
+            'peakHint' => $peakHint === null ? null : [
+                'start' => $peakHint['start'], 'end' => $peakHint['end'], 'value' => $peakHint['value'], 'planned' => $windowPlanned,
+            ],
+            'priceThreshold' => $priceThreshold,
             'projectedStorageProfit' => $projectedProfit,
             'actual' => array_values($state['samples'] ?? []),
             'batteryHistory' => $batteryHistory,
@@ -2417,6 +2421,7 @@ class PVOptimierung extends IPSModule
         return [
             'start' => $window['start'],
             'end' => $window['end'],
+            'value' => $window['value'],
             'text' => sprintf(
                 '%s bis %s Uhr · Vergütung bis %.*f %s · Schwelle %.*f %s',
                 $from, $to, $digits, $window['value'] * $factor, $unit, $digits, $minimum * $factor, $unit
