@@ -51,8 +51,11 @@
     .metric { padding: 9px 12px; }
     .metric output { display: block; font-size: clamp(20px, 2.8vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
     .detail { font-size: 12px; }
-    .dashboard, .dashboard-charts, .dashboard-info { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
-    .dashboard-info:not(:has(.panel:not([hidden]))) { display: none; }
+    .dashboard { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
+    .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 8px 0 2px; }
+    .solar-legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--forecast); }
+    .solar-legend span:first-child::before { background: var(--plant-green); }
+    #dailyCanvas { height: clamp(160px, 23vh, 226px); }
     .panel { min-width: 0; padding: 10px 12px; }
     .plants { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 0 14px; margin: 4px 0 0; padding: 0; }
     .plants li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 5px 0 0; border-top: 1px solid var(--line); }
@@ -76,11 +79,6 @@
     .price-context { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
-    .manual-test { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
-    .manual-test summary { cursor: pointer; font-weight: 600; }
-    .manual-test label { display: block; margin-top: 8px; }
-    .manual-test input { width: 7em; max-width: 100%; padding: 4px; font: inherit; }
-    .manual-test p { margin: 5px 0 0; }
     #gridHistoryDirection { margin: 4px 0 0; }
     @media (max-width: 600px) {
         main { padding: 8px; overflow-wrap: anywhere; }
@@ -98,13 +96,10 @@
         .metrics { grid-template-columns: minmax(0, 1fr); }
     }
     @media (min-width: 760px) {
-        .dashboard-charts, .dashboard-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        canvas { height: clamp(104px, 18vh, 184px); }
-        #plantsPanel canvas, #batteryHistoryPanel canvas { height: clamp(96px, 15vh, 156px); }
-    }
-    @media (min-width: 1120px) {
-        .dashboard:has(.dashboard-info > .panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(205px, 19vw, 300px); }
-        .dashboard-info { grid-template-columns: minmax(0, 1fr); }
+        .dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        canvas { height: clamp(104px, 16vh, 176px); }
+        #dailyCanvas { height: clamp(140px, 18vh, 200px); }
+        #batteryHistoryPanel canvas { height: clamp(96px, 15vh, 156px); }
     }
     [hidden] { display: none !important; }
 </style>
@@ -131,21 +126,23 @@
         <div class="metric"><div>Prognose morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
     </div>
     <div class="dashboard">
-      <div class="dashboard-charts">
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
-            <div class="heading"><h2 id="dailyTitle">Solarprognose</h2><span class="detail readout" id="dailyReadout" aria-live="polite"></span></div>
-            <div class="control" role="group" aria-label="Ansicht der Solarprognose">
+            <div class="heading"><h2 id="dailyTitle">Solarertrag</h2><span class="detail">kWh je Intervall</span></div>
+            <div class="control" role="group" aria-label="Ansicht des Solarertrags">
                 <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
                 <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
             </div>
-            <div id="forecastHourlyRanges" class="control" role="group" aria-label="Stundenprognose auswählen" hidden>
+            <div id="forecastHourlyRanges" class="control" role="group" aria-label="Tage in der Stundenansicht auswählen" hidden>
                 <button id="forecastHoursBoth" type="button" aria-pressed="true">Heute und morgen</button>
                 <button id="forecastHoursToday" type="button" aria-pressed="false">Heute</button>
                 <button id="forecastHoursTomorrow" type="button" aria-pressed="false">Morgen</button>
             </div>
+            <div class="solar-legend detail"><span>Ist · gemessen</span><span>Soll · Prognose</span></div>
             <p id="forecastError" class="detail" hidden></p>
             <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
-            <p id="dailyEmpty" class="empty" hidden>Keine Tagesprognose verfügbar.</p>
+            <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
+            <p id="dailyEmpty" class="empty" hidden>Keine Solarwerte verfügbar.</p>
+            <ul id="plants" class="plants"></ul>
         </section>
         <section class="panel" aria-labelledby="priceTitle">
             <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
@@ -157,24 +154,6 @@
             <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
             <p id="marketError" class="detail" hidden></p>
         </section>
-        <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle">
-            <div class="heading"><h2 id="plantsTitle">Solarleistung · kW</h2><span class="detail">Letzte 6 Stunden</span></div>
-            <canvas id="plantHistoryCanvas" role="img" aria-label="Verlauf der gemessenen PV-Leistung in Kilowatt" hidden></canvas>
-            <p id="plantHistoryEmpty" class="empty">Für den Verlauf die PV-Leistungsvariablen im Symcon-Archiv aufzeichnen.</p>
-            <ul id="plants" class="plants"></ul>
-        </section>
-        <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-            <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
-            <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
-            <p id="batteryHistoryEmpty" class="empty" hidden>Für den Verlauf den Ladezustand im Symcon-Archiv aufzeichnen.</p>
-            <div class="chart-notes detail">
-                <p id="batteryHistoryGoal" hidden></p>
-                <p id="batteryHistoryStatus" hidden></p>
-                <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
-            </div>
-        </section>
-      </div>
-      <aside class="dashboard-info" aria-label="Energie Manager und Batterie">
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Netzanschluss</h2>
             <dl class="battery-prices">
@@ -191,28 +170,16 @@
             <canvas id="gridHistoryCanvas" role="img" aria-label="Netzverlauf in Kilowatt. Negative Werte zeigen Netzbezug, positive Werte Einspeisung."></canvas>
             <p id="gridHistoryEmpty" class="empty" hidden>Für den Verlauf die Netzleistungsvariablen im Symcon-Archiv aufzeichnen.</p>
             <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
-            <details id="manualTest" class="manual-test" hidden>
-                <summary>Manueller Gerätetest</summary>
-                <p class="detail">Der Test endet nach fünf Minuten. Netzbezug und Einspeisung stehen oben.</p>
-                <div id="manualPV" hidden>
-                    <div class="control" role="group" aria-label="PV manuell steuern">
-                        <button id="manualPVReduce" type="button" aria-pressed="false">PV begrenzen</button>
-                        <button id="manualPVRelease" type="button" aria-pressed="false">PV freigeben</button>
-                        <button id="manualPVAuto" type="button" hidden>PV zurück zur Automatik</button>
-                    </div>
-                    <p id="manualPVStatus" class="detail" role="status" hidden></p>
-                </div>
-                <div id="manualBattery" hidden>
-                    <label for="manualBatteryWatts">Speicherleistung (W)</label>
-                    <input id="manualBatteryWatts" type="number" inputmode="numeric" min="100" max="10000" step="100" value="500" required>
-                    <div class="control" role="group" aria-label="Speicher manuell steuern">
-                        <button id="manualBatteryCharge" type="button" aria-pressed="false">Speicher laden</button>
-                        <button id="manualBatteryDischarge" type="button" aria-pressed="false">Speicher entladen</button>
-                        <button id="manualBatteryAuto" type="button" hidden>Speicher zurück zur Automatik</button>
-                    </div>
-                    <p id="manualBatteryStatus" class="detail" role="status" hidden></p>
-                </div>
-            </details>
+        </section>
+        <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
+            <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
+            <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
+            <p id="batteryHistoryEmpty" class="empty" hidden>Für den Verlauf den Ladezustand im Symcon-Archiv aufzeichnen.</p>
+            <div class="chart-notes detail">
+                <p id="batteryHistoryGoal" hidden></p>
+                <p id="batteryHistoryStatus" hidden></p>
+                <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
+            </div>
         </section>
         <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
             <h2 id="batteryTitle">Batterie · Netzladung</h2>
@@ -227,7 +194,6 @@
                 <span id="batteryFeedback" class="detail" role="status"></span>
             </div>
         </section>
-      </aside>
     </div>
 </main>
 <script>
@@ -309,7 +275,6 @@
         }
         get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
         get('storageProfit').textContent = display(state.projectedStorageProfit, state.currency || 'EUR', 2);
-        updateManualControls();
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
         const batteryPower = batteryHistory?.power;
@@ -346,8 +311,9 @@
         get('compensation').textContent = displayPrice(state.compensation, 5);
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2)
             + (state.hknSurcharge > 0 ? ' · HKN +' + displayPrice(state.hknSurcharge, 5) : '');
-        get('todayYield').textContent = display(state.todayYield, 'kWh', 1);
-        get('todayYieldDetail').textContent = Number.isFinite(state.todayYield)
+        const todayYield = state.measuredSolar?.today?.value;
+        get('todayYield').textContent = display(todayYield, 'kWh', 1);
+        get('todayYieldDetail').textContent = Number.isFinite(todayYield)
             ? 'Aus Messwerten seit Mitternacht' : 'Archivdaten seit Mitternacht fehlen';
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
@@ -390,26 +356,6 @@
             }, 16000);
             requestAction(control.action, control.requested);
         });
-    }
-
-    function updateManualControls() {
-        const manual = state.manual || {};
-        get('manualTest').hidden = !manual.pvReady && !manual.batteryReady && !manual.pv && !manual.battery;
-        get('manualPV').hidden = !manual.pvReady && !manual.pv;
-        get('manualBattery').hidden = !manual.batteryReady && !manual.battery;
-        get('manualPVReduce').disabled = get('manualPVRelease').disabled = !manual.pvReady;
-        get('manualBatteryCharge').disabled = get('manualBatteryDischarge').disabled = !manual.batteryReady;
-        get('manualPVReduce').setAttribute('aria-pressed', String(manual.pv?.command === 'reduce'));
-        get('manualPVRelease').setAttribute('aria-pressed', String(manual.pv?.command === 'release'));
-        get('manualBatteryCharge').setAttribute('aria-pressed', String((manual.battery?.command || 0) > 0));
-        get('manualBatteryDischarge').setAttribute('aria-pressed', String((manual.battery?.command || 0) < 0));
-        get('manualPVAuto').hidden = !manual.pv;
-        get('manualBatteryAuto').hidden = !manual.battery;
-        get('manualPVStatus').hidden = !manual.pv;
-        get('manualPVStatus').textContent = manual.pv ? 'PV-Test bis ' + hour(manual.pv.until) : '';
-        get('manualBatteryStatus').hidden = !manual.battery;
-        get('manualBatteryStatus').textContent = manual.battery
-            ? display(Math.abs(manual.battery.command), 'W', 0) + ' angefordert · Speichertest bis ' + hour(manual.battery.until) : '';
     }
 
     function view(id, available) {
@@ -473,7 +419,7 @@
         ctx.setLineDash([]);
     }
 
-    function bars(viewport, rows, chart, from, to, color, activeAt) {
+    function bars(viewport, rows, chart, from, to, color, activeAt, lane = 0) {
         const {ctx, left, right, top, bottom} = viewport;
         const zero = chart.y(0);
         const selected = palette(color);
@@ -492,8 +438,9 @@
             const start = chart.x(Math.max(row.start, from));
             const end = chart.x(Math.min(row.end, to));
             const slot = end - start;
-            const width = Math.min(112, slot - Math.min(6, slot * 0.19));
-            const x = start + (slot - width) / 2;
+            const group = Math.min(112, slot - Math.min(6, slot * 0.19));
+            const width = lane === 0 ? group : group * 0.46;
+            const x = start + (slot - width) / 2 + lane * (group - width) / 2;
             const edge = chart.y(row.value);
             const below = row.value < 0;
             const tint = below ? negative : selected;
@@ -581,30 +528,50 @@
 
     function updateForecastControls() {
         const forecast = totalForecast();
-        get('dailyPanel').hidden = !forecast;
+        const measuredSolar = state.measuredSolar;
+        const hasTomorrow = (forecast?.rows?.length || 0) >= 2;
+        if (!hasTomorrow && forecastHourDay === 1) forecastHourDay = 0;
+        get('dailyPanel').hidden = !forecast && !measuredSolar && !state.plants?.length;
         get('forecastDayView').setAttribute('aria-pressed', String(!showForecastHours));
         get('forecastHourView').setAttribute('aria-pressed', String(showForecastHours));
-        get('forecastHourlyRanges').hidden = !showForecastHours || !forecast?.hours?.some(row => Number.isFinite(row.value));
+        get('forecastHourlyRanges').hidden = !showForecastHours
+            || !(forecast?.hours?.some(row => Number.isFinite(row.value)) || Object.keys(measuredSolar?.hours || {}).length > 0);
+        get('forecastHoursBoth').hidden = !hasTomorrow;
+        get('forecastHoursTomorrow').hidden = !hasTomorrow;
         get('dailyCanvas').setAttribute('aria-label', showForecastHours
-            ? 'Solarertrag je Stunde in Kilowattstunden. Mit den Pfeiltasten zwischen Stunden wechseln.'
-            : 'Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln.');
+            ? 'Gemessener und prognostizierter Solarertrag je Stunde in Kilowattstunden. Mit den Pfeiltasten zwischen Stunden wechseln.'
+            : 'Gemessener und prognostizierter Solarertrag je Tag in Kilowattstunden. Mit den Pfeiltasten zwischen Tagen wechseln.');
         forecastHourButtons.forEach((id, index) => get(id).setAttribute('aria-pressed', String(index === forecastHourDay + 1)));
     }
 
     function drawForecast() {
         if (get('dailyPanel').hidden) return;
         const forecast = totalForecast();
+        const measuredSolar = state.measuredSolar;
         const hourly = showForecastHours;
-        const dayLines = forecast.rows.slice(0, hourly ? 2 : 3);
+        const measuredDay = measuredSolar?.today;
+        const days = forecast?.rows ?? (measuredDay ? [{...measuredDay, value: null}] : []);
+        const dayLines = days.slice(0, hourly ? 2 : 3);
         const selectedDay = hourly && forecastHourDay >= 0 ? dayLines[forecastHourDay] : null;
         const from = selectedDay?.start ?? dayLines[0]?.start;
         const to = selectedDay?.end ?? dayLines.at(-1)?.end;
-        const intervals = (hourly ? forecast.hours ?? [] : dayLines).filter(row => row.start >= from && row.end <= to);
-        const points = intervals.filter(row => Number.isFinite(row.value));
-        const daily = view('daily', points.length > 0);
+        const slots = new Map((hourly ? forecast?.hours ?? [] : dayLines).map(row => [row.start, {...row}]));
+        if (hourly) {
+            for (const [stamp, energy] of Object.entries(measuredSolar?.hours || {})) {
+                const start = Number(stamp);
+                const row = slots.get(start) || {start, end: start + 3600, value: null};
+                slots.set(start, {...row, actual: energy});
+            }
+        } else if (measuredDay && slots.has(measuredDay.start)) {
+            slots.get(measuredDay.start).actual = measuredDay.value;
+        }
+        const intervals = [...slots.values()].filter(row => row.start >= from && row.end <= to).sort((a, b) => a.start - b.start);
+        const predicted = intervals.filter(row => Number.isFinite(row.value));
+        const actual = intervals.filter(row => Number.isFinite(row.actual)).map(row => ({...row, value: row.actual}));
+        const daily = view('daily', predicted.length > 0 || actual.length > 0);
         if (!daily) {
             get('dailyReadout').textContent = '';
-            get('dailyEmpty').textContent = hourly ? 'Keine Stundenprognose verfügbar.' : 'Keine Tagesprognose verfügbar.';
+            get('dailyEmpty').textContent = hourly ? 'Keine Solarwerte für diese Stunden verfügbar.' : 'Keine Solarwerte für diese Tage verfügbar.';
             return;
         }
         const {canvas, ctx, left, right} = daily;
@@ -612,8 +579,10 @@
         const ticks = intervals.map(row => hourly ? row.start : (row.start + row.end) / 2);
         const stride = Math.max(hourly ? 2 : 1, Math.ceil((hourly ? 67 : 40) * ticks.length / Math.max(1, right - left)));
         const tickLabel = hourly ? time => hour(time) === '00:00' ? date(time) + ' ' + hour(time) : hour(time) : date;
-        const chart = frame(daily, points.map(row => row.value), from, to, unit, tickLabel, ticks.filter((_, index) => index % stride === 0));
-        bars(daily, points, chart, from, to, 'forecast', state.now);
+        const chart = frame(daily, [...predicted, ...actual].map(row => row.value), from, to, unit, tickLabel, ticks.filter((_, index) => index % stride === 0));
+        const compare = predicted.length > 0 && actual.length > 0;
+        bars(daily, actual, chart, from, to, 'plant-green', state.now, compare ? -1 : 0);
+        bars(daily, predicted, chart, from, to, 'forecast', state.now, compare ? 1 : 0);
         if (hourly && state.now >= from && state.now < to) {
             marker(ctx, chart.x(state.now), daily.top, daily.bottom);
         }
@@ -621,12 +590,14 @@
             const row = intervals[index];
             forecastDay = row.start;
             const time = hourly ? intervalLabel(row) : date(row.start);
-            const readout = time + ' · ' + display(row.value, unit, hourly ? 2 : 1);
+            const ongoing = row.start <= state.now && state.now < row.end && Number.isFinite(row.actual);
+            const readout = time + ' · ' + (ongoing ? 'Ist bisher ' : 'Ist ') + display(row.actual, unit, hourly ? 2 : 1)
+                + ' · Soll ' + display(row.value, unit, hourly ? 2 : 1);
             const output = get('dailyReadout');
             if (output.textContent !== readout) output.textContent = readout;
         }
         const selected = intervals.findIndex(row => row.start === forecastDay);
-        const suggested = hourly ? intervals.findIndex(row => row.start <= state.now && state.now < row.end)
+        const suggested = hourly || actual.length > 0 ? intervals.findIndex(row => row.start <= state.now && state.now < row.end)
             : Math.min(1, intervals.length - 1);
         showInterval(selected >= 0 ? selected : Math.max(0, suggested));
         canvas.onpointermove = canvas.onpointerdown = event => {
@@ -646,20 +617,6 @@
     function draw() {
         const now = state.now || Date.now() / 1000;
         const plantFrom = now - 6 * 3600;
-        const sources = state.plants?.length ? state.plants : [{samples: state.actual}];
-        const plantHistory = sources.map((plant, index) => ({
-            color: plantColor(index),
-            dash: index % 2 === 0 ? [] : [6, 3],
-            points: (plant.samples || []).filter(point => point.time >= plantFrom && point.time <= now),
-        }));
-        const plantValues = plantHistory.flatMap(series => series.points.map(point => point.value));
-        const plantChart = view('plantHistory', plantValues.length > 0);
-        if (plantChart) {
-            const chart = frame(plantChart, plantValues, plantFrom, now, 'kW', hour);
-            for (const series of plantHistory) {
-                measured(plantChart.ctx, series.points, chart, series.color, 300, series.dash);
-            }
-        }
         if (state.batteryHistory) {
             const points = state.batteryHistory.samples.filter(point => point.time >= plantFrom && point.time <= now);
             const history = view('batteryHistory', points.length > 0);
@@ -741,16 +698,6 @@
         updateForecastControls();
         drawForecast();
     }));
-    for (const [id, mode] of [['manualPVReduce', 'reduce'], ['manualPVRelease', 'release'], ['manualPVAuto', 'auto']]) {
-        get(id).addEventListener('click', () => requestAction('SetManualPV', mode));
-    }
-    for (const [id, direction] of [['manualBatteryCharge', 1], ['manualBatteryDischarge', -1]]) {
-        get(id).addEventListener('click', () => {
-            const input = get('manualBatteryWatts');
-            if (input.reportValidity()) requestAction('SetManualBattery', direction * input.valueAsNumber);
-        });
-    }
-    get('manualBatteryAuto').addEventListener('click', () => requestAction('SetManualBattery', 0));
     for (const minutes of [30, 360]) {
         get('gridHistory' + minutes).addEventListener('click', () => {
             gridMinutes = minutes;

@@ -16,19 +16,36 @@ final class ArchiveHistory
         return IPS_GetInstanceListByModuleID(self::MODULE_ID)[0] ?? 0;
     }
 
-    public static function read(array $ids, int $now, array &$cache): array
+    public static function enableLogging(int $archive, array $ids, int $owner): void
+    {
+        if ($archive <= 0) {
+            return;
+        }
+        foreach (array_unique($ids) as $id) {
+            try {
+                if ($id > 0 && IPS_VariableExists($id) && !@AC_GetLoggingStatus($archive, $id)
+                    && IPS_GetParent($id) !== $owner && in_array(IPS_GetVariable($id)['VariableType'], [1, 2], true)) {
+                    @AC_SetLoggingStatus($archive, $id, true);
+                }
+            } catch (\Throwable) {
+                // A logging failure affects the history display only.
+            }
+        }
+    }
+
+    public static function read(int $archive, array $ids, int $now, array &$cache): array
     {
         $slot = intdiv($now, self::STEP) * self::STEP;
         $oldest = $slot - self::WINDOW;
         $ids = array_values(array_unique(array_filter($ids, static fn(int $id): bool => $id > 0)));
         sort($ids);
         $key = implode(',', $ids);
-        if (($cache['slot'] ?? null) === $slot && ($cache['key'] ?? null) === $key) {
+        $sameArchive = ($cache['archive'] ?? null) === $archive;
+        if ($sameArchive && ($cache['slot'] ?? null) === $slot && ($cache['key'] ?? null) === $key) {
             return $cache['series'];
         }
 
-        $archive = $ids === [] ? 0 : self::instance();
-        $previousSlot = ($cache['archive'] ?? null) === $archive ? ($cache['slot'] ?? null) : null;
+        $previousSlot = $sameArchive ? $cache['slot'] : null;
         $series = [];
         foreach ($ids as $id) {
             try {
@@ -94,30 +111,35 @@ final class ArchiveHistory
         return $values;
     }
 
-    public static function dailyEnergy(array $meters, int $midnight, int $now, int $archive, array &$cache): ?float
+    public static function production(int $archive, array $meters, int $midnight, int $now, array &$cache): array
     {
         $slot = intdiv($now, self::STEP) * self::STEP;
         $key = json_encode([$archive, $midnight, $meters], JSON_THROW_ON_ERROR);
-        $sameDay = ($cache['key'] ?? null) === $key && $cache['until'] <= $slot;
+        $sameDay = isset($cache['data']) && ($cache['key'] ?? null) === $key && $cache['until'] <= $slot;
         if ($sameDay && $cache['until'] === $slot) {
-            return $cache['value'];
+            return $cache['data'];
         }
-        $resume = $sameDay && $cache['value'] !== null;
+        $resume = $sameDay && $cache['data']['total'] !== null;
         $from = $resume ? $cache['until'] : $midnight;
-        $value = self::energy($archive, $meters, $from, $slot);
-        if ($resume && $value !== null) {
-            $value += $cache['value'];
+        $hours = self::energyByHour($archive, $meters, $midnight, $from, $slot);
+        if ($resume && $hours !== null) {
+            $allHours = $cache['data']['hours'];
+            foreach ($hours as $start => $energy) {
+                $allHours[$start] = ($allHours[$start] ?? 0.0) + $energy;
+            }
+            $hours = $allHours;
         }
-        $cache = ['key' => $key, 'until' => $slot, 'value' => $value];
-        return $value;
+        $data = ['total' => $hours === null ? null : array_sum($hours), 'hours' => $hours ?? []];
+        $cache = ['key' => $key, 'until' => $slot, 'data' => $data];
+        return $data;
     }
 
-    public static function energy(int $archive, array $meters, int $from, int $to): ?float
+    private static function energyByHour(int $archive, array $meters, int $midnight, int $from, int $to): ?array
     {
         if ($archive <= 0 || $meters === [] || $to < $from) {
             return null;
         }
-        $total = 0.0;
+        $hours = [];
         try {
             foreach ($meters as $id => $unit) {
                 if (!IPS_VariableExists($id) || !@AC_GetLoggingStatus($archive, $id)) {
@@ -133,17 +155,23 @@ final class ArchiveHistory
                     if ((!is_int($value) && !is_float($value)) || !is_finite($value)) {
                         return null;
                     }
-                    $seconds = ($rows[$index + 1]['TimeStamp'] ?? $to) - $row['TimeStamp'];
-                    $total += max(0, $value) * $seconds / $divisor;
+                    $time = $row['TimeStamp'];
+                    $end = $rows[$index + 1]['TimeStamp'] ?? $to;
+                    while ($time < $end) {
+                        $start = $midnight + intdiv($time - $midnight, 3600) * 3600;
+                        $next = min($end, $start + 3600);
+                        $hours[$start] = ($hours[$start] ?? 0.0) + max(0, $value) * ($next - $time) / $divisor;
+                        $time = $next;
+                    }
                 }
             }
         } catch (\Throwable) {
             return null;
         }
-        return $total;
+        return $hours;
     }
 
-    public static function points(array $meters, array $series, ?float $current = null, ?int $now = null): array
+    public static function points(array $meters, array $series): array
     {
         $sum = null;
         foreach ($meters as $id => $factor) {
@@ -156,9 +184,6 @@ final class ArchiveHistory
             foreach ($sum as $time => $value) {
                 $sum[$time] = $value + $values[$time] * $factor;
             }
-        }
-        if ($sum !== [] && $sum !== null && $current !== null && $now !== null) {
-            $sum[$now] = $current;
         }
         $points = [];
         foreach ($sum ?? [] as $time => $value) {

@@ -127,6 +127,7 @@ class PVOptimierung extends IPSModule
     {
         parent::ApplyChanges();
         $this->SetBuffer('ArchiveCharts', '');
+        $this->SetBuffer('ArchiveLoggingPending', '1');
         $this->removeObsoleteForecastVariables();
         $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1);
         $this->SetTimerInterval('Update', self::UPDATE_INTERVAL);
@@ -1990,12 +1991,18 @@ class PVOptimierung extends IPSModule
         }
         $battery = $energy['battery'];
         $levelVariable = $battery['levelVariable'] ?? 0;
-        $pvIds = $plants === [] ? array_keys($meters) : array_column($plants, 'power');
+        $historyIds = [...array_keys($energy['gridMeters']), $levelVariable];
+        $archiveID = ArchiveHistory::instance();
+        if ($archiveID > 0 && $this->GetBuffer('ArchiveLoggingPending') === '1') {
+            ArchiveHistory::enableLogging($archiveID, [...array_keys($meters), ...$historyIds], $this->InstanceID);
+            $this->SetBuffer('ArchiveLoggingPending', '');
+        }
         $archiveCache = json_decode($this->GetBuffer('ArchiveCharts'), true) ?? [];
         $archive = $archiveCache['history'] ?? [];
-        $series = ArchiveHistory::read([...$pvIds, ...array_keys($energy['gridMeters']), $levelVariable], $now, $archive);
+        $series = ArchiveHistory::read($archiveID, $historyIds, $now, $archive);
+        $midnight = $today->setTime(0, 0);
         $production = $archiveCache['production'] ?? [];
-        $todayYield = ArchiveHistory::dailyEnergy($meters, $today->setTime(0, 0)->getTimestamp(), $now, $archive['archive'], $production);
+        $measured = ArchiveHistory::production($archiveID, $meters, $midnight->getTimestamp(), $now, $production);
         $newCache = ['history' => $archive, 'production' => $production];
         if ($newCache !== $archiveCache) {
             $this->SetBuffer('ArchiveCharts', json_encode($newCache, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
@@ -2005,7 +2012,7 @@ class PVOptimierung extends IPSModule
         $batteryHistory = $levelVariable > 0 ? [
             'level' => $battery['soc'],
             'power' => $battery['power'],
-            'samples' => ArchiveHistory::points([$levelVariable => 1.0], [$levelVariable => $batterySeries], $battery['soc'], $now),
+            'samples' => ArchiveHistory::points([$levelVariable => 1.0], [$levelVariable => $batterySeries]),
         ] : null;
         $gridSamples = ArchiveHistory::points($energy['gridMeters'], $series);
         $batteryIssue = $this->batteryArbitrageIssue($energy);
@@ -2049,7 +2056,6 @@ class PVOptimierung extends IPSModule
             $plantReadings[] = [
                 'name' => $plant['name'],
                 'power' => $plant['reading'],
-                'samples' => ArchiveHistory::points([$plant['power'] => $plant['unit'] === 'w' ? 0.001 : 1.0], $series, $plant['reading'], $now),
                 'mode' => $plant['mode'],
                 'status' => $plantStatuses[$index] ?? ($plant['mode'] === 'monitor' ? 'Nur Anzeige' : 'Automatik aus'),
             ];
@@ -2112,13 +2118,14 @@ class PVOptimierung extends IPSModule
             ],
             'priceThreshold' => $priceThreshold,
             'projectedStorageProfit' => $projectedProfit,
-            'actual' => $plants === [] ? ArchiveHistory::points(
-                array_map(static fn(string $unit): float => $unit === 'w' ? 0.001 : 1.0, $meters),
-                $series,
-                $power,
-                $now
-            ) : [],
-            'todayYield' => $todayYield,
+            'measuredSolar' => [
+                'today' => [
+                    'start' => $midnight->getTimestamp(),
+                    'end' => $midnight->modify('+1 day')->getTimestamp(),
+                    'value' => $measured['total'],
+                ],
+                'hours' => $measured['hours'],
+            ],
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
