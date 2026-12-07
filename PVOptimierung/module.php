@@ -115,7 +115,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterVariableBoolean('FeedInRecommended', 'Einspeiseempfehlung', '', 80);
         $this->RegisterVariableBoolean('RecommendationValid', 'Einspeiseempfehlung verfügbar', '', 90);
         $this->RegisterVariableString('ControlStatus', 'Regelungsstatus', '', 100);
-        $this->RegisterVariableString('PurchaseMarketData', 'Bezugspreise für Energie Manager', '', 110);
         $this->RegisterVariableString('IntegrationStatus', 'Energie-Manager-Regelung', '', 120);
         $this->RegisterVariableFloat('ProjectedStorageProfit', 'Prognostizierter Speicher-Mehrerlös', '', 180);
         $this->RegisterTimer('Update', 0, 'PVOPT_Update($_IPS["TARGET"]);');
@@ -2197,10 +2196,7 @@ class PVOptimierung extends IPSModule
         $this->SetValue('IntegrationStatus', implode("\n", [$integration['batteryStatus'], ...$integration['status']]));
         $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
         $this->configureArchiveLogging($archiveID, [...array_keys($meters), ...$historyIds], $now);
-        $marketData = json_encode($purchasePrices, JSON_THROW_ON_ERROR);
-        if ($marketData !== $this->GetValue('PurchaseMarketData')) {
-            $this->SetValue('PurchaseMarketData', $marketData);
-        }
+        $this->publishPurchasePrices($purchaseEnabled, $purchasePrices);
         $this->updateTile([
             'now' => $now,
             'zone' => $today->getTimezone()->getName(),
@@ -2257,6 +2253,22 @@ class PVOptimierung extends IPSModule
             'marketError' => $market['error'] ?? ($rate !== null ? '' : $this->exchangeMessage($exchange, $currency)),
             'forecastError' => $forecast['error'] ?? '',
         ]);
+    }
+
+    private function publishPurchasePrices(bool $enabled, array $prices): void
+    {
+        $ident = 'PurchaseMarketData';
+        $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
+        if ($id === false && $enabled) {
+            $id = $this->RegisterVariableString($ident, 'Bezugspreise für Energie Manager', '', 110);
+        }
+        if ($id <= 0 || !IPS_VariableExists($id) || IPS_GetVariable($id)['VariableType'] !== 3) {
+            return;
+        }
+        $data = json_encode($prices, JSON_THROW_ON_ERROR);
+        if ($data !== $this->GetValue($ident)) {
+            $this->SetValue($ident, $data);
+        }
     }
 
     private function updateControlJournal(array $state, array $energy, ControlJournal $journal, string $stored, bool $planning): void
