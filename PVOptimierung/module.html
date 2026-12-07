@@ -74,11 +74,10 @@
     .chart-notes p { margin: 0; }
     .chart-notes:not(:has(> :not([hidden]))) { display: none; }
     .price-context { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
-    #batteryHistoryPanel { align-self: start; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
-    .manual-test, .battery-history { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
-    .manual-test summary, .battery-history summary { cursor: pointer; font-weight: 600; }
+    .manual-test { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+    .manual-test summary { cursor: pointer; font-weight: 600; }
     .manual-test label { display: block; margin-top: 8px; }
     .manual-test input { width: 7em; max-width: 100%; padding: 4px; font: inherit; }
     .manual-test p { margin: 5px 0 0; }
@@ -157,24 +156,21 @@
             <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
             <p id="marketError" class="detail" hidden></p>
         </section>
-        <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle" hidden>
+        <section id="plantsPanel" class="panel" aria-labelledby="plantsTitle">
             <div class="heading"><h2 id="plantsTitle">Solarleistung · kW</h2><span class="detail">Letzte 6 Stunden</span></div>
-            <canvas id="plantHistoryCanvas" role="img" aria-label="Verlauf der gemessenen PV-Leistung in Kilowatt"></canvas>
-            <p id="plantHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Messwert.</p>
+            <canvas id="plantHistoryCanvas" role="img" aria-label="Verlauf der gemessenen PV-Leistung in Kilowatt" hidden></canvas>
+            <p id="plantHistoryEmpty" class="empty">Noch keine Messwerte zur Solarleistung.</p>
             <ul id="plants" class="plants"></ul>
         </section>
         <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-            <div class="heading"><h2 id="batteryHistoryTitle">Batteriespeicher</h2><span id="batteryLevel" class="detail"></span></div>
+            <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
+            <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
+            <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
             <div class="chart-notes detail">
                 <p id="batteryHistoryGoal" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
                 <p id="storageProfitItem" hidden>Prognostizierter Mehrerlös aus Vorladen · <output id="storageProfit">—</output></p>
             </div>
-            <details id="batteryHistoryDetails" class="battery-history">
-                <summary>Verlauf der letzten 6 Stunden</summary>
-                <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
-                <p id="batteryHistoryEmpty" class="empty" hidden>Der Verlauf beginnt mit dem ersten gültigen Ladezustand.</p>
-            </details>
         </section>
       </div>
       <aside class="dashboard-info" aria-label="Energie Manager und Batterie">
@@ -316,8 +312,9 @@
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
         const batteryPower = batteryHistory?.power;
-        const batteryFlow = Number.isFinite(batteryPower) && Math.abs(batteryPower) >= 50
-            ? ' · ' + (batteryPower > 0 ? 'lädt ' : 'entlädt ') + display(Math.abs(batteryPower), 'W', 0) : '';
+        const batteryWatts = Number.isFinite(batteryPower) ? Math.round(batteryPower) : null;
+        const batteryFlow = batteryWatts === null ? '' : ' · '
+            + (batteryWatts === 0 ? '0 W' : (batteryWatts > 0 ? 'lädt ' : 'entlädt ') + display(Math.abs(batteryWatts), 'W', 0));
         get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1) + batteryFlow;
         get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
@@ -330,7 +327,6 @@
         const plants = Array.isArray(state.plants) ? state.plants : [];
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
             : Number.isFinite(state.power) ? 'Summe der PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
-        get('plantsPanel').hidden = plants.length === 0 && !(state.actual || []).length;
         get('plants').replaceChildren(...plants.map((plant, index) => {
             const row = document.createElement('li');
             const name = document.createElement('span');
@@ -659,7 +655,7 @@
                 measured(plantChart.ctx, series.points, chart, series.color, 300, series.dash);
             }
         }
-        if (state.batteryHistory && get('batteryHistoryDetails').open) {
+        if (state.batteryHistory) {
             const points = state.batteryHistory.samples.filter(point => point.time >= plantFrom && point.time <= now);
             const history = view('batteryHistory', points.length > 0);
             if (history) {
@@ -747,7 +743,6 @@
         });
     }
     get('manualBatteryAuto').addEventListener('click', () => requestAction('SetManualBattery', 0));
-    get('batteryHistoryDetails').addEventListener('toggle', draw);
     for (const minutes of [30, 360]) {
         get('gridHistory' + minutes).addEventListener('click', () => {
             gridMinutes = minutes;
