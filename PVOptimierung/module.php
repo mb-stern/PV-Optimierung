@@ -10,6 +10,7 @@ require_once __DIR__ . '/BatteryControl.php';
 require_once __DIR__ . '/GoodWeBattery.php';
 require_once __DIR__ . '/PurchaseTariff.php';
 require_once __DIR__ . '/ArchiveHistory.php';
+require_once __DIR__ . '/VehicleChargingHistory.php';
 require_once __DIR__ . '/ControlJournal.php';
 require_once __DIR__ . '/ForecastVerification.php';
 require_once __DIR__ . '/ForecastSources.php';
@@ -25,6 +26,7 @@ use PVOptimization\ForecastVerification;
 use PVOptimization\PlantBindings;
 use PVOptimization\Providers;
 use PVOptimization\PurchaseTariff;
+use PVOptimization\VehicleChargingHistory;
 
 class PVOptimierung extends IPSModule
 {
@@ -74,6 +76,8 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('BatteryMaximumPriceVariable', 0);
         $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
         $this->RegisterPropertyInteger('WallboxSelection', 0);
+        $this->RegisterPropertyInteger('VehicleDetectionVariable', 0);
+        $this->RegisterPropertyString('Vehicles', '[]');
         $this->RegisterPropertyBoolean('BatteryArbitrage', false);
         $this->RegisterPropertyInteger('BatterySelection', 0);
         $this->RegisterPropertyString('Batteries', '[]');
@@ -103,6 +107,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterAttributeInteger('AutomaticControlState', -1);
         $this->RegisterAttributeInteger('BatteryArbitrageState', -1);
         $this->RegisterAttributeBoolean('WallboxControl', false);
+        $this->RegisterAttributeString('TileHighPriceDifference', '{}');
         $this->RegisterAttributeString('WallboxCommand', '{}');
         $this->RegisterAttributeString('ManualControl', '{}');
         $this->RegisterAttributeString('PVControlOwnership', '{}');
@@ -129,6 +134,8 @@ class PVOptimierung extends IPSModule
         parent::ApplyChanges();
         $this->SetBuffer('ArchiveCharts', '');
         $this->SetBuffer('ArchiveLogging', '');
+        $this->SetBuffer('VehicleLearning', '');
+        $this->highPriceOverride();
         $this->removeObsoleteForecastVariables();
         $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN') ? INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN : 1);
         $this->SetTimerInterval('Update', self::UPDATE_INTERVAL);
@@ -424,22 +431,23 @@ class PVOptimierung extends IPSModule
         return $ids;
     }
 
-    private function configureArchiveLogging(int $archive, array $sources, int $now): void
+    private function configureArchiveLogging(int $archive, array $sources, int $now, int $plug = 0): void
     {
         if ($archive <= 0) {
             return;
         }
         $sources = array_values(array_unique(array_filter($sources, static fn(int $id): bool => $id > 0)));
         sort($sources);
-        $key = $archive . ':' . implode(',', $sources);
+        $key = $archive . ':' . $plug . ':' . implode(',', $sources);
         $state = json_decode($this->GetBuffer('ArchiveLogging'), true) ?? [];
         if (($state['key'] ?? null) === $key && ($state['ready'] || $now - $state['attempt'] < 300)) {
             return;
         }
         $external = ArchiveHistory::enableLogging($archive, $sources, $this->InstanceID);
+        $plugLogging = $plug === 0 || ArchiveHistory::enableLogging($archive, [$plug], $this->InstanceID, true);
         $outputs = ArchiveHistory::enableLogging($archive, $this->archivedOutputIds());
         $this->SetBuffer('ArchiveLogging', json_encode([
-            'key' => $key, 'attempt' => $now, 'ready' => $external && $outputs,
+            'key' => $key, 'attempt' => $now, 'ready' => $external && $plugLogging && $outputs,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -849,6 +857,11 @@ class PVOptimierung extends IPSModule
             $this->setManualControl('battery', $Value === 0 ? null : $Value);
             return;
         }
+        if ($Ident === 'SetHighPriceDifference' && (is_int($Value) || is_float($Value))
+            && is_finite((float) $Value) && $Value >= 0 && $Value <= 1000) {
+            $this->setTileHighPriceDifference((float) $Value);
+            return;
+        }
         if (!is_bool($Value)) {
             throw new InvalidArgumentException('Ungültige Aktion für die PV-Optimierung.');
         }
@@ -859,6 +872,44 @@ class PVOptimierung extends IPSModule
             'SetBatteryControl' => $this->SetBatteryControl($Value),
             default => throw new InvalidArgumentException('Ungültige Aktion für die PV-Optimierung.'),
         };
+    }
+
+    private function highPriceDifference(): float
+    {
+        $configured = max(0.0, $this->purchasePriceProperty('HighPriceDifference'));
+        return $this->highPriceOverride($configured) ?? $configured;
+    }
+
+    private function highPriceOverride(?float $configured = null): ?float
+    {
+        $configured ??= max(0.0, $this->purchasePriceProperty('HighPriceDifference'));
+        $override = json_decode($this->ReadAttributeString('TileHighPriceDifference'), true) ?? [];
+        if ($override === []) {
+            return null;
+        }
+        if (($override['currency'] ?? null) === $this->ReadPropertyString('Currency') && ($override['configured'] ?? null) === $configured) {
+            return $override['value'];
+        }
+        $this->WriteAttributeString('TileHighPriceDifference', '{}');
+        return null;
+    }
+
+    private function setTileHighPriceDifference(float $value): void
+    {
+        $lock = $this->updateLock();
+        if (!IPS_SemaphoreEnter($lock, 5000)) {
+            throw new RuntimeException('Die PV-Optimierung aktualisiert ihre Daten. Bitte erneut versuchen.');
+        }
+        try {
+            $this->WriteAttributeString('TileHighPriceDifference', json_encode([
+                'currency' => $this->ReadPropertyString('Currency'),
+                'configured' => max(0.0, $this->purchasePriceProperty('HighPriceDifference')),
+                'value' => round($value, 5),
+            ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+            $this->SetTimerInterval('Update', 250);
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
     }
 
     private function manualControls(int $now): array
@@ -2125,7 +2176,6 @@ class PVOptimierung extends IPSModule
             $mixedForecast = $this->correctForecast($mixedForecast, $correction);
             $hourlyForecast = $this->correctForecast($hourlyForecast, $correction);
             $tomorrow = $mixedForecast[1]['value'];
-            $forecastLabel .= ' · korrigiert';
         }
         $power = $this->measure($plants);
         $manual = $this->manualControls($now);
@@ -2139,8 +2189,11 @@ class PVOptimierung extends IPSModule
             $energy['battery']['ready'] = BatteryControl::available($energy['battery']['binding']);
         }
         $battery = $energy['battery'];
+        $wallbox = $this->selectedWallbox($energy);
+        $plugVariable = $wallbox['plugVariable'] ?? 0;
         $levelVariable = $battery['levelVariable'] ?? 0;
-        $historyIds = [...array_keys($energy['gridMeters']), $levelVariable];
+        $historyIds = [...array_keys($energy['gridMeters']), $levelVariable, $wallbox['powerVariable'] ?? 0, $wallbox['socVariable'] ?? 0, $plugVariable];
+        $vehicleSources = $wallbox === null ? [] : $this->vehicleSources();
         $archiveID = ArchiveHistory::instance();
         $archiveCache = json_decode($this->GetBuffer('ArchiveCharts'), true) ?? [];
         $archive = $archiveCache['history'] ?? [];
@@ -2251,7 +2304,11 @@ class PVOptimierung extends IPSModule
         $this->SetValue('ControlStatus', implode("\n", [$status !== '' ? $status : 'PV-Automatik aus', ...$details]));
         $this->SetValue('IntegrationStatus', implode("\n", array_filter([$integration['batteryStatus'], $wallboxStatus, ...$integration['status']])));
         $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
-        $this->configureArchiveLogging($archiveID, [...array_keys($meters), ...$historyIds], $now);
+        $this->configureArchiveLogging($archiveID, [...array_keys($meters), ...$historyIds,
+            ...array_column($vehicleSources, 'soc'), ...array_column($vehicleSources, 'energy')], $now, $plugVariable);
+        $wallboxView = $wallbox === null ? null : $this->wallboxView(
+            $wallbox, $vehicleSources, $archiveID, $series, $graphPrices, $hourlyForecast, $now
+        );
         $this->publishPurchasePrices($purchaseEnabled, $purchasePrices);
         $this->updateTile([
             'now' => $now,
@@ -2267,6 +2324,7 @@ class PVOptimierung extends IPSModule
             'automaticControl' => $this->automaticControlEnabled(),
             'wallboxControl' => $this->ReadAttributeBoolean('WallboxControl'),
             'wallboxStatus' => $wallboxStatus,
+            'wallbox' => $wallboxView,
             'batteryArbitrage' => $this->batteryArbitrageEnabled(),
             'batteryArbitrageReady' => $batteryReady,
             'batteryArbitrageIssue' => $batteryIssue,
@@ -2293,6 +2351,9 @@ class PVOptimierung extends IPSModule
                 'planned' => $windowPlanned && $peakHint['start'] === $batteryWindow['start'] && $peakHint['end'] === $batteryWindow['end'],
             ],
             'priceThreshold' => $priceThreshold,
+            'highPriceDifference' => $energyOptions['highPriceDifference'],
+            'gridBreakEven' => $energyOptions['cost'] !== null && $energyOptions['efficiency'] > 0
+                ? $energyOptions['cost'] / $energyOptions['efficiency'] : null,
             'projectedStorageProfit' => $projectedProfit,
             'storageProjection' => $storageProjection,
             'measuredSolar' => [
@@ -2305,6 +2366,8 @@ class PVOptimierung extends IPSModule
             ],
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
+            'forecastCorrection' => $forecast['hasSources'] && ($calibration['key'] ?? '') === $calibrationKey && isset($calibration['factor'])
+                ? ['percent' => round(($correction - 1) * 100, 1), 'automatic' => $calibration['automatic'] ?? false] : null,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
             'priceChartEnd' => $graphPrices === [] ? null : max(array_column($graphPrices, 'end')),
@@ -2671,7 +2734,7 @@ class PVOptimierung extends IPSModule
             'nextCheaper' => $nextCheaper,
             'efficiency' => min(1.0, $this->ReadPropertyFloat('BatteryEfficiency') / 100),
             'minimumSale' => $this->ReadPropertyFloat('MinimumSalePrice'),
-            'highPriceDifference' => max(0.0, $this->purchasePriceProperty('HighPriceDifference')),
+            'highPriceDifference' => $this->highPriceDifference(),
             'hkn' => $this->ReadPropertyString('Currency') === 'CHF' ? max(0.0, $this->ReadPropertyFloat('PriceHknRappen')) / 100 : 0.0,
             'reserve' => $battery['reserve'] ?? self::BATTERY_SOC_DEFAULTS['BatteryReserve'],
             'target' => $battery['target'] ?? self::BATTERY_SOC_DEFAULTS['BatteryTarget'],
@@ -3034,16 +3097,101 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function updateWallboxCharging(
-        array $energy, ?float $compensation, ?float $managerPrice, float $headroom, ControlJournal $journal, array $context
-    ): string {
-        $manager = $this->ReadPropertyInteger('EnergyManagerInstance');
+    private function selectedWallbox(array $energy): ?array
+    {
         $wallboxes = $energy['wallboxes'];
         $mode = $this->ReadPropertyInteger('WallboxSelection');
         if ($mode === 0 && count($wallboxes) === 1) {
             $mode = array_key_first($wallboxes);
         }
-        $wallbox = $wallboxes[$mode] ?? null;
+        return isset($wallboxes[$mode]) ? $wallboxes[$mode] + ['modeVariable' => $mode] : null;
+    }
+
+    private function vehicleSources(): array
+    {
+        $rows = json_decode($this->ReadPropertyString('Vehicles'), true);
+        $sources = $used = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $key = (int) ($row['VehicleValue'] ?? 0);
+            $name = trim((string) ($row['Name'] ?? ''));
+            $soc = (int) ($row['SocVariable'] ?? 0);
+            $energy = (int) ($row['EnergyVariable'] ?? 0);
+            if ($key > 0 && $name !== '' && $soc > 0 && $energy > 0 && $soc !== $energy
+                && !isset($sources[$key]) && !isset($used[$soc]) && !isset($used[$energy])) {
+                $sources[$key] = ['name' => $name, 'soc' => $soc, 'energy' => $energy];
+                $used[$soc] = $used[$energy] = true;
+            }
+        }
+        return $sources;
+    }
+
+    private function vehicleEstimates(array $sources, int $archive, int $now): array
+    {
+        if ($sources === [] || $archive <= 0) {
+            return [];
+        }
+        $key = hash('sha256', json_encode([$sources, $archive, intdiv($now, 1800)], JSON_THROW_ON_ERROR));
+        $cache = json_decode($this->GetBuffer('VehicleLearning'), true) ?? [];
+        if (($cache['key'] ?? null) === $key) {
+            return $cache['estimates'];
+        }
+        $estimates = [];
+        foreach ($sources as $id => $source) {
+            try {
+                $from = $now - 30 * 86400;
+                $estimates[$id] = VehicleChargingHistory::estimate(
+                    ArchiveHistory::recentReadings($archive, $source['soc'], $from, $now),
+                    ArchiveHistory::recentReadings($archive, $source['energy'], $from, $now)
+                );
+            } catch (Throwable $error) {
+                $this->SendDebug('Fahrzeug-Ladeenergie', $error->getMessage(), 0);
+            }
+        }
+        $this->SetBuffer('VehicleLearning', json_encode(['key' => $key, 'estimates' => $estimates], JSON_THROW_ON_ERROR));
+        return $estimates;
+    }
+
+    private function wallboxView(
+        array $wallbox, array $sources, int $archive, array $series, array $prices, array $forecast, int $now
+    ): array {
+        $plug = $wallbox['plugVariable'];
+        $plugged = $plug > 0 && IPS_VariableExists($plug) ? GetValue($plug) : null;
+        $socVariable = $wallbox['socVariable'];
+        $soc = $plugged === false ? null : EnergyManager::number($socVariable);
+        $soc = $soc !== null && $soc >= 0 && $soc <= 100 ? $soc : null;
+        $active = $plugged === false ? 0 : (int) EnergyManager::number($this->ReadPropertyInteger('VehicleDetectionVariable'));
+        $vehicleSoC = isset($sources[$active]) ? EnergyManager::number($sources[$active]['soc']) : null;
+        $remainingBasis = $vehicleSoC !== null && $vehicleSoC >= 0 && $vehicleSoC <= 100 ? $vehicleSoC : $soc;
+        $estimates = $this->vehicleEstimates($sources, $archive, $now);
+        $vehicles = [];
+        foreach ($sources as $id => $source) {
+            $vehicles[] = ['name' => $source['name'], 'active' => $id === $active] + ($estimates[$id] ?? []);
+        }
+        $capacity = $estimates[$active]['fullChargeKWh'] ?? null;
+        $levelSamples = array_filter($series[$socVariable] ?? [], static fn(float $value, int $time): bool =>
+            $value >= 0 && $value <= 100 && ($plug === 0 || ($series[$plug][$time] ?? 0.0) === 1.0), ARRAY_FILTER_USE_BOTH);
+        return [
+            'mode' => $wallbox['mode'], 'plugged' => $plugged,
+            'soc' => $remainingBasis, 'power' => $wallbox['power'], 'vehicle' => $sources[$active]['name'] ?? null, 'estimates' => $vehicles,
+            'energyToFull' => $capacity !== null && $remainingBasis !== null ? $capacity * (100 - $remainingBasis) / 100 : null,
+            'estimateSessions' => $estimates[$active]['sessions'] ?? 0,
+            'socSamples' => ArchiveHistory::points([$socVariable => 1.0], [$socVariable => $levelSamples]),
+            'powerSamples' => ArchiveHistory::points([$wallbox['powerVariable'] => 0.001], $series),
+            'windows' => VehicleChargingHistory::negativeWindows($prices, $forecast, $now),
+            'pricesAvailable' => (bool) array_filter($prices, static fn(array $row): bool => $row['end'] > $now && $row['value'] !== null),
+        ];
+    }
+
+    private function updateWallboxCharging(
+        array $energy, ?float $compensation, ?float $managerPrice, float $headroom, ControlJournal $journal, array $context
+    ): string {
+        $manager = $this->ReadPropertyInteger('EnergyManagerInstance');
+        $wallboxes = $energy['wallboxes'];
+        $wallbox = $this->selectedWallbox($energy);
+        $mode = $wallbox['modeVariable'] ?? 0;
         $active = $wallbox['enable'] ?? 0;
         $price = $wallbox['price'] ?? 0;
         $owned = json_decode($this->ReadAttributeString('WallboxCommand'), true) ?? [];

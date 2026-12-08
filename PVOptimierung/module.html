@@ -37,6 +37,7 @@
     main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
     header { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
+    h3 { font-size: 13px; margin: 0; }
     header p, .detail, .empty, footer { color: var(--muted); }
     header p { margin: 0; }
     .control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 7px; }
@@ -51,7 +52,7 @@
     .metric { padding: 9px 12px; }
     .metric output { display: block; font-size: clamp(20px, 2.8vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
     .detail { font-size: 12px; }
-    .dashboard { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
+    .dashboard, .side-panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
     .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 8px 0 2px; }
     .solar-legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--forecast); }
     .solar-legend span:first-child::before { background: var(--plant-green); }
@@ -77,6 +78,21 @@
     .chart-notes p { margin: 0; }
     .chart-notes:not(:has(> :not([hidden]))) { display: none; }
     .price-context { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+    .price-edit { margin-top: 7px; }
+    .price-edit summary { cursor: pointer; width: fit-content; }
+    .price-edit input { width: 7rem; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+    .price-edit form { margin-top: 4px; }
+    .ev-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 10px 0; }
+    .ev-overview .soc-value { font-size: clamp(22px, 4vw, 34px); font-weight: 700; letter-spacing: -.03em; }
+    .soc-meter { width: 100%; height: 8px; display: block; margin: 7px 0 9px; accent-color: var(--solar); }
+    .soc-meter::-webkit-progress-bar { background: var(--line); border-radius: 8px; }
+    .soc-meter::-webkit-progress-value { background: var(--solar); border-radius: 8px; }
+    .charging-plan { padding: 9px 11px; border: 1px solid var(--line); border-inline-start: 3px solid var(--solar); border-radius: 8px; margin: 9px 0; }
+    .charging-plan p { margin: 4px 0 0; }
+    .charging-windows { list-style: none; margin: 3px 0 0; padding: 0; }
+    .charging-windows li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 5px 0; }
+    .vehicle-estimates { margin-top: 8px; }
+    .vehicle-estimates summary { cursor: pointer; }
     .price-plot { position: relative; }
     .event-pins { position: absolute; inset: 0; pointer-events: none; }
     .event-pin { position: absolute; top: 4px; transform: translateX(-50%); display: grid; place-items: center; width: 21px; height: 21px; padding: 0; border: 1px solid var(--price); border-radius: 50%; background: var(--surface); color: var(--ink); font: 600 11px system-ui; pointer-events: auto; cursor: pointer; }
@@ -107,6 +123,7 @@
         .metric output { font-size: clamp(17px, 4.7vw, 22px); }
         .panel { padding: 9px; }
         canvas { height: clamp(140px, 42vw, 190px); }
+        #wallboxPanel { grid-row: 1; }
         .journal-line { grid-template-columns: minmax(0, 1fr) auto; }
         .journal-line strong { grid-column: 1 / -1; grid-row: 2; }
         .journal-context { margin-inline-start: 6px; }
@@ -118,7 +135,6 @@
         .dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         canvas { height: clamp(104px, 16vh, 176px); }
         #dailyCanvas { height: clamp(140px, 18vh, 200px); }
-        #batteryHistoryPanel canvas { height: clamp(96px, 15vh, 156px); }
     }
     [hidden] { display: none !important; }
 </style>
@@ -153,6 +169,7 @@
     <div class="dashboard">
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
             <div class="heading"><h2 id="dailyTitle">Solarertrag</h2><span class="detail">kWh je Intervall</span></div>
+            <p id="forecastCorrection" class="detail" hidden></p>
             <div class="control" role="group" aria-label="Ansicht des Solarertrags">
                 <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
                 <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
@@ -181,7 +198,48 @@
             </div>
             <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
             <p id="marketError" class="detail" hidden></p>
+            <details class="price-edit">
+                <summary>Hochpreis einstellen</summary>
+                <form id="highPriceForm">
+                    <label for="highPriceDifference" class="detail">Mehrpreis gegenüber Netzbezug</label>
+                    <div class="control">
+                        <input id="highPriceDifference" type="number" min="0" step="any" required aria-describedby="highPriceUnit">
+                        <span id="highPriceUnit" class="detail"></span>
+                        <button id="highPriceSave" type="submit" disabled>Speichern</button>
+                        <span id="highPriceFeedback" class="detail" role="status"></span>
+                    </div>
+                </form>
+            </details>
+            <p id="gridBreakEven" class="detail" hidden></p>
         </section>
+        <section id="wallboxPanel" class="panel" aria-labelledby="wallboxTitle" hidden>
+            <div class="heading"><h2 id="wallboxTitle">Wallbox</h2><span id="vehicleState" class="detail"></span></div>
+            <div class="ev-overview">
+                <div><div class="detail">Ladestand</div><output id="vehicleSoc" class="soc-value">—</output></div>
+                <div><div class="detail">Ladeleistung</div><output id="vehiclePower" class="soc-value">—</output></div>
+                <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded" class="soc-value">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
+            </div>
+            <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
+            <div class="charging-plan">
+                <strong>Ladevorschau</strong>
+                <ul id="vehicleWindows" class="charging-windows"></ul>
+                <p id="vehiclePlan" class="detail"></p>
+            </div>
+            <div class="heading">
+                <h3>Ladeverlauf</h3><span class="detail">Letzte 6 Stunden</span>
+            </div>
+            <div class="control" role="group" aria-label="Ladeverlauf">
+                <button id="vehicleGraphPower" type="button" aria-pressed="true">Ladeleistung</button>
+                <button id="vehicleGraphSoc" type="button" aria-pressed="false">Ladestand</button>
+            </div>
+            <canvas id="vehicleHistoryCanvas" role="img" aria-label="Ladeverlauf der Wallbox"></canvas>
+            <p id="vehicleHistoryEmpty" class="empty detail" hidden>Im gewählten Verlauf liegen noch keine Messwerte vor.</p>
+            <details id="vehicleEstimates" class="vehicle-estimates" hidden>
+                <summary>Geschätzte Ladeenergie je Fahrzeug</summary>
+                <ul id="vehicleEstimateRows" class="charging-windows detail"></ul>
+            </details>
+        </section>
+        <div class="side-panels">
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Netzanschluss</h2>
             <dl class="battery-prices">
@@ -200,9 +258,8 @@
             <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
         </section>
         <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-            <div class="heading"><h2 id="batteryHistoryTitle">Batterieverlauf · %</h2><span id="batteryLevel" class="detail"></span></div>
-            <canvas id="batteryHistoryCanvas" role="img" aria-label="Ladezustand in Prozent während der letzten sechs Stunden"></canvas>
-            <p id="batteryHistoryEmpty" class="empty" hidden>Für den Verlauf den Ladezustand im Symcon-Archiv aufzeichnen.</p>
+            <div class="heading"><h2 id="batteryHistoryTitle">Hausakku</h2><span id="batteryLevel" class="detail"></span></div>
+            <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Hausakku" hidden></progress>
             <div class="chart-notes detail">
                 <p id="batteryHistoryGoal" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
@@ -227,6 +284,7 @@
                 <span id="batteryFeedback" class="detail" role="status"></span>
             </div>
         </section>
+        </div>
     </div>
     <details id="journalPanel" class="panel journal">
         <summary id="journalSummary">Regelungsverlauf</summary>
@@ -252,6 +310,9 @@
     let forecastDay;
     let priceInterval;
     let gridMinutes = 360;
+    let vehicleGraphSoc = false;
+    let pendingDifference = null;
+    let differenceTimer;
     let journalDay;
     let journalCategory = 'all';
     let selectedJournalEvent;
@@ -309,6 +370,12 @@
             : '';
         get('priceThreshold').hidden = !Number.isFinite(state.priceThreshold);
         get('priceThreshold').textContent = Number.isFinite(state.priceThreshold) ? 'Hochpreis ab ' + displayPrice(state.priceThreshold) : '';
+        const breakEven = get('gridBreakEven');
+        breakEven.hidden = !Number.isFinite(state.gridBreakEven);
+        breakEven.textContent = breakEven.hidden ? '' : 'Netzladen kostendeckend ab ' + displayPrice(state.gridBreakEven) + ' Basisvergütung';
+        breakEven.title = 'Bezugspreis geteilt durch Speicherwirkungsgrad. Der Ökostrom-Zuschlag gilt für Solarstrom.';
+        renderHighPriceForm();
+        renderWallbox();
         const integration = state.integration;
         get('integrationPanel').hidden = !integration;
         if (integration) {
@@ -357,7 +424,8 @@
         const batteryWatts = Number.isFinite(batteryPower) ? Math.round(batteryPower) : null;
         const batteryFlow = batteryWatts === null ? '' : ' · '
             + (batteryWatts === 0 ? '0 W' : (batteryWatts > 0 ? 'lädt ' : 'entlädt ') + display(Math.abs(batteryWatts), 'W', 0));
-        get('batteryLevel').textContent = 'Aktuell ' + display(batteryHistory?.level, '%', 1) + batteryFlow;
+        get('batteryLevel').textContent = display(batteryHistory?.level, '%', 1) + batteryFlow;
+        setSocMeter('houseSocMeter', batteryHistory?.level);
         get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
@@ -395,8 +463,13 @@
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';
         get('wallboxStatus').textContent = state.wallboxStatus || '';
-        get('wallboxStatus').hidden = !state.wallboxStatus;
+        get('wallboxStatus').hidden = !state.wallboxStatus || Boolean(state.wallbox);
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
+        const correction = state.forecastCorrection;
+        get('forecastCorrection').hidden = !Number.isFinite(correction?.percent);
+        get('forecastCorrection').textContent = get('forecastCorrection').hidden ? ''
+            : (correction.automatic ? 'Automatische' : 'Manuelle') + ' Prognosekorrektur '
+                + (correction.percent > 0 ? '+' : '') + display(correction.percent, '%', 1);
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
@@ -435,6 +508,78 @@
             }, 16000);
             requestAction(control.action, control.requested);
         });
+    }
+
+    function setSocMeter(id, level) {
+        const meter = get(id);
+        meter.hidden = !Number.isFinite(level);
+        if (!meter.hidden) meter.value = level;
+    }
+
+    function renderHighPriceForm() {
+        const input = get('highPriceDifference');
+        const value = state.highPriceDifference;
+        if (pendingDifference !== null && value === pendingDifference) {
+            pendingDifference = null;
+            clearTimeout(differenceTimer);
+            get('highPriceFeedback').textContent = 'Gespeichert';
+            delete input.dataset.edited;
+        }
+        if (!input.dataset?.edited && Number.isFinite(value)) {
+            input.value = String(Number((value * priceScale()).toFixed(5)));
+        }
+        input.max = String(1000 * priceScale());
+        get('highPriceUnit').textContent = priceUnit();
+        get('highPriceSave').disabled = !Number.isFinite(value) || pendingDifference !== null || typeof requestAction !== 'function';
+    }
+
+    function renderWallbox() {
+        const wallbox = state.wallbox;
+        get('wallboxPanel').hidden = !wallbox;
+        if (!wallbox) return;
+
+        const vehicleState = wallbox.plugged === false ? 'Kein Fahrzeug angeschlossen'
+            : wallbox.vehicle || (wallbox.plugged ? 'Fahrzeug angeschlossen' : '');
+        get('vehicleState').textContent = vehicleState;
+        get('vehicleSoc').textContent = display(wallbox.soc, '%', 1);
+        get('vehiclePower').textContent = display(Number.isFinite(wallbox.power) ? wallbox.power / 1000 : null, 'kW', 1);
+        get('vehicleRemaining').hidden = !Number.isFinite(wallbox.energyToFull);
+        get('vehicleEnergyNeeded').textContent = display(wallbox.energyToFull, 'kWh', 1);
+        get('vehicleEstimateConfidence').hidden = wallbox.estimateSessions >= 3;
+        setSocMeter('vehicleSocMeter', wallbox.soc);
+
+        const windows = wallbox.windows ?? [];
+        get('vehicleWindows').replaceChildren(...windows.slice(0, 3).map(window => {
+            const row = document.createElement('li');
+            const when = document.createElement('strong');
+            const cost = document.createElement('span');
+            when.textContent = intervalLabel(window);
+            cost.className = 'detail';
+            cost.textContent = displayPrice(window.value) + ' Tiefstwert' + (Number.isFinite(window.solar)
+                ? ' · PV-Prognose ' + display(window.solar, 'kWh', 1) : '');
+            row.append(when, cost);
+            return row;
+        }));
+        const plan = windows.length > 0
+            ? 'Zusätzliche Ladefreigabe bei negativer Vergütung und genügend PV-Überschuss.'
+            : wallbox.pricesAvailable ? 'Kein negatives Einspeisefenster in der Preisvorschau.' : 'Einspeisevorschau fehlt.';
+        const operating = state.wallboxStatus || (state.wallboxControl === false ? 'Wallboxregelung aus · Energie Manager übernimmt' : '');
+        get('vehiclePlan').textContent = [plan, operating].filter(Boolean).join(' ');
+
+        const estimates = wallbox.estimates ?? [];
+        get('vehicleEstimates').hidden = estimates.length === 0;
+        get('vehicleEstimateRows').replaceChildren(...estimates.map(estimate => {
+            const row = document.createElement('li');
+            const name = document.createElement('strong');
+            const energy = document.createElement('span');
+            name.textContent = estimate.name + (estimate.active ? ' · angeschlossen' : '');
+            energy.textContent = Number.isFinite(estimate.fullChargeKWh)
+                ? 'ca. ' + display(estimate.fullChargeKWh, 'kWh', 1) + ' für 100 Prozentpunkte · '
+                    + (estimate.sessions === 1 ? '1 Ladevorgang' : estimate.sessions + ' Ladevorgänge')
+                : 'Schätzung wartet auf Lade- und SoC-Messwerte';
+            row.append(name, energy);
+            return row;
+        }));
     }
 
     function view(id, available) {
@@ -823,24 +968,15 @@
 
     function draw() {
         const now = state.now || Date.now() / 1000;
-        const plantFrom = now - 6 * 3600;
-        if (state.batteryHistory) {
-            const points = state.batteryHistory.samples.filter(point => point.time >= plantFrom && point.time <= now);
-            const history = view('batteryHistory', points.length > 0);
+        if (state.wallbox) {
+            const from = now - 6 * 3600;
+            const key = vehicleGraphSoc ? 'socSamples' : 'powerSamples';
+            const points = (state.wallbox[key] ?? []).filter(point => point.time >= from && point.time <= now);
+            const history = view('vehicleHistory', points.length > 0);
             if (history) {
-                const chart = frame(history, [100], plantFrom, now, '%', hour);
-                const goal = state.batteryHistory.goal;
-                if (Number.isFinite(goal)) {
-                    const {ctx, left, right} = history;
-                    ctx.strokeStyle = palette('forecast');
-                    ctx.setLineDash([5, 4]);
-                    ctx.beginPath();
-                    ctx.moveTo(left, chart.y(goal));
-                    ctx.lineTo(right, chart.y(goal));
-                    ctx.stroke();
-                    ctx.setLineDash([]);
-                }
-                measured(history.ctx, points, chart, 'solar', 300);
+                const values = vehicleGraphSoc ? [100] : points.map(point => point.value);
+                const chart = frame(history, values, from, now, vehicleGraphSoc ? '%' : 'kW', hour);
+                measured(history.ctx, points, chart, vehicleGraphSoc ? 'solar' : 'price', 300);
             }
         }
         if (state.integration) {
@@ -884,6 +1020,20 @@
             const barsInDisplayUnit = rows.map(row => ({...row, value: row.value * factor}));
             const chart = frame(price, barsInDisplayUnit.map(row => row.value), from, to, priceUnit(), tickLabel, ticks);
             bars(price, barsInDisplayUnit, chart, from, to, 'price', now);
+            if (Number.isFinite(state.priceThreshold)) {
+                const y = chart.y(state.priceThreshold * factor);
+                if (price.top <= y && y <= price.bottom) {
+                    const {ctx, left, right} = price;
+                    ctx.save();
+                    ctx.strokeStyle = palette('solar');
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(left, y);
+                    ctx.lineTo(right, y);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
             if (from <= now && now < to) marker(price.ctx, chart.x(now), price.top, price.bottom);
             priceReadout(price, rows, from, to, now);
             drawJournalMarkers(chart, from, to);
@@ -915,6 +1065,33 @@
             draw();
         });
     }
+    for (const showSoc of [false, true]) {
+        get(showSoc ? 'vehicleGraphSoc' : 'vehicleGraphPower').addEventListener('click', () => {
+            vehicleGraphSoc = showSoc;
+            get('vehicleGraphSoc').setAttribute('aria-pressed', String(showSoc));
+            get('vehicleGraphPower').setAttribute('aria-pressed', String(!showSoc));
+            draw();
+        });
+    }
+    get('highPriceDifference').addEventListener('input', event => {
+        event.target.dataset.edited = '1';
+        get('highPriceFeedback').textContent = '';
+    });
+    get('highPriceForm').addEventListener('submit', event => {
+        event.preventDefault();
+        if (get('highPriceSave').disabled) return;
+        const value = Number((get('highPriceDifference').valueAsNumber / priceScale()).toFixed(5));
+        if (!Number.isFinite(value) || value < 0 || value > 1000) return;
+        pendingDifference = value;
+        get('highPriceFeedback').textContent = 'Wird gespeichert …';
+        get('highPriceSave').disabled = true;
+        differenceTimer = setTimeout(() => {
+            pendingDifference = null;
+            get('highPriceFeedback').textContent = 'Keine Rückmeldung von Symcon.';
+            renderHighPriceForm();
+        }, 16000);
+        requestAction('SetHighPriceDifference', value);
+    });
     get('openJournal').addEventListener('click', () => {
         const panel = get('journalPanel');
         panel.open = true;

@@ -87,6 +87,10 @@ final class EnergyManager
                             'enable' => self::ident($instance, 'CheapChargeActive' . $id),
                             'price' => self::ident($instance, 'CheapChargeValue' . $id),
                             'condition' => $row['Condition'] ?? '[]',
+                            'socVariable' => (int) ($row['SoC'] ?? 0),
+                            'powerVariable' => $meter,
+                            'plugVariable' => ($row['Template'] ?? '') === 'openwb###series2'
+                                ? self::ident((int) ($row['InstanceID'] ?? 0), 'PlugState') : 0,
                             'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                         ];
                     }
