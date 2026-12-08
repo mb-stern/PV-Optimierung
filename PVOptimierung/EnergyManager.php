@@ -16,7 +16,8 @@ final class EnergyManager
     {
         $settings = self::settings($instance, self::MODULE_ID);
         if ($settings === null) {
-            return ['available' => false, 'import' => null, 'export' => null, 'gridMeters' => [], 'batteries' => [], 'loads' => [], 'plants' => [], 'market' => 0];
+            return ['available' => false, 'import' => null, 'export' => null, 'gridMeters' => [], 'batteries' => [], 'loads' => [],
+                'wallboxes' => [], 'plants' => [], 'market' => 0];
         }
         $import = $export = null;
         $gridMeters = [];
@@ -64,7 +65,7 @@ final class EnergyManager
             ];
         }
 
-        $loads = [];
+        $loads = $wallboxes = [];
         foreach (['Consumers', 'EVs'] as $group) {
             foreach (self::rows($settings, $group) as $row) {
                 $id = (int) ($row['VariableID'] ?? 0);
@@ -81,6 +82,13 @@ final class EnergyManager
                         'nominal' => (float) ($row['Usage'] ?? 0),
                         'controllable' => self::loadActionAvailable($mode, $instance),
                     ];
+                    if ($group === 'EVs') {
+                        $wallboxes[$mode] = $loads[$mode] + [
+                            'enable' => self::ident($instance, 'CheapChargeActive' . $id),
+                            'price' => self::ident($instance, 'CheapChargeValue' . $id),
+                            'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
+                        ];
+                    }
                 }
             }
         }
@@ -92,6 +100,7 @@ final class EnergyManager
             'gridMeters' => $gridMeters,
             'batteries' => $batteries,
             'loads' => $loads,
+            'wallboxes' => $wallboxes,
             'plannedLoad' => self::number(self::ident($instance, 'UsedPower')),
             'updateInterval' => max(0, (int) ($settings['Interval'] ?? 0)),
             'plants' => self::rows($settings, 'EnergyProductionVariables'),
@@ -99,14 +108,14 @@ final class EnergyManager
         ];
     }
 
-    public static function loadActionAvailable(int $mode, int $manager): bool
+    public static function loadActionAvailable(int $variable, int $manager, array $types = [1]): bool
     {
-        if ($mode <= 0 || $manager <= 0 || !IPS_VariableExists($mode) || IPS_GetParent($mode) !== $manager
+        if ($variable <= 0 || $manager <= 0 || !IPS_VariableExists($variable) || IPS_GetParent($variable) !== $manager
             || !IPS_InstanceExists($manager) || IPS_GetInstance($manager)['ModuleInfo']['ModuleID'] !== self::MODULE_ID) {
             return false;
         }
-        $variable = IPS_GetVariable($mode);
-        return $variable['VariableType'] === 1 && ($variable['VariableCustomAction'] ?: $variable['VariableAction']) === $manager;
+        $info = IPS_GetVariable($variable);
+        return in_array($info['VariableType'], $types, true) && ($info['VariableCustomAction'] ?: $info['VariableAction']) === $manager;
     }
 
     public static function prices(int $variable): array
@@ -144,7 +153,7 @@ final class EnergyManager
             $end = (int) $slot['end'];
             $price = ((float) $slot['price'] - $base) * 10 / $factor;
             if ($start > 0 && $end > $start && $end - $start <= 3600 && is_finite($price)) {
-                $rows[$start] = ['start' => $start, 'end' => $end, 'value' => $price];
+                $rows[$start] = ['start' => $start, 'end' => $end, 'value' => $price, 'sourcePrice' => (float) $slot['price']];
             }
         }
         if ($rows === []) {

@@ -108,6 +108,12 @@ Unter **Energie Manager und Netzanschluss → Optional · Netzbezug begrenzen** 
 
 Die Überschussnutzung wird im Energie Manager eingerichtet. Beim Update werden Verbraucher, die die PV-Optimierung noch auf **Aktiv** hält, auf **Automatisch** zurückgestellt. [Gerätemodi im Symcon Energie Manager](https://www.symcon.de/de/service/dokumentation/modulreferenz/energie/energie-manager/)
 
+### Automatische Wallboxregelung
+
+**Automatische Wallboxregelung** nutzt die bestehenden Variablen **Günstiges Laden** der Wallbox im Energie Manager. Eine einzelne Wallbox wird automatisch erkannt. Bei mehreren Wallboxen lässt sich das gewünschte Gerät unter **Energie Manager und Netzanschluss** wählen.
+
+Bei eingeschaltetem Kachelschalter und Wallbox-Modus **Automatisch** kann die PV-Optimierung bei negativer Einspeisevergütung eine zusätzliche Ladefreigabe anfordern. Sie prüft dafür den gemessenen PV-Überschuss und die konfigurierte maximale Ladeleistung der Wallbox zuzüglich der Reserve für Mess- und Schaltverzögerung. Ein bereits vom Benutzer eingeschaltetes **Günstiges Laden** behält seine Einstellungen. Nach dem Zeitfenster, bei Netzbezug, fehlenden Daten, einem Moduswechsel oder Abschalten des Kachelschalters werden die vorherigen Einstellungen zurückgegeben. Im Normalbetrieb lädt die Wallbox nach den Regeln des Energie Managers. Modus und Priorität werden durch die PV-Optimierung zu keinem Zeitpunkt geschrieben.
+
 ### Günstiges Laden mit dynamischem Bezugstarif
 
 Unter **Bezugstarif → Optional · Dynamischer Bezugstarif** lässt sich aus dem Day-Ahead-Preis ein Bezugspreis für einen dynamischen Tarif berechnen. Das Modul rechnet den Börsenpreis in die konfigurierte Währung pro kWh um und addiert den eingegebenen Bezugskostenaufschlag. Diese Preise verwendet die Speicherplanung zur Auswahl der Ladeintervalle. Für CHF wird der Aufschlag in Rp./kWh eingegeben. Zum Aufschlag gehören die laut Vertrag zusätzlich anfallenden Kosten und Abgaben pro kWh. Bei festem Bezugspreis genügt die Preisangabe direkt unter **Bezugstarif**, der dynamische Bezug bleibt aus. Die Einspeisevergütung verwendet weiterhin ihre eigenen Konditionen.

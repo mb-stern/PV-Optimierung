@@ -73,6 +73,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('BatteryActionVariable', 0);
         $this->RegisterPropertyInteger('BatteryMaximumPriceVariable', 0);
         $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
+        $this->RegisterPropertyInteger('WallboxSelection', 0);
         $this->RegisterPropertyBoolean('BatteryArbitrage', false);
         $this->RegisterPropertyInteger('BatterySelection', 0);
         $this->RegisterPropertyString('Batteries', '[]');
@@ -101,6 +102,8 @@ class PVOptimierung extends IPSModule
         $this->RegisterAttributeString('Tile', '{}');
         $this->RegisterAttributeInteger('AutomaticControlState', -1);
         $this->RegisterAttributeInteger('BatteryArbitrageState', -1);
+        $this->RegisterAttributeBoolean('WallboxControl', false);
+        $this->RegisterAttributeString('WallboxCommand', '{}');
         $this->RegisterAttributeString('ManualControl', '{}');
         $this->RegisterAttributeString('PVControlOwnership', '{}');
         $this->RegisterAttributeString('ForecastCalibration', '{}');
@@ -284,6 +287,12 @@ class PVOptimierung extends IPSModule
         foreach ($this->formFields($form['elements']) as &$element) {
             if (($element['name'] ?? '') === 'ManagedLoads') {
                 $element['columns'][0]['edit']['options'] = $this->managedLoadChoices($energy);
+            } elseif (($element['name'] ?? '') === 'WallboxSelection') {
+                $element['visible'] = count($energy['wallboxes']) > 1 || $this->ReadPropertyInteger('WallboxSelection') !== 0;
+                $element['options'] = [['value' => 0, 'caption' => 'Automatisch bei einer Wallbox']];
+                foreach ($energy['wallboxes'] as $id => $wallbox) {
+                    $element['options'][] = ['value' => $id, 'caption' => $wallbox['name']];
+                }
             } elseif (($element['name'] ?? '') === 'Plants') {
                 $plants = json_decode($this->ReadPropertyString('Plants'), true);
                 $element['values'] = $this->plantFormRows(is_array($plants) ? array_values(array_filter($plants, 'is_array')) : []);
@@ -821,6 +830,7 @@ class PVOptimierung extends IPSModule
     {
         $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
         $tile['automaticControl'] = $this->automaticControlEnabled();
+        $tile['wallboxControl'] = $this->ReadAttributeBoolean('WallboxControl');
         $tile['batteryArbitrage'] = $this->batteryArbitrageEnabled();
         $tile['batteryArbitrageIssue'] ??= $this->batteryArbitrageIssue($this->energy());
         $tile['batteryArbitrageReady'] = $tile['batteryArbitrageIssue'] === '';
@@ -845,6 +855,7 @@ class PVOptimierung extends IPSModule
         match ($Ident) {
             'SetAutomaticControl' => $this->SetAutomaticControl($Value),
             'SetBatteryArbitrage' => $this->SetBatteryArbitrage($Value),
+            'SetWallboxControl' => $this->SetWallboxControl($Value),
             'SetBatteryControl' => $this->SetBatteryControl($Value),
             default => throw new InvalidArgumentException('Ungültige Aktion für die PV-Optimierung.'),
         };
@@ -904,6 +915,24 @@ class PVOptimierung extends IPSModule
     public function SetBatteryArbitrage(bool $enabled): void
     {
         $this->setAutomationState('BatteryArbitrageState', 'batteryArbitrage', $enabled);
+    }
+
+    public function SetWallboxControl(bool $enabled): void
+    {
+        $lock = $this->updateLock();
+        if (!IPS_SemaphoreEnter($lock, 5000)) {
+            throw new RuntimeException('Die PV-Optimierung aktualisiert ihre Daten. Bitte erneut versuchen.');
+        }
+        try {
+            $this->WriteAttributeBoolean('WallboxControl', $enabled);
+            $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
+            $tile['wallboxControl'] = $enabled;
+            $tile['wallboxStatus'] = $enabled ? 'Wallboxregelung wird geprüft' : 'Wallbox wird an den Energie Manager zurückgegeben';
+            $this->updateTile($tile);
+            $this->SetTimerInterval('Update', 250);
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
     }
 
     private function setAutomationState(string $attribute, string $tileKey, bool $enabled): void
@@ -2032,6 +2061,7 @@ class PVOptimierung extends IPSModule
         $exchange = $state['exchange'] ?? [];
         $rate = $this->exchangeRate($exchange, $currency, $now);
         $price = null;
+        $managerPrice = null;
         $compensation = null;
         $batteryPrice = null;
         $purchasePrice = null;
@@ -2051,6 +2081,7 @@ class PVOptimierung extends IPSModule
                 ? $row['value'] / 1000 * $rate + $purchaseAdder : null;
             if ($row['start'] <= $now && $now < $row['end']) {
                 $price = $row['value'];
+                $managerPrice = $row['sourcePrice'] ?? null;
                 $compensation = $converted;
                 $batteryPrice = $base;
                 $purchasePrice = $purchase;
@@ -2171,6 +2202,7 @@ class PVOptimierung extends IPSModule
             ? EnergyPlan::storageProjection($energy, $batteryPrices, $energyOptions, $now, $hourlyForecast, $loadKW) : null;
         $projectedProfit = $storageProjection['profit'] ?? null;
         $this->notifyPeak($state, $peakHint, $now);
+        $wallboxStatus = $this->updateWallboxCharging($energy, $compensation, $managerPrice, $energyOptions['headroom'], $journal, $journalContext);
         if ($manualPV === null) {
             [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now);
         } else {
@@ -2217,7 +2249,7 @@ class PVOptimierung extends IPSModule
         $this->SetValue('RecommendationValid', $decision !== null);
         $details = array_map(static fn(array $plant): string => $plant['name'] . ' · ' . $plant['status'], $plantReadings);
         $this->SetValue('ControlStatus', implode("\n", [$status !== '' ? $status : 'PV-Automatik aus', ...$details]));
-        $this->SetValue('IntegrationStatus', implode("\n", [$integration['batteryStatus'], ...$integration['status']]));
+        $this->SetValue('IntegrationStatus', implode("\n", array_filter([$integration['batteryStatus'], $wallboxStatus, ...$integration['status']])));
         $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
         $this->configureArchiveLogging($archiveID, [...array_keys($meters), ...$historyIds], $now);
         $this->publishPurchasePrices($purchaseEnabled, $purchasePrices);
@@ -2233,6 +2265,8 @@ class PVOptimierung extends IPSModule
             'tomorrow' => $tomorrow,
             'status' => $status,
             'automaticControl' => $this->automaticControlEnabled(),
+            'wallboxControl' => $this->ReadAttributeBoolean('WallboxControl'),
+            'wallboxStatus' => $wallboxStatus,
             'batteryArbitrage' => $this->batteryArbitrageEnabled(),
             'batteryArbitrageReady' => $batteryReady,
             'batteryArbitrageIssue' => $batteryIssue,
@@ -2998,6 +3032,139 @@ class PVOptimierung extends IPSModule
             $state['batteryCommand']['status'] = $error->getMessage();
             return $error->getMessage();
         }
+    }
+
+    private function updateWallboxCharging(
+        array $energy, ?float $compensation, ?float $managerPrice, float $headroom, ControlJournal $journal, array $context
+    ): string {
+        $manager = $this->ReadPropertyInteger('EnergyManagerInstance');
+        $wallboxes = $energy['wallboxes'];
+        $mode = $this->ReadPropertyInteger('WallboxSelection');
+        if ($mode === 0 && count($wallboxes) === 1) {
+            $mode = array_key_first($wallboxes);
+        }
+        $wallbox = $wallboxes[$mode] ?? null;
+        $active = $wallbox['enable'] ?? 0;
+        $price = $wallbox['price'] ?? 0;
+        $owned = json_decode($this->ReadAttributeString('WallboxCommand'), true) ?? [];
+        $same = $owned !== [] && $owned['manager'] === $manager && $owned['mode'] === $mode
+            && $owned['active'] === $active && $owned['price'] === $price;
+        $reserve = max(50.0, $headroom);
+        $reason = match (true) {
+            !$this->ReadAttributeBoolean('WallboxControl') => '',
+            $wallbox === null => count($wallboxes) > 1 ? 'Wallbox in der Konfiguration auswählen' : 'Wallbox im Energie Manager einrichten',
+            $wallbox['mode'] !== EnergyManager::LOAD_AUTOMATIC => 'Pausiert · Wallbox im Energie Manager ausserhalb von Automatisch',
+            !EnergyManager::loadActionAvailable($active, $manager, [0]), !EnergyManager::loadActionAvailable($price, $manager, [2])
+                => 'Günstiges Laden der Wallbox im Energie Manager nicht verfügbar',
+            $compensation === null || $managerPrice === null => 'Keine aktuelle Vergütung · normale Regelung im Energie Manager',
+            $compensation >= 0 => 'Bereit · normale Regelung im Energie Manager',
+            $energy['export'] === null || $energy['import'] === null || $wallbox['power'] === null || $wallbox['maximumPower'] <= 0
+                => 'Wartet auf Netz- und Leistungsmesswerte der Wallbox',
+            $energy['import'] > 0 || $energy['export'] + max(0.0, $wallbox['power']) < $wallbox['maximumPower'] + $reserve
+                => 'Normalbetrieb · zu wenig PV-Überschuss für zusätzliche Ladefreigabe',
+            default => null,
+        };
+        $retire = !$same || $reason !== null;
+        if ($owned !== [] && ($retire || ($owned['returning'] ?? false) || !($owned['paused'] ?? false) && $managerPrice >= $owned['requested'])) {
+            if ($retire) {
+                unset($owned['paused']);
+            }
+            return $this->restoreWallboxCharging($owned, $journal, $context)
+                ? ($reason ?? 'Wallbox an Energie Manager zurückgegeben') : 'Wallbox-Rückgabe wartet auf Rückmeldung';
+        }
+        if ($reason !== null) {
+            return $reason;
+        }
+        if (EnergyManager::number($mode) !== (float) EnergyManager::LOAD_AUTOMATIC) {
+            return 'Pausiert · Wallbox im Energie Manager ausserhalb von Automatisch';
+        }
+        $currentPrice = EnergyManager::number($price);
+        if ($currentPrice === null) {
+            return 'Maximalpreis der Wallbox konnte nicht gelesen werden';
+        }
+        if ($owned === []) {
+            if (GetValue($active) === true) {
+                return 'Günstiges Laden ist bereits im Energie Manager eingeschaltet';
+            }
+            $owned = ['manager' => $manager, 'mode' => $mode, 'name' => $wallbox['name'], 'active' => $active, 'price' => $price,
+                'original' => $currentPrice, 'requested' => max($currentPrice, round($managerPrice + 0.01, 2))];
+            $this->saveWallboxCommand($owned);
+        }
+        if ($owned['paused'] ?? false) {
+            return 'Wallbox-Einstellungen im Energie Manager haben Vorrang';
+        }
+        if ((($owned['confirmed'] ?? false) && GetValue($active) === false)
+            || (!$this->samePVSetpoint($currentPrice, $owned['original']) && !$this->samePVSetpoint($currentPrice, $owned['requested']))) {
+            $owned['paused'] = true;
+            $this->restoreWallboxCharging($owned, $journal, $context);
+            return 'Wallbox-Einstellungen im Energie Manager haben Vorrang';
+        }
+        if (!$this->samePVSetpoint($currentPrice, $owned['requested'])) {
+            $owned['priceSent'] = true;
+            $this->saveWallboxCommand($owned);
+            $this->requestWallboxSetting($owned, $price, $owned['requested'], 'Maximalpreis für negatives Zeitfenster', $journal, $context);
+            if (!$this->samePVSetpoint(GetValue($price), $owned['requested'])) {
+                return 'Wartet auf Wallbox-Maximalpreis';
+            }
+        }
+        if (($owned['priceSent'] ?? false) && !($owned['priceConfirmed'] ?? false)) {
+            $owned['priceConfirmed'] = true;
+            $this->saveWallboxCommand($owned);
+        }
+        if (GetValue($active) === false && EnergyManager::number($mode) === (float) EnergyManager::LOAD_AUTOMATIC) {
+            $owned['enableSent'] = true;
+            $this->saveWallboxCommand($owned);
+            $this->requestWallboxSetting($owned, $active, true, 'Wallbox zum negativen Einspeisepreis freigeben', $journal, $context);
+        }
+        if (GetValue($active) !== true) {
+            return 'Wartet auf die Ladefreigabe im Energie Manager';
+        }
+        if (!($owned['confirmed'] ?? false)) {
+            $this->saveWallboxCommand($owned + ['confirmed' => true]);
+        }
+        return 'Wallbox vorübergehend für das negative Preisfenster freigegeben';
+    }
+
+    private function restoreWallboxCharging(array $owned, ControlJournal $journal, array $context): bool
+    {
+        $manager = $owned['manager'];
+        $active = $owned['active'];
+        $price = $owned['price'];
+        $this->saveWallboxCommand(array_replace($owned, ['returning' => true]));
+        if (($owned['enableSent'] ?? false) && IPS_VariableExists($active)
+            && (GetValue($active) === true || !($owned['confirmed'] ?? false))) {
+            if (!EnergyManager::loadActionAvailable($active, $manager, [0])
+                || !$this->requestWallboxSetting($owned, $active, false, 'Vorherige Ladefreigabe wiederherstellen', $journal, $context)
+                || GetValue($active) !== false) {
+                return false;
+            }
+        }
+        if (($owned['priceSent'] ?? false) && IPS_VariableExists($price)) {
+            $current = GetValue($price);
+            $pending = !($owned['priceConfirmed'] ?? false) && $this->samePVSetpoint($current, $owned['original']);
+            if (($pending || $this->samePVSetpoint($current, $owned['requested']))
+                && (!EnergyManager::loadActionAvailable($price, $manager, [2])
+                    || !$this->requestWallboxSetting($owned, $price, $owned['original'], 'Vorherigen Wallbox-Maximalpreis wiederherstellen', $journal, $context)
+                    || !$this->samePVSetpoint(GetValue($price), $owned['original']))) {
+                return false;
+            }
+        }
+        $this->saveWallboxCommand(($owned['paused'] ?? false) ? array_intersect_key($owned,
+            array_flip(['manager', 'mode', 'active', 'price', 'name', 'original', 'requested', 'paused'])) : []);
+        return true;
+    }
+
+    private function saveWallboxCommand(array $command): void
+    {
+        $this->WriteAttributeString('WallboxCommand', json_encode((object) $command, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+    }
+
+    private function requestWallboxSetting(array $owned, int $variable, bool|float $value, string $action, ControlJournal $journal, array $context): bool
+    {
+        $accepted = $this->requestDeviceTestValue($variable, $value);
+        $journal->command('wallbox:' . $variable, ['kind' => 'load', 'device' => $owned['name'], 'action' => $action] + $context,
+            [$variable => $value], $accepted, false);
+        return $accepted;
     }
 
     private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now): array

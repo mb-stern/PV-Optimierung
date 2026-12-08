@@ -135,9 +135,14 @@
                 <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
             </button>
             <span id="batteryArbitrageFeedback" class="detail" role="status"></span>
+            <button id="wallboxSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="wallboxLabel" aria-describedby="wallboxStatus" disabled>
+                <span id="wallboxLabel">Automatische Wallboxregelung</span> · <strong id="wallboxValue" aria-hidden="true">—</strong>
+            </button>
+            <span id="wallboxFeedback" class="detail" role="status"></span>
             <button id="openJournal" type="button" aria-controls="journalPanel" aria-expanded="false">Regelungsverlauf</button>
         </div>
         <p id="status" aria-live="polite"></p>
+        <p id="wallboxStatus" class="detail" aria-live="polite" hidden></p>
     </header>
     <div class="metrics">
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
@@ -272,6 +277,7 @@
     const switches = [
         {id: 'control', key: 'automaticControl', action: 'SetAutomaticControl', requested: null},
         {id: 'batteryArbitrage', key: 'batteryArbitrage', action: 'SetBatteryArbitrage', requested: null},
+        {id: 'wallbox', key: 'wallboxControl', action: 'SetWallboxControl', requested: null},
         {id: 'battery', key: 'batteryControl', action: 'SetBatteryControl', requested: null},
     ];
 
@@ -388,6 +394,8 @@
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';
+        get('wallboxStatus').textContent = state.wallboxStatus || '';
+        get('wallboxStatus').hidden = !state.wallboxStatus;
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
