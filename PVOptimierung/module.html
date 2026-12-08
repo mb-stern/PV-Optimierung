@@ -57,10 +57,9 @@
     .charging-panels { display: contents; }
     #dailyPanel { container-type: inline-size; }
     .solar-measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-    .solar-measurements output, .price-current output, .pv-power-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
     .forecast-annotation { grid-column: 1 / -1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
     .price-current { margin: 8px 0; }
-    .pv-power-current { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin: 4px 0 0; }
+    .metric-line { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin: 4px 0 0; }
     @container (max-width: 360px) {
         .solar-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -81,6 +80,9 @@
     .battery-prices { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 10px 0 0; }
     .battery-prices dt { color: var(--muted); font-size: 12px; }
     .battery-prices dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .solar-measurements output, .price-current output, .metric-line output, .ev-overview output, .grid-metrics dd {
+        display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums;
+    }
     .energy-status { margin: 10px 0 0; padding-left: 18px; }
     .energy-status li { margin: 4px 0; }
     .energy-status:empty { display: none; }
@@ -99,7 +101,6 @@
     .price-edit form { margin-top: 4px; }
     #gridBreakEven { margin: 6px 0 0; }
     .ev-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 10px 0; }
-    .ev-overview .soc-value { font-size: clamp(22px, 4vw, 34px); font-weight: 700; letter-spacing: -.03em; }
     .soc-meter { width: 100%; height: 8px; display: block; margin: 7px 0 9px; accent-color: var(--solar); }
     .soc-meter::-webkit-progress-bar { background: var(--line); border-radius: 8px; }
     .soc-meter::-webkit-progress-value { background: var(--solar); border-radius: 8px; }
@@ -256,11 +257,11 @@
             <p id="dailyEmpty" class="empty" hidden>Keine Solarwerte verfügbar.</p>
         </section>
         <section id="pvPowerPanel" class="panel" aria-labelledby="pvPowerTitle" hidden>
-            <div class="heading"><h2 id="pvPowerTitle">PV-Leistung</h2><span class="detail">Heute · 5-Min.-Mittel</span></div>
-            <div class="pv-power-current"><div id="powerLabel" class="detail">Aktuell</div><output id="power" aria-labelledby="pvPowerTitle powerLabel">—</output>
+            <div class="heading"><h2 id="pvPowerTitle">PV-Leistung</h2><span class="detail">Heute</span></div>
+            <div class="metric-line"><div id="powerLabel" class="detail">Aktuell</div><output id="power" aria-labelledby="pvPowerTitle powerLabel">—</output>
                 <div class="detail" id="powerDetail">Aktueller Messwert</div>
             </div>
-            <canvas id="pvPowerCanvas" tabindex="0" role="img" aria-describedby="pvPowerReadout" aria-label="PV-Leistung heute in Kilowatt. Mit den Pfeiltasten durch die Fünf-Minuten-Werte wechseln."></canvas>
+            <canvas id="pvPowerCanvas" tabindex="0" role="img" aria-describedby="pvPowerReadout" aria-label="PV-Leistung heute in Kilowatt. Mit den Pfeiltasten durch die Messwerte wechseln."></canvas>
             <p id="pvPowerReadout" class="detail readout" aria-live="polite"></p>
             <p id="pvPowerEmpty" class="empty" hidden>Für den Leistungsverlauf fehlen vollständige Archivmesswerte.</p>
             <ul id="plants" class="plants"></ul>
@@ -300,9 +301,9 @@
             <section id="wallboxPanel" class="panel" aria-labelledby="wallboxTitle" hidden>
                 <div class="heading"><h2 id="wallboxTitle">Wallbox</h2><span id="vehicleState" class="detail"></span></div>
                 <div class="ev-overview">
-                    <div><div class="detail">Ladestand</div><output id="vehicleSoc" class="soc-value">—</output></div>
-                    <div><div class="detail">Ladeleistung</div><output id="vehiclePower" class="soc-value">—</output></div>
-                    <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded" class="soc-value">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
+                    <div><div class="detail">Ladestand</div><output id="vehicleSoc">—</output></div>
+                    <div><div class="detail">Ladeleistung</div><output id="vehiclePower">—</output></div>
+                    <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
                 </div>
                 <p id="vehicleFullCharge" class="detail" title="Hochgerechnet aus der gemessenen Ladeenergie für 0–100 %, inklusive Ladeverlusten." hidden>Geschätzte Akkukapazität · <strong id="vehicleFullChargeEnergy"></strong></p>
                 <p id="vehicleLearning" class="detail" hidden></p>
@@ -327,7 +328,11 @@
                 </details>
             </section>
             <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-                <div class="heading"><h2 id="batteryHistoryTitle">Hausakku</h2><span id="batteryLevel" class="detail"></span></div>
+                <h2 id="batteryHistoryTitle">Hausakku</h2>
+                <dl class="battery-prices grid-metrics">
+                    <div><dt>Ladestand</dt><dd id="batteryLevel">—</dd></div>
+                    <div><dt id="houseBatteryPowerLabel">Leistung</dt><dd id="houseBatteryPower">—</dd></div>
+                </dl>
                 <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Hausakku" hidden></progress>
                 <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Hausakkus in Prozent, letzte sechs Stunden"></canvas>
                 <p id="houseBatteryEmpty" class="detail" hidden>Für den Verlauf fehlen Archivmesswerte zum Ladezustand.</p>
@@ -345,7 +350,7 @@
         </div>
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Netzanschluss</h2>
-            <dl class="battery-prices">
+            <dl class="battery-prices grid-metrics">
                 <div><dt id="gridPowerLabel">Netzleistung</dt><dd id="gridPower">—</dd></div>
                 <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
             </dl>
@@ -480,9 +485,9 @@
         get('batteryHistoryPanel').hidden = !batteryHistory;
         const batteryPower = batteryHistory?.power;
         const batteryWatts = Number.isFinite(batteryPower) ? Math.round(batteryPower) : null;
-        const batteryFlow = batteryWatts === null ? '' : ' · '
-            + (batteryWatts === 0 ? '0 W' : (batteryWatts > 0 ? 'lädt ' : 'entlädt ') + display(Math.abs(batteryWatts), 'W', 0));
-        get('batteryLevel').textContent = display(batteryHistory?.level, '%', 1) + batteryFlow;
+        get('batteryLevel').textContent = display(batteryHistory?.level, '%', 1);
+        get('houseBatteryPowerLabel').textContent = batteryWatts === null || batteryWatts === 0 ? 'Leistung' : batteryWatts > 0 ? 'Lädt' : 'Entlädt';
+        get('houseBatteryPower').textContent = display(batteryWatts === null ? null : Math.abs(batteryWatts) / 1000, 'kW', 3);
         setSocMeter('houseSocMeter', batteryHistory?.level);
         get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
@@ -1070,42 +1075,57 @@
     function drawPVPower() {
         const production = state.measuredSolar;
         const step = 5 * 60;
-        const points = Object.entries(production?.power ?? {}).map(([stamp, value]) => ({time: Number(stamp) + step / 2, value}));
+        const samples = Object.entries(production?.power ?? {}).map(([stamp, value]) => ({start: Number(stamp), end: Number(stamp) + step, value}));
+        const daylight = production?.daylight;
+        const day = production?.today;
+        const from = daylight?.start ?? day?.start;
+        const to = daylight?.end ?? Math.min(day?.end, Math.max(from + 3600, samples.at(-1)?.end ?? from));
+        const points = samples.filter(sample => sample.start < to && sample.end > from).map(sample => {
+            const start = Math.max(sample.start, from);
+            const end = Math.min(sample.end, to);
+            return {start, end, time: (start + end) / 2, value: sample.value};
+        });
         const panel = get('pvPowerPanel');
         panel.hidden = points.length === 0 && !state.plants?.length && !Number.isFinite(state.power);
         if (panel.hidden) return;
         const graph = view('pvPower', points.length > 0);
         const output = get('pvPowerReadout');
         output.hidden = !graph;
-        if (!graph) return;
-        const from = production.today.start;
-        const to = Math.min(production.today.end, Math.max(from + 3600, points.at(-1).time + step / 2));
+        if (!graph) {
+            get('pvPowerEmpty').textContent = daylight && state.now < daylight.start
+                ? 'Sonnenaufgang um ' + hour(daylight.start) + ' Uhr' : 'Für den Leistungsverlauf fehlen vollständige Archivmesswerte.';
+            return;
+        }
         const spacing = (to - from) / Math.max(2, Math.floor((graph.right - graph.left) / 72));
         const tickStep = [3600, 7200, 10800, 14400, 21600, 28800].find(seconds => seconds >= spacing) ?? 43200;
-        const ticks = [];
-        for (let time = from; time <= to; time += tickStep) ticks.push(time);
+        const ticks = [from];
+        const firstHour = day.start + Math.ceil((from - day.start) / tickStep) * tickStep;
+        for (let time = firstHour; time < to; time += tickStep) {
+            if (time - from >= spacing / 2 && to - time >= spacing / 2) ticks.push(time);
+        }
+        ticks.push(to);
         const chart = frame(graph, points.map(point => point.value), from, to, 'kW', hour, ticks);
         measured(graph.ctx, points, chart, 'solar', step);
 
         function show(index) {
             const point = points[index];
-            pvPowerInterval = point.time;
-            const text = hour(point.time - step / 2) + '–' + hour(point.time + step / 2) + ' · ' + display(point.value, 'kW', 2);
+            pvPowerInterval = point.start;
+            const text = hour(point.start) + '–' + hour(point.end) + ' · ' + display(point.value, 'kW', 2);
             if (output.textContent !== text) output.textContent = text;
         }
-        const selected = points.findIndex(point => point.time === pvPowerInterval);
+        const selected = points.findIndex(point => point.start === pvPowerInterval);
         show(selected >= 0 ? selected : points.length - 1);
         const {canvas, left, right} = graph;
         canvas.onpointermove = canvas.onpointerdown = event => {
             const time = from + (event.clientX - canvas.getBoundingClientRect().left - left) / (right - left) * (to - from);
-            const i = points.findIndex(point => Math.abs(point.time - time) < step / 2);
+            const i = points.findIndex(point => point.start <= time && time < point.end);
             if (i >= 0) show(i);
         };
         canvas.onkeydown = event => {
             const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
             if (direction === 0) return;
             event.preventDefault();
-            const i = points.findIndex(point => point.time === pvPowerInterval);
+            const i = points.findIndex(point => point.start === pvPowerInterval);
             show(Math.max(0, Math.min(points.length - 1, i + direction)));
         };
     }

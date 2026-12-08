@@ -2206,6 +2206,7 @@ class PVOptimierung extends IPSModule
         $archive = $archiveCache['history'] ?? [];
         $series = ArchiveHistory::read($archiveID, $historyIds, $now, $archive);
         $midnight = $today->setTime(0, 0);
+        $pvDaylight = ForecastSources::daylightWindow($today, ForecastSources::symconLocation(true));
         $production = $archiveCache['production'] ?? [];
         $measured = ArchiveHistory::production($archiveID, $meters, $midnight->getTimestamp(), $now, $production);
         $newCache = ['history' => $archive, 'production' => $production];
@@ -2380,6 +2381,7 @@ class PVOptimierung extends IPSModule
                 ],
                 'hours' => $measured['hours'],
                 'power' => $measured['power'],
+                'daylight' => $pvDaylight,
             ],
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
