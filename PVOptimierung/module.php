@@ -299,7 +299,7 @@ class PVOptimierung extends IPSModule
                 $element['values'] = $this->forecastRows();
                 $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast", $SolarForecasts["LocationSource"] ?? "symcon", (bool) ($SolarForecasts["FetchDaylight"] ?? false)), true);';
             } elseif (($element['name'] ?? '') === 'ForecastScheduleStatus') {
-                $schedule = $this->forecastDaylightStatus($state, new DateTimeImmutable());
+                $schedule = $this->forecastSchedule($state, new DateTimeImmutable())['lines'];
                 $element['visible'] = $schedule !== [];
                 $element['caption'] = implode(' · ', $schedule);
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
@@ -2134,6 +2134,8 @@ class PVOptimierung extends IPSModule
         }
 
         $forecast = $this->forecastView($state, $today, $now);
+        $nextForecast = $forecast['hasSources']
+            ? $this->forecastSchedule($state, (new DateTimeImmutable('@' . $now))->setTimezone($today->getTimezone()))['next'] : null;
         $mixedForecast = $forecast['mixed'];
         $hourlyForecast = $forecast['hourly'];
         $tomorrow = $mixedForecast[1]['value'];
@@ -2377,9 +2379,11 @@ class PVOptimierung extends IPSModule
                     'startedAt' => $measured['startedAt'],
                 ],
                 'hours' => $measured['hours'],
+                'power' => $measured['power'],
             ],
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
+            'nextForecast' => $nextForecast,
             'forecastCorrection' => $appliedCalibration,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
@@ -2480,38 +2484,58 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function forecastDaylightStatus(array $state, DateTimeImmutable $now): array
+    private function forecastSchedule(array $state, DateTimeImmutable $now): array
     {
-        $sources = array_filter($this->forecastSources($now->getTimezone()), static fn(array $source): bool => $source['daylight']);
-        if ($sources === []) {
-            return [];
-        }
-        $location = ForecastSources::symconLocation(true);
-        if ($location === null) {
-            return ['Für den Tageslichtabruf Koordinaten unter Kern-Instanzen → Standort hinterlegen.'];
-        }
-        $windows = array_map(static fn(int $offset): ?array => ForecastSources::daylightWindow($now->modify('+' . $offset . ' days'), $location), [0, 1, 2]);
+        $sources = $this->forecastSources($now->getTimezone());
+        $days = array_map(static fn(int $offset): DateTimeImmutable => $now->setTime(0, 0)->modify($offset . ' days'), [-1, 0, 1, 2]);
         $format = static fn(int $time, string $format): string => (new DateTimeImmutable('@' . $time))->setTimezone($now->getTimezone())->format($format);
-        $lines = [$windows[0] === null ? 'Kein Tageslichtfenster heute' : 'Sonne heute '
-            . $format($windows[0]['start'], 'H:i') . '–' . $format($windows[0]['end'], 'H:i')];
+        $lines = [];
+        $daylight = [];
+        if (array_filter($sources, static fn(array $source): bool => $source['daylight']) !== []) {
+            $location = ForecastSources::symconLocation(true);
+            if ($location === null) {
+                $lines[] = 'Für den Tageslichtabruf Koordinaten unter Kern-Instanzen → Standort hinterlegen.';
+            } else {
+                $daylight = array_map(static fn(DateTimeImmutable $day): ?array => ForecastSources::daylightWindow($day, $location), array_slice($days, 1));
+                $lines[] = $daylight[0] === null ? 'Kein Tageslichtfenster heute' : 'Sonne heute '
+                    . $format($daylight[0]['start'], 'H:i') . '–' . $format($daylight[0]['end'], 'H:i');
+            }
+        }
+        $next = null;
         foreach ($sources as $source) {
+            if (ForecastSources::credentialIssue($source) !== '' || (!$source['daylight'] && $source['schedule'] === null)) {
+                continue;
+            }
+            $windows = $source['daylight'] ? $daylight : array_map(static function (DateTimeImmutable $day) use ($source): array {
+                ['from' => $from, 'until' => $until] = $source['schedule'];
+                if ($from === $until) {
+                    return ['start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp()];
+                }
+                $endDay = $until < $from ? $day->modify('+1 day') : $day;
+                return [
+                    'start' => $day->setTime(intdiv($from, 60), $from % 60)->getTimestamp(),
+                    'end' => $endDay->setTime(intdiv($until, 60), $until % 60)->getTimestamp(),
+                ];
+            }, $days);
             $cache = $state['forecastSources'][$source['key']] ?? [];
             $attempt = $cache['attempt'] ?? $cache['updated'] ?? 0;
             $quota = $state['quota'][$source['account']] ?? [];
             $caption = $source['label'] . ' · ' . ($source['interval'] > 0 ? 'alle ' . $source['interval'] . ' min' : 'nach Tageslimit verteilt');
             foreach (array_filter($windows) as $window) {
-                $candidate = max($window['start'], $now->getTimestamp(), $attempt + ForecastSources::intervalSeconds($source, $window));
+                $delay = ForecastSources::intervalSeconds($source, $source['daylight'] ? $window : null);
+                $candidate = max($window['start'], $now->getTimestamp(), $attempt + $delay);
                 if (($quota['day'] ?? '') === gmdate('Y-m-d', $candidate) && ($quota['count'] ?? 0) >= $source['limit']) {
-                    $candidate = (new DateTimeImmutable('@' . $candidate))->setTime(0, 0)->modify('+1 day')->getTimestamp();
+                    $candidate = intdiv($candidate, 86400) * 86400 + 86400;
                 }
                 if ($candidate < $window['end']) {
+                    $next = min($next ?? $candidate, $candidate);
                     $caption .= ' · Nächster Abruf ' . $format($candidate, 'd.m. H:i');
                     break;
                 }
             }
             $lines[] = $caption;
         }
-        return $lines;
+        return ['next' => $next, 'lines' => $lines];
     }
 
     private function forecastView(array $state, DateTimeImmutable $today, int $now): array

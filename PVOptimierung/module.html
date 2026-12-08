@@ -56,17 +56,18 @@
     .dashboard { align-items: start; margin-top: 9px; }
     .charging-panels { display: contents; }
     #dailyPanel { container-type: inline-size; }
-    .solar-measurements { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-    .solar-measurements output, .price-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
-    .forecast-annotation { grid-column: 1 / -1; }
+    .solar-measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+    .solar-measurements output, .price-current output, .pv-power-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .forecast-annotation { grid-column: 1 / -1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
     .price-current { margin: 8px 0; }
-    @container (max-width: 470px) {
+    .pv-power-current { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin: 4px 0 0; }
+    @container (max-width: 360px) {
         .solar-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .solar-chart-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; }
     .solar-chart-tools .control { margin: 0; }
     .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-    #dailyReadout { margin: 5px 0 7px; }
+    #dailyReadout, #pvPowerReadout { margin: 5px 0 7px; }
     .solar-legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--forecast); }
     .solar-legend span:first-child::before { background: var(--plant-green); }
     #dailyCanvas { height: clamp(160px, 23vh, 226px); }
@@ -163,6 +164,7 @@
     }
     @media (min-width: 1240px) {
         .dashboard { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); }
+        #pvPowerPanel { grid-column: 1; grid-row: 2; }
         .charging-panels:has(> .panel:not([hidden])) { display: grid; gap: 8px; min-width: 0; grid-column: 3; grid-row: 1 / span 2; }
     }
     [hidden] { display: none !important; }
@@ -229,11 +231,12 @@
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
             <div class="heading"><h2 id="dailyTitle">Solarproduktion</h2><span class="detail">kWh je Intervall</span></div>
             <div class="solar-measurements">
-                <div><div id="powerLabel" class="detail">PV-Leistung aktuell</div><output id="power" aria-labelledby="powerLabel">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
                 <div><div id="todayYieldLabel" class="detail">Solarertrag heute</div><output id="todayYield" aria-labelledby="todayYieldLabel">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
                 <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output><div id="todayForecastDetail" class="detail" hidden></div></div>
                 <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output><div id="tomorrowForecastDetail" class="detail" hidden></div></div>
-                <div id="source" class="forecast-annotation detail">—</div>
+                <div class="forecast-annotation detail">
+                    <span id="source">—</span><span id="nextForecast" hidden></span>
+                </div>
             </div>
             <div class="solar-chart-tools">
                 <div class="control" role="group" aria-label="Ansicht des Solarertrags">
@@ -251,6 +254,15 @@
             <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
             <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
             <p id="dailyEmpty" class="empty" hidden>Keine Solarwerte verfügbar.</p>
+        </section>
+        <section id="pvPowerPanel" class="panel" aria-labelledby="pvPowerTitle" hidden>
+            <div class="heading"><h2 id="pvPowerTitle">PV-Leistung</h2><span class="detail">Heute · 5-Min.-Mittel</span></div>
+            <div class="pv-power-current"><div id="powerLabel" class="detail">Aktuell</div><output id="power" aria-labelledby="pvPowerTitle powerLabel">—</output>
+                <div class="detail" id="powerDetail">Aktueller Messwert</div>
+            </div>
+            <canvas id="pvPowerCanvas" tabindex="0" role="img" aria-describedby="pvPowerReadout" aria-label="PV-Leistung heute in Kilowatt. Mit den Pfeiltasten durch die Fünf-Minuten-Werte wechseln."></canvas>
+            <p id="pvPowerReadout" class="detail readout" aria-live="polite"></p>
+            <p id="pvPowerEmpty" class="empty" hidden>Für den Leistungsverlauf fehlen vollständige Archivmesswerte.</p>
             <ul id="plants" class="plants"></ul>
         </section>
         <section class="panel" aria-labelledby="priceTitle">
@@ -354,6 +366,7 @@
     let showForecastHours = false;
     let forecastHourDay = -1;
     let forecastDay;
+    let pvPowerInterval;
     let priceInterval;
     let gridMinutes = 360;
     let vehicleGraphSoc = false;
@@ -511,6 +524,9 @@
         get('wallboxStatus').textContent = state.wallboxStatus || '';
         get('wallboxStatus').hidden = !state.wallboxStatus || Boolean(state.wallbox);
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
+        const nextForecast = get('nextForecast');
+        nextForecast.hidden = !Number.isFinite(state.nextForecast);
+        nextForecast.textContent = nextForecast.hidden ? '' : 'Nächster Abruf ' + date(state.nextForecast) + ' ' + hour(state.nextForecast);
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
@@ -968,7 +984,7 @@
         const measuredSolar = state.measuredSolar;
         const hasTomorrow = (forecast?.rows?.length || 0) >= 2;
         if (!hasTomorrow && forecastHourDay === 1) forecastHourDay = 0;
-        get('dailyPanel').hidden = !forecast && !measuredSolar && !state.plants?.length && !Number.isFinite(state.power);
+        get('dailyPanel').hidden = !forecast && !measuredSolar;
         get('forecastDayView').setAttribute('aria-pressed', String(!showForecastHours));
         get('forecastHourView').setAttribute('aria-pressed', String(showForecastHours));
         get('forecastHourlyRanges').hidden = !showForecastHours
@@ -1051,6 +1067,49 @@
         };
     }
 
+    function drawPVPower() {
+        const production = state.measuredSolar;
+        const step = 5 * 60;
+        const points = Object.entries(production?.power ?? {}).map(([stamp, value]) => ({time: Number(stamp) + step / 2, value}));
+        const panel = get('pvPowerPanel');
+        panel.hidden = points.length === 0 && !state.plants?.length && !Number.isFinite(state.power);
+        if (panel.hidden) return;
+        const graph = view('pvPower', points.length > 0);
+        const output = get('pvPowerReadout');
+        output.hidden = !graph;
+        if (!graph) return;
+        const from = production.today.start;
+        const to = Math.min(production.today.end, Math.max(from + 3600, points.at(-1).time + step / 2));
+        const spacing = (to - from) / Math.max(2, Math.floor((graph.right - graph.left) / 72));
+        const tickStep = [3600, 7200, 10800, 14400, 21600, 28800].find(seconds => seconds >= spacing) ?? 43200;
+        const ticks = [];
+        for (let time = from; time <= to; time += tickStep) ticks.push(time);
+        const chart = frame(graph, points.map(point => point.value), from, to, 'kW', hour, ticks);
+        measured(graph.ctx, points, chart, 'solar', step);
+
+        function show(index) {
+            const point = points[index];
+            pvPowerInterval = point.time;
+            const text = hour(point.time - step / 2) + '–' + hour(point.time + step / 2) + ' · ' + display(point.value, 'kW', 2);
+            if (output.textContent !== text) output.textContent = text;
+        }
+        const selected = points.findIndex(point => point.time === pvPowerInterval);
+        show(selected >= 0 ? selected : points.length - 1);
+        const {canvas, left, right} = graph;
+        canvas.onpointermove = canvas.onpointerdown = event => {
+            const time = from + (event.clientX - canvas.getBoundingClientRect().left - left) / (right - left) * (to - from);
+            const i = points.findIndex(point => Math.abs(point.time - time) < step / 2);
+            if (i >= 0) show(i);
+        };
+        canvas.onkeydown = event => {
+            const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+            if (direction === 0) return;
+            event.preventDefault();
+            const i = points.findIndex(point => point.time === pvPowerInterval);
+            show(Math.max(0, Math.min(points.length - 1, i + direction)));
+        };
+    }
+
     function draw() {
         const now = state.now || Date.now() / 1000;
         if (state.wallbox) {
@@ -1101,6 +1160,7 @@
             }
         }
         drawForecast();
+        drawPVPower();
 
         const earliest = now - 2 * 3600;
         const latest = state.priceChartEnd ?? Infinity;

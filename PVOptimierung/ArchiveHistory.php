@@ -127,37 +127,38 @@ final class ArchiveHistory
 
     public static function production(int $archive, array $meters, int $midnight, int $now, array &$cache): array
     {
-        $slot = intdiv($now, self::STEP) * self::STEP;
+        $slot = $midnight + (int) floor(($now - $midnight) / self::STEP) * self::STEP;
         $key = json_encode([$archive, $midnight, $meters], JSON_THROW_ON_ERROR);
-        $sameDay = isset($cache['data']) && array_key_exists('startedAt', $cache['data'])
+        $sameDay = isset($cache['data']['power']) && array_key_exists('startedAt', $cache['data'])
             && ($cache['key'] ?? null) === $key && $cache['until'] <= $slot;
         if ($sameDay && $cache['until'] === $slot) {
             return $cache['data'];
         }
         $resume = $sameDay && $cache['data']['total'] !== null;
         $from = $resume ? $cache['until'] : $midnight;
-        $measurements = self::productionByHour($archive, $meters, $midnight, $from, $slot);
-        $hours = $measurements['hours'] ?? [];
+        $measurements = self::productionPower($archive, $meters, $from, $slot);
+        $power = $measurements['power'] ?? [];
         $startedAt = $measurements['startedAt'] ?? null;
         if ($resume && $measurements !== null) {
-            $allHours = $cache['data']['hours'];
-            foreach ($hours as $start => $energy) {
-                $allHours[$start] = ($allHours[$start] ?? 0.0) + $energy;
-            }
-            $hours = $allHours;
+            $power = $cache['data']['power'] + $power;
             $startedAt = $cache['data']['startedAt'] ?? $startedAt;
         }
-        $data = ['total' => $measurements === null ? null : array_sum($hours), 'hours' => $hours, 'startedAt' => $startedAt];
+        $hours = [];
+        foreach ($power as $start => $kilowatts) {
+            $hour = $midnight + intdiv($start - $midnight, 3600) * 3600;
+            $hours[$hour] = ($hours[$hour] ?? 0.0) + $kilowatts * self::STEP / 3600;
+        }
+        $data = ['total' => $measurements === null ? null : array_sum($hours), 'hours' => $hours, 'startedAt' => $startedAt, 'power' => $power];
         $cache = ['key' => $key, 'until' => $slot, 'data' => $data];
         return $data;
     }
 
-    private static function productionByHour(int $archive, array $meters, int $midnight, int $from, int $to): ?array
+    private static function productionPower(int $archive, array $meters, int $from, int $to): ?array
     {
         if ($archive <= 0 || $meters === [] || $to < $from) {
             return null;
         }
-        $hours = [];
+        $power = [];
         $startedAt = null;
         try {
             foreach ($meters as $id => $unit) {
@@ -168,7 +169,7 @@ final class ArchiveHistory
                 if (($rows[0]['TimeStamp'] ?? null) !== $from) {
                     return null;
                 }
-                $divisor = 3600 * ($unit === 'w' ? 1000 : 1);
+                $divisor = self::STEP * ($unit === 'w' ? 1000 : 1);
                 foreach ($rows as $index => $row) {
                     $value = $row['Value'];
                     if ((!is_int($value) && !is_float($value)) || !is_finite($value)) {
@@ -180,9 +181,9 @@ final class ArchiveHistory
                     }
                     $end = $rows[$index + 1]['TimeStamp'] ?? $to;
                     while ($time < $end) {
-                        $start = $midnight + intdiv($time - $midnight, 3600) * 3600;
-                        $next = min($end, $start + 3600);
-                        $hours[$start] = ($hours[$start] ?? 0.0) + max(0, $value) * ($next - $time) / $divisor;
+                        $start = $from + intdiv($time - $from, self::STEP) * self::STEP;
+                        $next = min($end, $start + self::STEP);
+                        $power[$start] = ($power[$start] ?? 0.0) + max(0, $value) * ($next - $time) / $divisor;
                         $time = $next;
                     }
                 }
@@ -190,7 +191,7 @@ final class ArchiveHistory
         } catch (\Throwable) {
             return null;
         }
-        return ['hours' => $hours, 'startedAt' => $startedAt];
+        return ['power' => $power, 'startedAt' => $startedAt];
     }
 
     public static function points(array $meters, array $series): array
