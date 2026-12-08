@@ -85,6 +85,7 @@ final class ForecastSources
             'limit' => max(1, min(1440, (int) ($row['Limit'] ?? 4))),
             'key' => hash('sha256', serialize([$provider, $token, $input])),
             'enabled' => (bool) ($row['Enabled'] ?? false),
+            'autoCalibration' => (bool) ($row['AutoCalibration'] ?? true),
             'account' => $provider . ':' . hash('sha256', $token),
             'input' => $input,
             'locationSource' => $locationSource,
@@ -186,7 +187,13 @@ final class ForecastSources
             if ($source['enabled']) {
                 // Preserve the calibration key for forecasts that already used the default equal weights.
                 $entry = [$source['provider'], 100.0, $source['input']];
-                $signature[] = $source['area'] === '' ? $entry : [...$entry, $source['area']];
+                if ($source['area'] !== '') {
+                    $entry[] = $source['area'];
+                }
+                if (!$source['autoCalibration']) {
+                    $entry[] = false;
+                }
+                $signature[] = $entry;
             }
         }
         return $signature;

@@ -230,6 +230,15 @@ class PVOptimierung extends IPSModule
         $config = array_diff_key($config, self::LEGACY_BATTERY_SETTINGS);
         $this->migrateBatteryOperatingLimits($config, $source);
         ForecastSources::migrate($config, $state, new DateTimeZone(date_default_timezone_get()));
+        if (isset($config['SolarForecasts'])) {
+            $rows = ForecastSources::rows($config['SolarForecasts']);
+            $updated = array_map(static fn(array $row): array =>
+                $row + ['AutoCalibration' => (bool) ($config['ForecastAutoCalibration'] ?? true)], $rows);
+            if ($updated !== $rows) {
+                $config['SolarForecasts'] = json_encode($updated, JSON_THROW_ON_ERROR);
+            }
+        }
+        unset($config['ForecastAutoCalibration']);
         if ($config === $original && $state === $originalState) {
             return '';
         }
@@ -288,6 +297,7 @@ class PVOptimierung extends IPSModule
                 $element['values'] = $this->plantFormRows(is_array($plants) ? array_values(array_filter($plants, 'is_array')) : []);
                 $element['form'] = 'return json_decode(PVOPT_GetPlantRowForm($id, (int) ($Plants["Instance"] ?? 0), $Plants["Mode"] ?? "monitor", (int) ($Plants["Power"] ?? 0), (bool) ($Plants["PowerAuto"] ?? false)), true);';
             } elseif (($element['name'] ?? '') === 'SolarForecasts') {
+                $element['values'] = $this->forecastRows();
                 $element['form'] = 'return json_decode(PVOPT_GetForecastRowForm($id, $SolarForecasts["Provider"] ?? "solcast", $SolarForecasts["LocationSource"] ?? "symcon", (bool) ($SolarForecasts["FetchDaylight"] ?? false)), true);';
             } elseif (($element['name'] ?? '') === 'ForecastScheduleStatus') {
                 $schedule = $this->forecastDaylightStatus($state, new DateTimeImmutable());
@@ -296,9 +306,6 @@ class PVOptimierung extends IPSModule
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
                 $visibility = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'), $currency);
                 $element['items'] = $this->tariffFormItems($element['items'], $visibility, $currency);
-            } elseif (($element['name'] ?? '') === 'ForecastCalibrationSummary') {
-                $key = $this->forecastCalibrationKey($this->configuredForecastMeters($energy), new DateTimeZone(date_default_timezone_get()), $state);
-                $element['caption'] = $this->forecastCalibrationSummary($key);
             } elseif (($element['name'] ?? '') === 'Batteries') {
                 $element['columns'][0]['edit']['options'] = $this->batteryChoices($energy);
                 $element['values'] = $this->batteryFormRows($this->batterySettings(), $energy);
@@ -1193,7 +1200,6 @@ class PVOptimierung extends IPSModule
             } finally {
                 IPS_SemaphoreLeave($lock);
             }
-            $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary($key));
             $this->SetTimerInterval('Update', 250);
             $message = sprintf('Faktor von %.3f auf %.3f geändert · %d Vergleichstage.', $before, $result['factor'], $result['count']);
         }
@@ -1212,7 +1218,6 @@ class PVOptimierung extends IPSModule
         } finally {
             IPS_SemaphoreLeave($lock);
         }
-        $this->UpdateFormField('ForecastCalibrationSummary', 'caption', $this->forecastCalibrationSummary($current['review']['key'] ?? ''));
         $this->SetTimerInterval('Update', 250);
     }
 
@@ -1938,12 +1943,19 @@ class PVOptimierung extends IPSModule
         return is_numeric($rated) && (float) $rated >= 0 ? (float) $rated : null;
     }
 
+    private function forecastRows(): array
+    {
+        $legacy = $this->ReadPropertyBoolean('ForecastAutoCalibration');
+        return array_map(static fn(array $row): array => $row + ['AutoCalibration' => $legacy],
+            ForecastSources::rows($this->ReadPropertyString('SolarForecasts')));
+    }
+
     private function forecastSources(DateTimeZone $zone): array
     {
         $sources = [];
         $limits = [];
         $location = ForecastSources::symconLocation();
-        foreach (ForecastSources::rows($this->ReadPropertyString('SolarForecasts')) as $row) {
+        foreach ($this->forecastRows() as $row) {
             $source = ForecastSources::fromRow($row, $zone, $location);
             if (!$source['enabled']) {
                 continue;
@@ -2044,16 +2056,12 @@ class PVOptimierung extends IPSModule
                 $package = $source['hourly'] ? 'pvpro-1h,pvpro-day' : 'pvpro-day';
                 $parameters = $source['parameters'] + ['apikey' => $source['token']];
                 $applied = null;
-                if ($soleSource && is_finite($parameters['power_efficiency']) && $parameters['power_efficiency'] > 0) {
+                if ($soleSource && $source['autoCalibration']) {
                     $calibration = $this->storedForecastCalibration();
                     $key = $this->forecastCalibrationKey($this->configuredForecastMeters($this->energy()), $zone, $state);
-                    if (($calibration['key'] ?? '') === $key && isset($calibration['factor'])) {
-                        $base = $parameters['power_efficiency'];
-                        $parameters['power_efficiency'] = max(0.00001, min(1.0, round($base * $this->forecastCorrection($calibration, $key), 5)));
-                        $applied = [
-                            'base' => $base, 'efficiency' => $parameters['power_efficiency'],
-                            'ratio' => $parameters['power_efficiency'] / $base, 'automatic' => $calibration['automatic'] ?? false,
-                        ];
+                    $applied = $this->meteoblueCalibration($calibration, $key, $parameters['power_efficiency']);
+                    if ($applied !== null) {
+                        $parameters['power_efficiency'] = $applied['efficiency'];
                     }
                 }
                 if ($source['hourly']) {
@@ -2175,15 +2183,18 @@ class PVOptimierung extends IPSModule
             $state['forecastJournal'][$date] = [
                 'key' => $calibrationKey, 'value' => $tomorrow / ($forecast['meteoblueCalibration']['ratio'] ?? 1.0),
             ];
+            if ($forecast['partialCalibration']) {
+                $state['forecastJournal'][$date]['adjustable'] = $forecast['adjustableDays'][1];
+            }
         }
         $calibration = $this->storedForecastCalibration();
-        if ($forecast['hasSources'] && $this->ReadPropertyBoolean('ForecastAutoCalibration')) {
+        if ($forecast['calibrationEnabled']) {
             $calibration = $this->reviewForecastCalibration($calibration, $state, $meters, $calibrationKey, $today);
         }
-        $correction = $this->forecastCorrection($calibration, $calibrationKey);
+        $correction = $forecast['calibrationEnabled'] ? $this->forecastCorrection($calibration, $calibrationKey) : 1.0;
         if (!$forecast['directCorrection'] && $correction !== 1.0) {
-            $mixedForecast = $this->correctForecast($mixedForecast, $correction);
-            $hourlyForecast = $this->correctForecast($hourlyForecast, $correction);
+            $mixedForecast = $this->correctForecast($mixedForecast, $correction, $forecast['adjustableDays']);
+            $hourlyForecast = $this->correctForecast($hourlyForecast, $correction, $forecast['adjustableHours']);
             $tomorrow = $mixedForecast[1]['value'];
         }
         $requestCalibration = $forecast['meteoblueCalibration'];
@@ -2191,8 +2202,12 @@ class PVOptimierung extends IPSModule
             'percent' => round(($requestCalibration['ratio'] - 1) * 100, 1),
             'automatic' => $requestCalibration['automatic'], 'efficiency' => $requestCalibration['efficiency'] * 100,
         ];
-        if (!$forecast['directCorrection'] && $forecast['hasSources'] && ($calibration['key'] ?? '') === $calibrationKey && isset($calibration['factor'])) {
+        if (!$forecast['directCorrection'] && $forecast['calibrationEnabled'] && ($calibration['key'] ?? '') === $calibrationKey
+            && isset($calibration['factor']) && max([0, ...$forecast['adjustableDays']]) > 0) {
             $appliedCalibration = ['percent' => round(($correction - 1) * 100, 1), 'automatic' => $calibration['automatic'] ?? false];
+            if ($forecast['partialCalibration']) {
+                $appliedCalibration['partial'] = true;
+            }
         }
         $power = $this->measure($plants);
         $manual = $this->manualControls($now);
@@ -2233,7 +2248,8 @@ class PVOptimierung extends IPSModule
         $journal = new ControlJournal(json_decode($storedJournal, true) ?? [], $now);
         $journalContext = ['currency' => $currency, 'price' => $compensation, 'import' => $energy['import'], 'export' => $energy['export']];
         if (array_column($mixedForecast, 'value') !== [null, null, null]) {
-            $this->journalForecastCorrection($state, $journal, $appliedCalibration, $now);
+            $comparison = $forecast['directCorrection'] ? ($requestCalibration['comparison'] ?? []) : $calibration;
+            $this->journalForecastCorrection($state, $journal, $appliedCalibration, $forecast, $comparison, $now);
         }
         $this->notifyForecastCorrection($state, $now);
         $batteryIssue = $this->batteryArbitrageIssue($energy);
@@ -2396,6 +2412,7 @@ class PVOptimierung extends IPSModule
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
             'forecastCorrection' => $appliedCalibration,
+            'forecastEfficiency' => $forecast['meteoblueUsed'] ?? $forecast['meteoblueBase'],
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
             'priceChartEnd' => $graphPrices === [] ? null : max(array_column($graphPrices, 'end')),
@@ -2421,21 +2438,37 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function journalForecastCorrection(array &$state, ControlJournal $journal, ?array $correction, int $now): void
-    {
+    private function journalForecastCorrection(
+        array &$state, ControlJournal $journal, ?array $correction, array $forecast, array $comparison, int $now
+    ): void {
         $previous = $state['appliedForecastCorrection'] ?? null;
         if ($previous == $correction) {
             return;
         }
         $state['appliedForecastCorrection'] = $correction;
-        $change = $correction === null ? 'Korrektur zurückgesetzt' : sprintf('Prognosekorrektur %+.1f %%', $correction['percent']);
+        $percent = $correction['percent'] ?? 0;
+        $change = $correction === null ? 'Korrektur zurückgesetzt'
+            : 'Prognosekorrektur ' . ($percent > 0 ? '+' : '') . number_format($percent, 1, ',', '') . ' %';
+        $efficiency = $forecast['meteoblueUsed'];
         $method = match (true) {
+            $efficiency !== null => 'Meteoblue-Wirkungsgrad ' . number_format($efficiency, 3, ',', ''),
             $correction === null => 'Aktuelle Prognose verwendet wieder die Grundeinstellung',
-            isset($correction['efficiency']) => sprintf('Meteoblue-Abruf mit %.1f %% Anlagenwirkungsgrad', $correction['efficiency']),
             default => 'Korrektur der zusammengefassten Prognose',
         };
+        $details = $method;
+        if ($efficiency !== null) {
+            $oldEfficiency = isset($previous['efficiency']) ? $previous['efficiency'] / 100 : $forecast['meteoblueBase'];
+            if ($oldEfficiency !== null && abs($oldEfficiency - $efficiency) >= 0.0005) {
+                $details = 'Meteoblue-Wirkungsgrad ' . number_format($oldEfficiency, 3, ',', '')
+                    . ' → ' . number_format($efficiency, 3, ',', '');
+            }
+        }
+        if ($correction !== null && isset($comparison['count'], $comparison['predicted'], $comparison['measured'])) {
+            $details .= sprintf(' · %d Vergleichstage · Prognose %s kWh · gemessen %s kWh', $comparison['count'],
+                number_format($comparison['predicted'], 1, ',', ''), number_format($comparison['measured'], 1, ',', ''));
+        }
         $journal->command('forecast-correction', ['kind' => 'forecast', 'device' => 'Solarprognose',
-            'action' => $change, 'reason' => $method], [], true, false);
+            'action' => $change, 'reason' => $details], [], true, false);
         $oldPercent = (float) ($previous['percent'] ?? 0);
         $newPercent = (float) ($correction['percent'] ?? 0);
         $targets = $this->peakPushTargets();
@@ -2521,6 +2554,9 @@ class PVOptimierung extends IPSModule
         }
         $sources = $this->forecastSources($today->getTimezone());
         $directCorrection = count($sources) === 1 && $sources[0]['provider'] === 'meteoblue';
+        $calibratedSources = count(array_filter($sources, static fn(array $source): bool => $source['autoCalibration']));
+        $meteoblueBase = $directCorrection ? $sources[0]['parameters']['power_efficiency'] : null;
+        $meteoblueUsed = null;
         $meteoblueCalibration = null;
         $hourSlots = [];
         if (array_filter($sources, static fn(array $source): bool => $source['hourly'] || $source['provider'] === 'solcast') !== []) {
@@ -2542,11 +2578,13 @@ class PVOptimierung extends IPSModule
             $applied = $cache['meteoblueCalibration'] ?? null;
             if ($directCorrection && ($rows !== [] || $intervals !== [])) {
                 $meteoblueCalibration = $applied;
+                $meteoblueUsed = $applied['efficiency'] ?? $meteoblueBase;
             } elseif ($applied !== null) {
                 $rows = $this->correctForecast($rows, 1 / $applied['ratio']);
                 $intervals = $this->correctForecast($intervals, 1 / $applied['ratio']);
             }
             $areas[$source['area']][] = [
+                'calibrate' => $source['autoCalibration'],
                 'days' => array_map(static fn(DateTimeImmutable $day): ?float => Providers::dayEnergy($rows, $day, $daily), $days),
                 'hours' => array_map(static function (array $slot) use ($intervals): ?float {
                     $duration = $slot['end'] - $slot['start'];
@@ -2562,21 +2600,27 @@ class PVOptimierung extends IPSModule
         if ($overlap) {
             $errors[] = self::OVERLAPPING_FORECAST_AREAS;
         }
-        $mixed = [];
+        $mixed = $adjustableDays = [];
         foreach ($days as $offset => $day) {
+            [$value, $adjustableDays[$offset]] = $overlap ? [null, 0.0] : $this->forecastTotal($areas, $offset, 'days');
             $mixed[] = [
                 'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
-                'value' => $overlap ? null : $this->forecastTotal($areas, $offset, 'days'),
+                'value' => $value,
             ];
         }
-        $hourly = [];
+        $hourly = $adjustableHours = [];
         foreach ($hourSlots as $index => $slot) {
-            $hourly[] = $slot + ['value' => $overlap ? null : $this->forecastTotal($areas, $index, 'hours')];
+            [$value, $adjustableHours[$index]] = $overlap ? [null, 0.0] : $this->forecastTotal($areas, $index, 'hours');
+            $hourly[] = $slot + ['value' => $value];
         }
         $selected = $sources[0] ?? null;
         return [
             'mixed' => $mixed, 'hourly' => $hourly, 'hasSources' => $sources !== [],
             'directCorrection' => $directCorrection, 'meteoblueCalibration' => $meteoblueCalibration,
+            'meteoblueBase' => $meteoblueBase, 'meteoblueUsed' => $meteoblueUsed,
+            'calibrationEnabled' => $calibratedSources > 0,
+            'partialCalibration' => $calibratedSources > 0 && $calibratedSources < count($sources),
+            'adjustableDays' => $adjustableDays, 'adjustableHours' => $adjustableHours,
             'label' => match (true) {
                 $overlap => 'Anlagenzuordnung prüfen',
                 count($areas) > 1 => 'Summe der Teilanlagen',
@@ -2588,38 +2632,40 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    private function correctForecast(array $rows, float $factor): array
+    private function correctForecast(array $rows, float $factor, ?array $contributions = null): array
     {
-        foreach ($rows as &$row) {
+        foreach ($rows as $index => &$row) {
             if ($row['value'] !== null) {
-                $row['value'] *= $factor;
+                $row['value'] += ($contributions[$index] ?? $row['value']) * ($factor - 1);
             }
         }
         return $rows;
     }
 
-    private function forecastTotal(array $areas, int $index, string $period): ?float
+    private function forecastTotal(array $areas, int $index, string $period): array
     {
         if ($areas === []) {
-            return null;
+            return [null, 0.0];
         }
-        $total = 0.0;
+        $total = $adjustable = 0.0;
         foreach ($areas as $members) {
-            $sum = 0.0;
+            $sum = $selected = 0.0;
             $count = 0;
             foreach ($members as $source) {
                 $value = $source[$period][$index];
                 if ($value !== null) {
                     $sum += $value;
+                    $selected += $source['calibrate'] ? $value : 0.0;
                     $count++;
                 }
             }
             if ($count === 0) {
-                return null;
+                return [null, 0.0];
             }
             $total += $sum / $count;
+            $adjustable += $selected / $count;
         }
-        return $total;
+        return [$total, $adjustable];
     }
 
     private function updateTile(array $tile): void
@@ -2656,7 +2702,7 @@ class PVOptimierung extends IPSModule
 
     private function forecastCalibrationKey(array $meters, DateTimeZone $zone, array $state): string
     {
-        $signature = ForecastSources::signature(ForecastSources::rows($this->ReadPropertyString('SolarForecasts')), $zone, ForecastSources::symconLocation());
+        $signature = ForecastSources::signature($this->forecastRows(), $zone, ForecastSources::symconLocation());
         $legacy = $state['legacyForecastCalibration'] ?? [];
         if (($legacy['signature'] ?? '') === json_encode($signature, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)) {
             $fields = json_decode($legacy['fields'], true, 512, JSON_THROW_ON_ERROR);
@@ -2679,6 +2725,19 @@ class PVOptimierung extends IPSModule
     private function forecastCorrection(array $current, string $key): float
     {
         return ($current['key'] ?? '') === $key ? (float) ($current['factor'] ?? 1.0) : 1.0;
+    }
+
+    private function meteoblueCalibration(array $current, string $key, float $base): ?array
+    {
+        if (($current['key'] ?? '') !== $key || !isset($current['factor']) || !is_finite($base) || $base <= 0) {
+            return null;
+        }
+        $efficiency = max(0.00001, min(1.0, round($base * $this->forecastCorrection($current, $key), 5)));
+        return [
+            'base' => $base, 'efficiency' => $efficiency, 'ratio' => $efficiency / $base,
+            'automatic' => $current['automatic'] ?? false,
+            'comparison' => array_intersect_key($current, ['count' => true, 'predicted' => true, 'measured' => true]),
+        ];
     }
 
     private function reviewForecastCalibration(array $current, array $state, array $meters, string $key, DateTimeImmutable $today): array
@@ -2717,29 +2776,6 @@ class PVOptimierung extends IPSModule
     private function saveForecastCalibration(array $current): void
     {
         $this->WriteAttributeString('ForecastCalibration', json_encode((object) $current, JSON_THROW_ON_ERROR));
-    }
-
-    private function forecastCalibrationSummary(string $key): string
-    {
-        $current = $this->storedForecastCalibration();
-        $factor = $this->forecastCorrection($current, $key);
-        $change = round(($factor - 1) * 100, 1);
-        $auto = $this->ReadPropertyBoolean('ForecastAutoCalibration');
-        $summary = ($auto ? 'Automatische Korrektur ein' : 'Automatische Korrektur aus') . ' · Faktor '
-            . number_format($factor, 3, ',', '') . ' (' . ($change > 0 ? '+' : '') . number_format($change, 1, ',', '') . ' %)';
-        if (($current['key'] ?? '') === $key && isset($current['date'])) {
-            $summary .= sprintf(' · %s am %s · %d Vergleichstage', ($current['automatic'] ?? false) ? 'Automatisch berechnet' : 'Manuell übernommen',
-                $current['date'], $current['count']);
-            if (isset($current['predicted'], $current['measured'])) {
-                $summary .= ' · Prognose ' . number_format($current['predicted'], 1, ',', '') . ' kWh · gemessen '
-                    . number_format($current['measured'], 1, ',', '') . ' kWh';
-            }
-        } elseif ($auto) {
-            $count = ($current['review']['key'] ?? '') === $key ? $current['review']['count'] : 0;
-            $summary .= $count < ForecastVerification::MINIMUM_DAYS
-                ? sprintf(' · %d von %d Vergleichstagen', $count, ForecastVerification::MINIMUM_DAYS) : ' · Berechnung bei der nächsten Tagesprüfung';
-        }
-        return $summary;
     }
 
     private function plantSettings(array $energy, bool $merge = false): array

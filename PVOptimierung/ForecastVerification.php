@@ -22,7 +22,7 @@ final class ForecastVerification
             }
         }
         $checks = [];
-        $predicted = $measured = 0.0;
+        $predicted = $measured = $adjustable = 0.0;
         $count = 0;
         for ($i = 1; $i <= 14; $i++) {
             $day = $today->modify("-{$i} days");
@@ -41,12 +41,18 @@ final class ForecastVerification
                 continue;
             }
             $estimated = (float) $snapshot['value'];
+            $part = (float) ($snapshot['adjustable'] ?? $estimated);
+            if ($part <= 0 || $part > $estimated + 0.000001) {
+                continue;
+            }
             $checks[] = sprintf('%s · Prognose %.2f kWh · gemessen %.2f kWh', $date, $estimated, $actual);
             $predicted += $estimated;
+            $adjustable += $part;
             $measured += $actual;
             $count++;
         }
-        $factor = $count >= self::MINIMUM_DAYS && $predicted > 0 ? round(max(0.5, min(1.5, $measured / $predicted)), 3) : null;
+        $factor = $count >= self::MINIMUM_DAYS && $adjustable > 0
+            ? round(max(0.5, min(1.5, ($measured - ($predicted - $adjustable)) / $adjustable)), 3) : null;
         return [
             'message' => $checks === [] ? 'Noch keine vergleichbaren Tagesprognosen gespeichert.' : implode("\n", $checks),
             'factor' => $factor,

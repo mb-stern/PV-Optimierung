@@ -416,6 +416,14 @@
                         "save": true
                     },
                     {
+                        "name": "AutoCalibration",
+                        "caption": "Prognosekorrektur",
+                        "width": "160px",
+                        "add": true,
+                        "save": true,
+                        "edit": {"type": "CheckBox"}
+                    },
+                    {
                         "name": "Provider",
                         "caption": "Anbieter",
                         "width": "190px",
@@ -561,6 +569,11 @@
                         "caption": "API-Schlüssel"
                     },
                     {
+                        "type": "CheckBox",
+                        "name": "AutoCalibration",
+                        "caption": "Prognose automatisch anhand der Archivmesswerte korrigieren"
+                    },
+                    {
                         "type": "NumberSpinner",
                         "name": "Limit",
                         "caption": "Tageslimit je API-Schlüssel",
@@ -674,7 +687,7 @@
                     {
                         "type": "NumberSpinner",
                         "name": "Efficiency",
-                        "caption": "Wirkungsgrad (0,90 = 90 %)",
+                        "caption": "Wirkungsgrad als Ausgangswert (0,90 = 90 %)",
                         "digits": 3,
                         "minimum": 0,
                         "maximum": 1
@@ -747,18 +760,6 @@
                 "caption": "Solarprognose und API-Schlüssel testen",
                 "onClick": "echo PVOPT_TestSolarForecasts($id);",
                 "link": false
-            },
-            {"type": "Label", "name": "ForecastCalibrationSummary", "caption": "Automatische Korrektur · Faktor 1,000"},
-            {
-                "type": "ExpansionPanel",
-                "name": "ForecastCalibrationSettings",
-                "caption": "Optional · Prognosekorrektur",
-                "items": [
-                    {"type": "CheckBox", "name": "ForecastAutoCalibration", "caption": "Prognose automatisch mit den Archivmessungen korrigieren"},
-                    {"type": "Button", "caption": "Prognose mit Messung vergleichen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, false);"},
-                    {"type": "Button", "caption": "Vorgeschlagenen Faktor übernehmen", "link": false, "onClick": "echo PVOPT_EvaluateForecast($id, true);"},
-                    {"type": "Button", "caption": "Korrekturfaktor zurücksetzen", "onClick": "PVOPT_ResetForecastCalibration($id);"}
-                ]
             }
             ]
         }

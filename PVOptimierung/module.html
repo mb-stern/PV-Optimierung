@@ -497,12 +497,7 @@
         get('wallboxStatus').textContent = state.wallboxStatus || '';
         get('wallboxStatus').hidden = !state.wallboxStatus || Boolean(state.wallbox);
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
-        const correction = state.forecastCorrection;
-        get('forecastCorrection').hidden = !Number.isFinite(correction?.percent);
-        get('forecastCorrection').textContent = get('forecastCorrection').hidden ? ''
-            : (correction.automatic ? 'Automatische' : 'Manuelle') + ' Prognosekorrektur '
-                + (correction.percent > 0 ? '+' : '') + display(correction.percent, '%', 1)
-                + (Number.isFinite(correction.efficiency) ? ' · Meteoblue-Wirkungsgrad ' + display(correction.efficiency, '%', 1) : '');
+        renderForecastCalibration();
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
@@ -510,6 +505,17 @@
         }
         renderJournal();
         draw();
+    }
+
+    function renderForecastCalibration() {
+        const efficiency = state.forecastEfficiency;
+        const correction = state.forecastCorrection?.percent;
+        const value = Number.isFinite(efficiency) ? efficiency
+            : Number.isFinite(correction) ? 1 + correction / 100 : null;
+        const label = get('forecastCorrection');
+        const caption = Number.isFinite(efficiency) ? 'Meteoblue-Wirkungsgrad ' : 'Prognosefaktor ';
+        label.textContent = value === null ? '' : caption + value.toFixed(3).replace('.', ',');
+        label.hidden = value === null;
     }
 
     function updateSwitch(control) {
