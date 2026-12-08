@@ -86,6 +86,7 @@ final class EnergyManager
                         $wallboxes[$mode] = $loads[$mode] + [
                             'enable' => self::ident($instance, 'CheapChargeActive' . $id),
                             'price' => self::ident($instance, 'CheapChargeValue' . $id),
+                            'condition' => $row['Condition'] ?? '[]',
                             'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                         ];
                     }
@@ -116,6 +117,19 @@ final class EnergyManager
         }
         $info = IPS_GetVariable($variable);
         return in_array($info['VariableType'], $types, true) && ($info['VariableCustomAction'] ?: $info['VariableAction']) === $manager;
+    }
+
+    public static function wallboxConditionPassing(mixed $condition): bool
+    {
+        if ($condition === '' || $condition === '[]' || $condition === []) {
+            return true;
+        }
+        try {
+            $configuration = is_array($condition) ? json_encode($condition, JSON_THROW_ON_ERROR) : $condition;
+            return is_string($configuration) && @IPS_IsConditionPassing($configuration) === true;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public static function prices(int $variable): array

@@ -3058,6 +3058,7 @@ class PVOptimierung extends IPSModule
                 => 'Günstiges Laden der Wallbox im Energie Manager nicht verfügbar',
             $compensation === null || $managerPrice === null => 'Keine aktuelle Vergütung · normale Regelung im Energie Manager',
             $compensation >= 0 => 'Bereit · normale Regelung im Energie Manager',
+            !EnergyManager::wallboxConditionPassing($wallbox['condition']) => 'Wallbox durch Bedingung im Energie Manager blockiert',
             $energy['export'] === null || $energy['import'] === null || $wallbox['power'] === null || $wallbox['maximumPower'] <= 0
                 => 'Wartet auf Netz- und Leistungsmesswerte der Wallbox',
             $energy['import'] > 0 || $energy['export'] + max(0.0, $wallbox['power']) < $wallbox['maximumPower'] + $reserve
@@ -3111,7 +3112,12 @@ class PVOptimierung extends IPSModule
             $owned['priceConfirmed'] = true;
             $this->saveWallboxCommand($owned);
         }
-        if (GetValue($active) === false && EnergyManager::number($mode) === (float) EnergyManager::LOAD_AUTOMATIC) {
+        if (GetValue($active) === false) {
+            if (EnergyManager::number($mode) !== (float) EnergyManager::LOAD_AUTOMATIC
+                || !EnergyManager::wallboxConditionPassing($wallbox['condition'])) {
+                return $this->restoreWallboxCharging($owned, $journal, $context)
+                    ? 'Wallbox an Energie Manager zurückgegeben' : 'Wallbox-Rückgabe wartet auf Rückmeldung';
+            }
             $owned['enableSent'] = true;
             $this->saveWallboxCommand($owned);
             $this->requestWallboxSetting($owned, $active, true, 'Wallbox zum negativen Einspeisepreis freigeben', $journal, $context);
