@@ -74,12 +74,16 @@ final class EnergyManager
                 $power = self::number($meter);
                 $modeValue = self::number($mode);
                 if ($mode > 0) {
+                    $command = IPS_VariableExists($id) ? GetValue($id) : null;
                     $name = trim((string) ($row['Name'] ?? ''));
                     $loads[$mode] = [
                         'name' => $name !== '' ? $name : IPS_GetName($mode),
                         'mode' => $modeValue === null ? null : (int) $modeValue,
                         'power' => $power,
                         'condition' => $row['Condition'] ?? '[]',
+                        'command' => $command,
+                        'surplusMinimum' => 0.0,
+                        'surplusMaximum' => (float) ($row['Usage'] ?? 0),
                     ];
                     if ($group === 'EVs') {
                         $openWB = ($row['Template'] ?? '') === 'openwb###series2' ? (int) ($row['InstanceID'] ?? 0) : 0;
@@ -95,6 +99,16 @@ final class EnergyManager
                             'minimumPower' => 230.0 * (float) ($row['MinChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                             'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                         ];
+                        $switching = $row['Switching'] ?? false;
+                        $loads[$mode]['surplusMinimum'] = $switching
+                            ? 230.0 * (float) ($row['MinChargingCurrent'] ?? 0) : $wallboxes[$mode]['minimumPower'];
+                        $loads[$mode]['surplusMaximum'] = $wallboxes[$mode]['maximumPower'];
+                        if (is_int($command) || is_float($command)) {
+                            // With phase switching, use a lower bound for the setpoint unless it is already in total watts.
+                            $phases = $switching ? 1 : (int) ($row['Phases'] ?? 0);
+                            $factor = (int) ($row['Unit'] ?? 0) === 1 ? 230 * $phases : (($row['PowerPerPhase'] ?? false) ? $phases : 1);
+                            $loads[$mode]['requestedWatts'] = $command * $factor;
+                        }
                     }
                 }
             }
@@ -109,6 +123,7 @@ final class EnergyManager
             'loads' => $loads,
             'wallboxes' => $wallboxes,
             'plannedLoad' => self::number(self::ident($instance, 'UsedPower')),
+            'loadHysteresis' => max(0.0, (float) ($settings['Hysteresis'] ?? 0)),
             'updateInterval' => max(0, (int) ($settings['Interval'] ?? 0)),
             'plants' => self::rows($settings, 'EnergyProductionVariables'),
             'market' => (int) ($settings['EnergyPricesID'] ?? 0),
@@ -125,7 +140,7 @@ final class EnergyManager
         return in_array($info['VariableType'], $types, true) && ($info['VariableCustomAction'] ?: $info['VariableAction']) === $manager;
     }
 
-    public static function wallboxConditionPassing(mixed $condition): bool
+    public static function conditionPassing(mixed $condition): bool
     {
         if ($condition === '' || $condition === '[]' || $condition === []) {
             return true;
@@ -136,6 +151,51 @@ final class EnergyManager
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    public static function availableSurplusConsumer(array $energy, float $surplus, float $tolerance): ?string
+    {
+        $hysteresis = $energy['loadHysteresis'] ?? 0.0;
+        if ($surplus <= $tolerance || $surplus < $hysteresis) {
+            return null;
+        }
+        foreach ($energy['loads'] as $id => $load) {
+            $command = $load['command'] ?? null;
+            $maximum = $load['surplusMaximum'] ?? 0;
+            if ($load['mode'] !== self::LOAD_AUTOMATIC || !is_finite($maximum)
+                || $maximum <= $tolerance || !self::conditionPassing($load['condition'])) {
+                continue;
+            }
+            $power = max(0.0, $load['power'] ?? 0.0);
+            if (is_bool($command)) {
+                if (!$command && $maximum - $power > $tolerance && $surplus >= $maximum - $power) {
+                    return $load['name'];
+                }
+                continue;
+            }
+            if ((!is_float($command) && !is_int($command)) || !is_finite($command)) {
+                continue;
+            }
+            $minimum = $load['surplusMinimum'] ?? 0;
+            if (isset($energy['wallboxes'][$id])) {
+                $wallbox = $energy['wallboxes'][$id];
+                $plug = $wallbox['plugVariable'];
+                if (!is_finite($minimum) || $minimum <= 0 || $minimum > $maximum
+                    || ($plug > 0 && IPS_VariableExists($plug) && GetValue($plug) === false)
+                    || ($plug > 0 && self::number($wallbox['socVariable']) === 100.0)) {
+                    continue;
+                }
+            }
+            $requested = $load['requestedWatts'] ?? 0.0;
+            if (($command > 0 && ($load['power'] === null || $power <= $tolerance))
+                || ($requested - $power > max($tolerance, $hysteresis))) {
+                continue;
+            }
+            if ($maximum - $power > $tolerance && $surplus >= max($tolerance, $minimum - $power)) {
+                return $load['name'];
+            }
+        }
+        return null;
     }
 
     public static function wallboxConditionsWithoutPause(array $loads, int $mode, int $pause): ?array

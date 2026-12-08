@@ -3299,7 +3299,7 @@ class PVOptimierung extends IPSModule
         $enabled = $this->ReadAttributeBoolean('WallboxControl');
         $plan = null;
         if ($enabled && $conditions !== null && $view['plugged'] === true && $price !== null && $price >= 0
-            && $wallbox['mode'] === EnergyManager::LOAD_AUTOMATIC && EnergyManager::wallboxConditionPassing($conditions)
+            && $wallbox['mode'] === EnergyManager::LOAD_AUTOMATIC && EnergyManager::conditionPassing($conditions)
             && !$this->wallboxChargeOverride($wallbox['enable']) && !$this->wallboxChargeOverride($wallbox['overnight'])) {
             $chargeWatts = $previous === [] ? ($wallbox['power'] ?? 0) : $previous['chargeWatts'];
             $plan = EnergyPlan::wallboxPause($wallbox, $view, $forecast, $energy, $pv, min($wallbox['maximumPower'], $chargeWatts), $now);
@@ -3391,7 +3391,7 @@ class PVOptimierung extends IPSModule
                 => 'Günstiges Laden der Wallbox im Energie Manager nicht verfügbar',
             $compensation === null || $managerPrice === null => 'Keine aktuelle Vergütung · normale Regelung im Energie Manager',
             $compensation >= 0 => 'Bereit · normale Regelung im Energie Manager',
-            !EnergyManager::wallboxConditionPassing($wallbox['condition']) => 'Wallbox durch Bedingung im Energie Manager blockiert',
+            !EnergyManager::conditionPassing($wallbox['condition']) => 'Wallbox durch Bedingung im Energie Manager blockiert',
             $energy['export'] === null || $energy['import'] === null || $wallbox['power'] === null || $wallbox['maximumPower'] <= 0
                 => 'Wartet auf Netz- und Leistungsmesswerte der Wallbox',
             $energy['import'] > 0 || $energy['export'] + max(0.0, $wallbox['power']) < $wallbox['maximumPower'] + self::WALLBOX_SURPLUS_RESERVE
@@ -3447,7 +3447,7 @@ class PVOptimierung extends IPSModule
         }
         if (GetValue($active) === false) {
             if (EnergyManager::number($mode) !== (float) EnergyManager::LOAD_AUTOMATIC
-                || !EnergyManager::wallboxConditionPassing($wallbox['condition'])) {
+                || !EnergyManager::conditionPassing($wallbox['condition'])) {
                 return $this->restoreWallboxCharging($owned, $journal, $context)
                     ? 'Wallbox an Energie Manager zurückgegeben' : 'Wallbox-Rückgabe wartet auf Rückmeldung';
             }
@@ -3527,6 +3527,13 @@ class PVOptimierung extends IPSModule
         }
         $exportLimit = max(50.0, $goodWeLimit ?? 0);
         $excess = $energy['export'] > $exportLimit;
+        // A limit can hide the surplus the next consumer needs to see.
+        $offeredSurplus = max($energy['export'], $stage['offeredSurplus'] ?? 0);
+        $consumer = $excess || $stage !== [] ? EnergyManager::availableSurplusConsumer($energy, $offeredSurplus, 50.0) : null;
+        if ($consumer !== null) {
+            unset($state['pvCurtailment'], $state['pvSurplusWait']);
+            return [null, false, 'PV-Abregelung wartet · ' . $consumer . ' kann Überschuss nutzen'];
+        }
         if (!$excess) {
             unset($state['pvSurplusWait']);
         }
@@ -3553,6 +3560,7 @@ class PVOptimierung extends IPSModule
         if ($excess && $now - $stage['start'] >= 45) {
             $stage['all'] = true;
         }
+        $stage['offeredSurplus'] = $offeredSurplus;
         $state['pvCurtailment'] = $stage;
         return [false, !$stage['all'], ''];
     }
