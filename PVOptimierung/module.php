@@ -2365,6 +2365,7 @@ class PVOptimierung extends IPSModule
                     'start' => $midnight->getTimestamp(),
                     'end' => $midnight->modify('+1 day')->getTimestamp(),
                     'value' => $measured['total'],
+                    'startedAt' => $measured['startedAt'],
                 ],
                 'hours' => $measured['hours'],
             ],

@@ -498,10 +498,12 @@
         get('compensation').textContent = displayPrice(state.compensation, 5);
         get('market').textContent = 'Spot: ' + display(state.market, 'EUR/MWh', 2)
             + (state.hknSurcharge > 0 ? ' · HKN +' + displayPrice(state.hknSurcharge, 5) : '');
-        const todayYield = state.measuredSolar?.today?.value;
+        const todayProduction = state.measuredSolar?.today;
+        const todayYield = todayProduction?.value;
+        const startedAt = todayProduction?.startedAt;
         get('todayYield').textContent = display(todayYield, 'kWh', 1);
-        get('todayYieldDetail').textContent = Number.isFinite(todayYield)
-            ? 'Seit Mitternacht' : 'Archivdaten fehlen';
+        get('todayYieldDetail').textContent = Number.isFinite(startedAt) ? 'Seit ' + hour(startedAt) + ' Uhr'
+            : !Number.isFinite(todayYield) ? 'Archivdaten fehlen' : todayYield === 0 ? 'Noch keine Produktion' : '';
         renderDailyForecast('todayForecast', 'todayForecastDetail', state.todayForecast, 0);
         renderDailyForecast('tomorrow', 'tomorrowForecastDetail', state.tomorrow, 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';

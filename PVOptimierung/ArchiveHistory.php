@@ -129,31 +129,36 @@ final class ArchiveHistory
     {
         $slot = intdiv($now, self::STEP) * self::STEP;
         $key = json_encode([$archive, $midnight, $meters], JSON_THROW_ON_ERROR);
-        $sameDay = isset($cache['data']) && ($cache['key'] ?? null) === $key && $cache['until'] <= $slot;
+        $sameDay = isset($cache['data']) && array_key_exists('startedAt', $cache['data'])
+            && ($cache['key'] ?? null) === $key && $cache['until'] <= $slot;
         if ($sameDay && $cache['until'] === $slot) {
             return $cache['data'];
         }
         $resume = $sameDay && $cache['data']['total'] !== null;
         $from = $resume ? $cache['until'] : $midnight;
-        $hours = self::energyByHour($archive, $meters, $midnight, $from, $slot);
-        if ($resume && $hours !== null) {
+        $measurements = self::productionByHour($archive, $meters, $midnight, $from, $slot);
+        $hours = $measurements['hours'] ?? [];
+        $startedAt = $measurements['startedAt'] ?? null;
+        if ($resume && $measurements !== null) {
             $allHours = $cache['data']['hours'];
             foreach ($hours as $start => $energy) {
                 $allHours[$start] = ($allHours[$start] ?? 0.0) + $energy;
             }
             $hours = $allHours;
+            $startedAt = $cache['data']['startedAt'] ?? $startedAt;
         }
-        $data = ['total' => $hours === null ? null : array_sum($hours), 'hours' => $hours ?? []];
+        $data = ['total' => $measurements === null ? null : array_sum($hours), 'hours' => $hours, 'startedAt' => $startedAt];
         $cache = ['key' => $key, 'until' => $slot, 'data' => $data];
         return $data;
     }
 
-    private static function energyByHour(int $archive, array $meters, int $midnight, int $from, int $to): ?array
+    private static function productionByHour(int $archive, array $meters, int $midnight, int $from, int $to): ?array
     {
         if ($archive <= 0 || $meters === [] || $to < $from) {
             return null;
         }
         $hours = [];
+        $startedAt = null;
         try {
             foreach ($meters as $id => $unit) {
                 if (!IPS_VariableExists($id) || !@AC_GetLoggingStatus($archive, $id)) {
@@ -170,6 +175,9 @@ final class ArchiveHistory
                         return null;
                     }
                     $time = $row['TimeStamp'];
+                    if ($value > 0) {
+                        $startedAt = min($startedAt ?? $time, $time);
+                    }
                     $end = $rows[$index + 1]['TimeStamp'] ?? $to;
                     while ($time < $end) {
                         $start = $midnight + intdiv($time - $midnight, 3600) * 3600;
@@ -182,7 +190,7 @@ final class ArchiveHistory
         } catch (\Throwable) {
             return null;
         }
-        return $hours;
+        return ['hours' => $hours, 'startedAt' => $startedAt];
     }
 
     public static function points(array $meters, array $series): array
