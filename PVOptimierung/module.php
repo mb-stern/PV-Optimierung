@@ -1027,7 +1027,7 @@ class PVOptimierung extends IPSModule
         $mode = $native !== null ? 'native' : ($mode === 'native' ? 'monitor' : $mode);
         $power = $native['variables']['power']['id'] ?? 0;
         $values = ['Mode' => $mode, 'Power' => $power, 'PowerAuto' => $native !== null, 'Unit' => 'w',
-            'Target' => $native['variables']['target']['id'] ?? 0];
+            'Target' => $native['variables']['target']['id'] ?? 0, 'Guard' => 0];
         foreach ($values as $field => $value) {
             $this->UpdateFormField($field, 'value', $value);
         }
@@ -1088,6 +1088,7 @@ class PVOptimierung extends IPSModule
         $settings['Power'] = ['visible' => !$detected || !$hasNativePower || ($power > 0 && !$automaticPower)];
         $settings['Unit'] = ['visible' => $settings['Power']['visible']];
         $settings['Target'] = ['visible' => $manual, 'validVariableTypes' => $mode === 'binary' ? [0] : [1, 2]];
+        $settings['Guard'] = ['visible' => $mode === 'limit'];
         $settings['Restricted'] = [
             'visible' => $detected || $mode === 'limit',
             'caption' => $detected ? ($native['goodWe'] ? 'Maximale Netzeinspeisung bei Abregelung' : 'Maximale Erzeugungsleistung bei Abregelung')
@@ -1450,7 +1451,7 @@ class PVOptimierung extends IPSModule
         try {
             $energy = $this->energy();
             $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
-            $targets = array_count_values(array_column($plants, 'target'));
+            $counts = PlantBindings::controlVariableCounts($plants);
             $devices = [];
             foreach ($plants as $plant) {
                 $target = $plant['target'];
@@ -1460,9 +1461,9 @@ class PVOptimierung extends IPSModule
                 $power = $measurement === null ? 'Leistungsmesswert fehlt' : number_format($measurement, 2, ',', '') . ' kW gemessen';
                 $issue = match (true) {
                     $plant['mode'] === 'monitor' => 'Nur Messwerte eingerichtet',
-                    ($targets[$target] ?? 0) > 1 => 'Aktionsvariable mehrfach zugeordnet',
-                    $guard !== null && !$this->pvLimitSwitchReady($guard)
-                        => 'GoodWe-Schalter für Einspeisebegrenzung fehlt oder ist nicht schaltbar',
+                    ($counts[$target] ?? 0) > 1 || ($counts[$guard ?? 0] ?? 0) > 1 => 'Aktionsvariable mehrfach zugeordnet',
+                    $guard !== null && !$this->pvLimitSwitchReady($guard, $plant['mode'] === 'limit')
+                        => 'Freigabeschalter fehlt oder ist nicht schaltbar',
                     !BatteryControl::actionAvailable($target, $binary ? [0] : [1, 2]) => 'Stellvariable fehlt oder ist nicht schaltbar',
                     !$binary && !$this->validReducedPVLimit($plant, IPS_GetVariable($target)['VariableType'] === 1)
                         => 'Abregelungsgrenze prüfen',
@@ -3208,9 +3209,10 @@ class PVOptimierung extends IPSModule
         $previous = $state['control'] ?? [];
         $commands = [];
         $statuses = [];
-        $targets = array_count_values(array_column($plants, 'target'));
+        $counts = PlantBindings::controlVariableCounts($plants);
         foreach ($plants as $index => $plant) {
             $target = $plant['target'];
+            $guard = $plant['guard'];
             if ($plant['mode'] === 'monitor') {
                 $statuses[$index] = 'Nur Anzeige';
             } elseif ($manualTargets !== null && !in_array($target, $manualTargets, true)) {
@@ -3220,7 +3222,7 @@ class PVOptimierung extends IPSModule
                 if (isset($previous[$target])) {
                     $commands[$target] = $previous[$target];
                 }
-            } elseif ($target > 0 && $targets[$target] > 1) {
+            } elseif (($counts[$target] ?? 0) > 1 || ($counts[$guard ?? 0] ?? 0) > 1) {
                 $statuses[$index] = 'Aktionsvariable mehrfach zugeordnet';
             } else {
                 $command = $previous[$target] ?? [];
@@ -3252,9 +3254,9 @@ class PVOptimierung extends IPSModule
             return $binary ? 'Boolean-Aktionsvariable fehlt oder ist ungültig' : 'Numerische Aktionsvariable fehlt oder ist ungültig';
         }
         $guard = $plant['guard'];
-        if ($guard !== null && !$this->pvLimitSwitchReady($guard)) {
+        if ($guard !== null && !$this->pvLimitSwitchReady($guard, $plant['mode'] === 'limit')) {
             $command = [];
-            return 'GoodWe-Schalter für Einspeisebegrenzung fehlt oder ist nicht schaltbar';
+            return 'Freigabeschalter fehlt oder ist nicht schaltbar';
         }
         $enableLimit = $guard !== null && GetValue($guard) === false;
         $value = false;
@@ -3269,13 +3271,18 @@ class PVOptimierung extends IPSModule
             $label = 'Abregelungsgrenze ' . $value . $plant['limitUnit'];
         }
         if ($simulate) {
-            return $label . ($enableLimit ? ' würde gesetzt und die Einspeisebegrenzung eingeschaltet' : ' würde angefordert');
+            return $label . ($enableLimit ? ' · Einschalten der Begrenzung würde angefordert' : ' würde angefordert');
         }
         $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         $control = $owned[$target] ?? [];
+        if ($control !== [] && $control['guard'] !== $guard) {
+            $this->restorePVSetpoints($now, $journal, [$target => $plant['name']], $context, $target);
+            $command = [];
+            return 'Vorherige Stellwerte werden zurückgegeben';
+        }
         if ($enableLimit && $control !== [] && !isset($control['switchRestoreAttempt'])
             && (!($control['switchWasOff'] ?? false) || ($control['switchConfirmed'] ?? false))) {
-            return 'GoodWe-Einspeisebegrenzung wurde ausserhalb der PV-Optimierung ausgeschaltet';
+            return 'Einspeisebegrenzung wurde ausserhalb der PV-Optimierung ausgeschaltet';
         }
         if ($guard !== null && !$enableLimit && isset($control['switchAttempt'])
             && !isset($control['switchRestoreAttempt']) && !($control['switchConfirmed'] ?? false)) {
@@ -3286,7 +3293,7 @@ class PVOptimierung extends IPSModule
         $matches = $this->samePVSetpoint($current, $value);
         if ($matches && (($command['last'] ?? null) === $value || (!$legacy && $variable['VariableUpdated'] > 0))) {
             if ($enableLimit) {
-                return $this->enablePVLimit($target, $guard, $current, $value, $now, $journal, $plant['name'], $context);
+                return $this->enablePVLimit($plant, $current, $value, $label, $now, $journal, $context);
             }
             return $legacy ? $label . ' angefordert' : $label . ' in Symcon';
         }
@@ -3318,30 +3325,34 @@ class PVOptimierung extends IPSModule
             'action' => $binary ? 'Einspeisung sperren' : $label,
         ] + $context, [$target => $value], $accepted, true);
         if ($enableLimit && $accepted && $this->samePVSetpoint(GetValue($target), $value)) {
-            return $this->enablePVLimit($target, $guard, GetValue($target), $value, $now, $journal, $plant['name'], $context);
+            return $this->enablePVLimit($plant, GetValue($target), $value, $label, $now, $journal, $context);
         }
         return $command['status'];
     }
 
-    private function pvLimitSwitchReady(int $guard): bool
+    private function pvLimitSwitchReady(int $guard, bool $requireAction = false): bool
     {
         if ($guard <= 0 || !IPS_VariableExists($guard) || IPS_GetParent($guard) === $this->InstanceID) {
             return false;
         }
         $variable = IPS_GetVariable($guard);
+        $canSwitch = ($variable['VariableCustomAction'] ?: $variable['VariableAction']) > 0;
         return $variable['VariableType'] === 0
-            && (GetValue($guard) === true || ($variable['VariableUpdated'] > 0 && ($variable['VariableCustomAction'] ?: $variable['VariableAction']) > 0));
+            && (!$requireAction || $canSwitch)
+            && (GetValue($guard) === true || ($variable['VariableUpdated'] > 0 && $canSwitch));
     }
 
     private function enablePVLimit(
-        int $target, int $guard, mixed $current, int|float $value, int $now, ?ControlJournal $journal, string $name, array $context
+        array $plant, mixed $current, int|float $value, string $label, int $now, ?ControlJournal $journal, array $context
     ): string {
+        $target = $plant['target'];
+        $guard = $plant['guard'];
         $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         $control = $owned[$target] ?? [];
         if (!isset($control['switchRestoreAttempt']) && $now - ($control['switchAttempt'] ?? 0) < 60) {
-            return 'GoodWe-Einspeisebegrenzung wartet auf Rückmeldung';
+            return 'Einspeisebegrenzung wartet auf Rückmeldung';
         }
-        // Program and confirm the watt value before enabling, so GoodWe never applies a stale limit.
+        // Program and confirm the limit before enabling it.
         $this->rememberPVSetpoint($target, $guard, $current, $value, $now, true);
         $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         unset($owned[$target]['switchRestoreAttempt'], $owned[$target]['switchRestoreSent']);
@@ -3355,12 +3366,12 @@ class PVOptimierung extends IPSModule
             $this->savePVSetpoints($owned);
         }
         $journal?->command('pv:' . $target, [
-            'kind' => 'pv', 'device' => $name, 'action' => 'GoodWe-Einspeisebegrenzung einschalten · ' . $value . ' W',
+            'kind' => 'pv', 'device' => $plant['name'], 'action' => 'Einspeisebegrenzung einschalten · ' . $label,
         ] + $context, [$guard => true, $target => $value], $accepted || $confirmed, true);
         return match (true) {
-            $confirmed => 'GoodWe-Einspeisebegrenzung in Symcon aktiv · ' . $value . ' W',
-            $accepted => 'GoodWe-Einspeisebegrenzung wartet auf Rückmeldung',
-            default => 'GoodWe-Schaltbefehl fehlgeschlagen · Wiederholung in einer Minute',
+            $confirmed => $label . ' · Einspeisebegrenzung in Symcon aktiv',
+            $accepted => 'Einspeisebegrenzung wartet auf Rückmeldung',
+            default => 'Schaltbefehl für die Einspeisebegrenzung fehlgeschlagen · Wiederholung in einer Minute',
         };
     }
 
@@ -3406,12 +3417,15 @@ class PVOptimierung extends IPSModule
         $this->WriteAttributeString('PVControlOwnership', json_encode((object) $owned, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
     }
 
-    private function restorePVSetpoints(int $now, ?ControlJournal $journal, array $names, array $context): string
+    private function restorePVSetpoints(int $now, ?ControlJournal $journal, array $names, array $context, ?int $onlyTarget = null): string
     {
         $stored = $this->ReadAttributeString('PVControlOwnership');
         $owned = json_decode($stored, true) ?? [];
         $restored = false;
         foreach ($owned as $target => &$control) {
+            if ($onlyTarget !== null && $target !== $onlyTarget) {
+                continue;
+            }
             $guard = $control['guard'];
             $switchWasOff = $control['switchWasOff'] ?? false;
             if ($guard !== null && !$switchWasOff && (!IPS_VariableExists($guard) || GetValue($guard) !== true)) {
@@ -3475,7 +3489,7 @@ class PVOptimierung extends IPSModule
         if ($guard <= 0 || !IPS_VariableExists($guard)) {
             return false;
         }
-        // Disable first, so restoring the previous watt value never makes it active temporarily.
+        // Disable first, so restoring the previous limit never makes it active temporarily.
         if (GetValue($guard) === false && (($control['switchConfirmed'] ?? false) || ($control['switchRestoreSent'] ?? false))) {
             return true;
         }
@@ -3486,7 +3500,7 @@ class PVOptimierung extends IPSModule
         $accepted = $this->requestPVLimitSwitch($guard, false);
         $control['switchRestoreSent'] = $accepted;
         $journal?->command('pv:' . $target, [
-            'kind' => 'pv', 'device' => $names[$target] ?? IPS_GetName($target), 'action' => 'GoodWe-Einspeisebegrenzung ausschalten',
+            'kind' => 'pv', 'device' => $names[$target] ?? IPS_GetName($target), 'action' => 'Einspeisebegrenzung ausschalten',
         ] + $context, [$guard => false], $accepted, false);
         return $accepted && GetValue($guard) === false;
     }

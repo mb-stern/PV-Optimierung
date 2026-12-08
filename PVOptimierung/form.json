@@ -221,6 +221,17 @@
                         }
                     },
                     {
+                        "name": "Guard",
+                        "caption": "Optional · Freigabeschalter für das Leistungslimit",
+                        "visible": false,
+                        "add": 0,
+                        "save": true,
+                        "edit": {
+                            "type": "SelectVariable",
+                            "validVariableTypes": [0]
+                        }
+                    },
+                    {
                         "name": "Restricted",
                         "caption": "Abregelungsgrenze",
                         "visible": false,

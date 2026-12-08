@@ -98,7 +98,9 @@ final class PlantBindings
                 $guard = $native['variables']['guard']['id'] ?? null;
                 $maximum = $native['maximum'] ?? null;
                 $limitUnit = $native['limitUnit'] ?? '';
-            } elseif (!in_array($mode, ['binary', 'limit'], true)) {
+            } elseif ($mode === 'limit') {
+                $guard = (int) ($row['Guard'] ?? 0) ?: null;
+            } elseif ($mode !== 'binary') {
                 $mode = 'monitor';
                 $target = 0;
             }
@@ -123,6 +125,12 @@ final class PlantBindings
             ];
         }
         return $plants;
+    }
+
+    public static function controlVariableCounts(array $plants): array
+    {
+        return array_count_values(array_filter([...array_column($plants, 'target'), ...array_column($plants, 'guard')],
+            static fn(?int $id): bool => $id > 0));
     }
 
     public static function power(array $plant): ?float
