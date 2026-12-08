@@ -3133,7 +3133,7 @@ class PVOptimierung extends IPSModule
         return isset($wallboxes[$mode]) ? $wallboxes[$mode] + ['modeVariable' => $mode] : null;
     }
 
-    private function vehicleLearning(array $wallbox, int $archive, int $now): array
+    private function vehicleLearning(array $wallbox, int $archive, int $now, ?float $currentSoC): array
     {
         $soc = $wallbox['socVariable'];
         $power = $wallbox['powerVariable'];
@@ -3142,16 +3142,21 @@ class PVOptimierung extends IPSModule
         if ($archive <= 0 || $soc <= 0 || ($power <= 0 && $meter <= 0)) {
             return [];
         }
-        $key = implode(':', [$archive, $soc, $power, $meter, $plug, intdiv($now, 300)]);
+        $key = implode(':', [$archive, $soc, $power, $meter, $plug, intdiv($now, 300), $currentSoC]);
         $cache = json_decode($this->GetBuffer('VehicleLearning'), true) ?? [];
         $sameSource = ($cache['source'] ?? null) === [$archive, $soc, $power, $meter, $plug];
-        if ($sameSource && ($cache['key'] ?? null) === $key) {
+        if ($sameSource && ($cache['key'] ?? null) === $key && $now < ($cache['validUntil'] ?? 0)) {
             return $cache['sessions'];
         }
         $sessions = [];
+        $validUntil = (intdiv($now, 300) + 1) * 300;
         try {
             $from = $now - 30 * 86400;
             $socRows = ArchiveHistory::recentReadings($archive, $soc, $from, $now);
+            $latestSoC = $socRows[array_key_last($socRows)]['Value'] ?? null;
+            if ($currentSoC !== null && (!is_numeric($latestSoC) || (float) $latestSoC !== $currentSoC)) {
+                $validUntil = min($validUntil, $now + 15);
+            }
             if (count($socRows) >= 2) {
                 $energy = ArchiveHistory::recentReadings($archive, $meter, $from, $now);
                 if (count($energy) < 2) {
@@ -3164,7 +3169,7 @@ class PVOptimierung extends IPSModule
             return $sameSource ? $cache['sessions'] : [];
         }
         $this->SetBuffer('VehicleLearning', json_encode([
-            'key' => $key, 'source' => [$archive, $soc, $power, $meter, $plug], 'sessions' => $sessions,
+            'key' => $key, 'source' => [$archive, $soc, $power, $meter, $plug], 'sessions' => $sessions, 'validUntil' => $validUntil,
         ], JSON_THROW_ON_ERROR));
         return $sessions;
     }
@@ -3177,7 +3182,7 @@ class PVOptimierung extends IPSModule
         $socVariable = $wallbox['socVariable'];
         $soc = $plugged === false ? null : EnergyManager::number($socVariable);
         $soc = $soc !== null && $soc >= 0 && $soc <= 100 ? $soc : null;
-        $sessions = $this->vehicleLearning($wallbox, $archive, $now);
+        $sessions = $this->vehicleLearning($wallbox, $archive, $now, $soc);
         $recent = $sessions[array_key_last($sessions)] ?? null;
         $current = null;
         if ($soc !== null && $recent !== null) {
@@ -3188,14 +3193,13 @@ class PVOptimierung extends IPSModule
                 $current = $recent;
             }
         }
-        $profiles = VehicleChargingHistory::profiles($sessions, $current);
-        $active = null;
-        foreach ($profiles as $profile) {
-            if ($profile['active']) {
-                $active = $profile;
-                break;
-            }
+        $profiles = VehicleChargingHistory::profiles($current === null ? $sessions : array_slice($sessions, 0, -1));
+        $estimate = $current === null ? null : VehicleChargingHistory::currentEstimate($current, $profiles);
+        $match = $estimate['profile'] ?? null;
+        if ($match !== null) {
+            $profiles[$match]['active'] = true;
         }
+        $remaining = (100 - ($soc ?? 100)) / 100;
         $levelSamples = array_filter($series[$socVariable] ?? [], static fn(float $value, int $time): bool =>
             $value >= 0 && $value <= 100 && ($plug === 0 || ($series[$plug][$time] ?? 0.0) === 1.0), ARRAY_FILTER_USE_BOTH);
         return [
@@ -3203,12 +3207,14 @@ class PVOptimierung extends IPSModule
             'estimates' => $profiles,
             'learningStatus' => match (true) {
                 $socVariable <= 0 => 'Fahrzeug-SoC im Energie Manager fehlt.',
-                $active !== null, $plugged === false => '',
-                $profiles === [] => 'Ladeprofil wird aus den ersten verwertbaren Ladevorgängen gelernt.',
-                default => 'Für dieses Fahrzeug fehlen noch genügend Messwerte aus dem aktuellen Ladevorgang.',
+                $estimate['ambiguous'] ?? false => 'Mehrere Ladeprofile passen zum aktuellen SoC-Verlauf.',
+                $estimate !== null, $plugged === false => '',
+                default => 'Erste Schätzung ab 5 Prozentpunkten Ladestandsanstieg.',
             },
-            'energyToFull' => $active === null ? null : $active['fullChargeKWh'] * (100 - $soc) / 100,
-            'estimateSessions' => $active['sessions'] ?? 0,
+            'estimatedCapacity' => $estimate['capacity'] ?? null,
+            'energyToFull' => $estimate === null ? null : $estimate['capacity'] * $remaining,
+            'energyToFullForControl' => isset($estimate['planningCapacity']) ? $estimate['planningCapacity'] * $remaining : null,
+            'estimateProvisional' => $estimate['provisional'] ?? false,
             'socSamples' => ArchiveHistory::points([$socVariable => 1.0], [$socVariable => $levelSamples]),
             'powerSamples' => ArchiveHistory::points([$wallbox['powerVariable'] => 0.001], $series),
             'windows' => VehicleChargingHistory::negativeWindows($prices, $forecast, $now),

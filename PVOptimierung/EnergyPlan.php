@@ -170,7 +170,7 @@ final class EnergyPlan
         array $wallbox, array $view, array $hourly, array $energy, ?float $pv, float $chargeWatts, int $now
     ): ?array {
         $window = $view['windows'][0] ?? null;
-        $remaining = $view['energyToFull'];
+        $remaining = $view['energyToFullForControl'] ?? null;
         $minimum = $wallbox['minimumPower'];
         if ($window === null || $window['start'] <= max($now, $wallbox['lockedUntil']) || $remaining === null || $remaining <= 0
             || $pv === null || $energy['import'] === null || $energy['export'] === null || $wallbox['power'] === null

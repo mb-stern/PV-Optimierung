@@ -586,12 +586,11 @@
         get('vehiclePower').textContent = display(Number.isFinite(wallbox.power) ? wallbox.power / 1000 : null, 'kW', 1);
         get('vehicleRemaining').hidden = !Number.isFinite(wallbox.energyToFull);
         get('vehicleEnergyNeeded').textContent = display(wallbox.energyToFull, 'kWh', 1);
-        get('vehicleEstimateConfidence').hidden = wallbox.estimateSessions >= 3;
+        get('vehicleEstimateConfidence').hidden = !wallbox.estimateProvisional;
         setSocMeter('vehicleSocMeter', wallbox.soc);
         const estimates = wallbox.estimates ?? [];
-        const profile = estimates.find(estimate => estimate.active)?.fullChargeKWh;
-        get('vehicleFullCharge').hidden = !Number.isFinite(profile);
-        get('vehicleFullChargeEnergy').textContent = display(profile, 'kWh', 1);
+        get('vehicleFullCharge').hidden = !Number.isFinite(wallbox.estimatedCapacity);
+        get('vehicleFullChargeEnergy').textContent = display(wallbox.estimatedCapacity, 'kWh', 1);
 
         const windows = wallbox.windows ?? [];
         get('vehicleWindows').replaceChildren(...windows.slice(0, 3).map(window => {

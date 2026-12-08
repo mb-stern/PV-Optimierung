@@ -9,7 +9,8 @@ final class VehicleChargingHistory
     private const METER_GAP = 900;
     private const LAST_READING_GRACE = 90;
     private const SOC_GAP = 2700;
-    private const MINIMUM_SOC_GAIN = 10.0;
+    public const MINIMUM_CURRENT_SOC_GAIN = 5.0;
+    private const MINIMUM_PROFILE_SOC_GAIN = 10.0;
 
     public static function negativeWindows(array $prices, array $forecast, int $now): array
     {
@@ -83,6 +84,9 @@ final class VehicleChargingHistory
             if ($previous !== null && $previous['session'] === $session && $time - $previous['time'] <= self::SOC_GAP) {
                 $gain = (float) $soc - $previous['soc'];
                 $kwh = $reading['value'] - $previous['value'];
+                if ($gain === 0.0) {
+                    continue;
+                }
                 if ($gain < 0) {
                     $rejected[$session] = true;
                 } elseif ($gain > 0 && $kwh / $gain >= 0.025 && $kwh / $gain <= 3.0) {
@@ -97,16 +101,18 @@ final class VehicleChargingHistory
         }
         $sessions = [];
         foreach ($totals as $id => $total) {
-            if (!isset($rejected[$id]) && $total['points'] >= self::MINIMUM_SOC_GAIN) {
+            if (!isset($rejected[$id]) && $total['points'] >= self::MINIMUM_CURRENT_SOC_GAIN) {
                 $sessions[] = ['start' => $total['start'], 'last' => $total['time'], 'soc' => $total['soc'],
-                    'capacity' => 100 * $total['energy'] / $total['points']];
+                    'points' => $total['points'], 'capacity' => 100 * $total['energy'] / $total['points']];
             }
         }
         return $sessions;
     }
 
-    public static function profiles(array $sessions, ?array $active): array
+    public static function profiles(array $sessions): array
     {
+        $sessions = array_values(array_filter($sessions, static fn(array $session): bool =>
+            $session['points'] >= self::MINIMUM_PROFILE_SOC_GAIN));
         usort($sessions, static fn(array $a, array $b): int => $a['capacity'] <=> $b['capacity']);
         $groups = [];
         foreach ($sessions as $session) {
@@ -121,9 +127,35 @@ final class VehicleChargingHistory
         foreach ($groups as $group) {
             $count = count($group);
             $median = ($group[intdiv($count - 1, 2)]['capacity'] + $group[intdiv($count, 2)]['capacity']) / 2;
-            $profiles[] = ['fullChargeKWh' => round($median, 1), 'sessions' => $count, 'active' => in_array($active, $group, true)];
+            $profiles[] = ['fullChargeKWh' => round($median, 1), 'sessions' => $count, 'active' => false];
         }
         return $profiles;
+    }
+
+    public static function currentEstimate(array $current, array $profiles): array
+    {
+        $observed = $current['capacity'];
+        $points = $current['points'];
+        $matching = array_filter($profiles, static fn(array $profile): bool =>
+            abs($profile['fullChargeKWh'] - $observed) <= max(3.0, 0.20 * $profile['fullChargeKWh']));
+        $ambiguous = count($matching) > 1;
+        $match = count($matching) === 1 ? array_key_first($matching) : null;
+        $profile = $match === null ? null : $matching[$match];
+        $estimated = $profile === null ? $observed
+            : ($observed * $points + $profile['fullChargeKWh'] * self::MINIMUM_CURRENT_SOC_GAIN) / ($points + self::MINIMUM_CURRENT_SOC_GAIN);
+        $short = $points < self::MINIMUM_PROFILE_SOC_GAIN;
+        $planning = null;
+        if (!$ambiguous && (!$short || $profile !== null)) {
+            $planning = max($observed, $estimated, $profile['fullChargeKWh'] ?? 0);
+            if ($short) {
+                // An integer SoC change can be rounded by up to one percentage point.
+                $planning *= $points / ($points - 1);
+            }
+        }
+        return [
+            'capacity' => $estimated, 'planningCapacity' => $planning, 'profile' => $match, 'ambiguous' => $ambiguous,
+            'provisional' => $short || $ambiguous || ($profile['sessions'] ?? 0) < 3,
+        ];
     }
 
     private static function chargingSessions(array $rows, array $plugRows): array
