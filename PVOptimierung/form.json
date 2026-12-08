@@ -330,14 +330,6 @@
                     {"type": "NumberSpinner", "name": "MinimumSalePrice", "caption": "Minimale Basisvergütung für Batterie-Rückspeisung (Währung/kWh)", "minimum": 0, "digits": 5},
                     {"type": "NumberSpinner", "name": "BatteryEfficiency", "caption": "Wirkungsgrad für Laden und Entladen zusammen", "minimum": 1, "maximum": 100, "digits": 1, "suffix": " %"}
                 ]
-            },
-            {
-                "type": "ExpansionPanel",
-                "caption": "Optional · Günstiges Laden im Energie Manager",
-                "items": [
-                    {"type": "SelectVariable", "name": "BatteryActionVariable", "caption": "Energie Manager: Günstiges Laden (Aktiv)"},
-                    {"type": "SelectVariable", "name": "BatteryMaximumPriceVariable", "caption": "Energie Manager: Günstiges Laden (Maximalpreis)"}
-                ]
             }
             ]
         },

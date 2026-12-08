@@ -75,8 +75,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyBoolean('AutomaticControl', false);
         $this->RegisterPropertyInteger('ControlVariable', 0);
         $this->RegisterPropertyBoolean('PurchasePriceEnabled', false);
-        $this->RegisterPropertyInteger('BatteryActionVariable', 0);
-        $this->RegisterPropertyInteger('BatteryMaximumPriceVariable', 0);
         $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
         $this->RegisterPropertyInteger('WallboxSelection', 0);
         $this->RegisterPropertyBoolean('BatteryArbitrage', false);
@@ -177,6 +175,7 @@ class PVOptimierung extends IPSModule
         unset($config['BatteryLookahead'], $config['AllowSurplusLoads'], $state['surplusAt'], $state['loadChangedAt']);
         unset($config['ImportLimitEnabled'], $config['MaximumGridImport'], $config['ImportHeadroom'], $config['ManagedLoads']);
         unset($config['VehicleDetectionVariable'], $config['Vehicles']);
+        unset($config['BatteryActionVariable'], $config['BatteryMaximumPriceVariable']);
         if (isset($config['MinimumBatteryMargin'])) {
             $swiss = ($config['Currency'] ?? '') === 'CHF';
             $field = $swiss ? 'HighPriceDifferenceRappen' : 'HighPriceDifference';
@@ -514,9 +513,6 @@ class PVOptimierung extends IPSModule
             }
         }
         array_push($issues, ...$this->plantConfigurationIssues($energy), ...$this->forecastConfigurationIssues());
-        if ($this->ReadPropertyInteger('BatteryActionVariable') > 0 && $this->batteryControlTarget() === null) {
-            $issues[] = 'Für den Kachelschalter Netzladen eine gültige Boolesche Aktionsvariable des Energie Managers wählen.';
-        }
         return $issues;
     }
 
@@ -803,7 +799,6 @@ class PVOptimierung extends IPSModule
         $tile['batteryArbitrage'] = $this->batteryArbitrageEnabled();
         $tile['batteryArbitrageIssue'] ??= $this->batteryArbitrageIssue($this->energy());
         $tile['batteryArbitrageReady'] = $tile['batteryArbitrageIssue'] === '';
-        $tile['batteryControl'] = $this->batteryControlValue();
         $payload = json_encode($tile, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
         return str_replace('__PV_INITIAL_DATA__', $payload, file_get_contents(__DIR__ . '/module.html'));
     }
@@ -830,7 +825,6 @@ class PVOptimierung extends IPSModule
             'SetAutomaticControl' => $this->SetAutomaticControl($Value),
             'SetBatteryArbitrage' => $this->SetBatteryArbitrage($Value),
             'SetWallboxControl' => $this->SetWallboxControl($Value),
-            'SetBatteryControl' => $this->SetBatteryControl($Value),
             default => throw new InvalidArgumentException('Ungültige Aktion für die PV-Optimierung.'),
         };
     }
@@ -990,20 +984,6 @@ class PVOptimierung extends IPSModule
         } finally {
             IPS_SemaphoreLeave($lock);
         }
-    }
-
-    public function SetBatteryControl(bool $enabled): void
-    {
-        $target = $this->batteryControlTarget();
-        if ($target === null) {
-            throw new RuntimeException('Eine eigene Aktionsvariable für günstiges Laden im Energie Manager auswählen.');
-        }
-        if (GetValue($target) !== $enabled && !RequestAction($target, $enabled)) {
-            throw new RuntimeException('Der Energie Manager hat die Schaltaktion abgelehnt.');
-        }
-        $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
-        $tile['batteryControl'] = GetValue($target);
-        $this->updateTile($tile);
     }
 
     public function Refresh(): void
@@ -1416,26 +1396,6 @@ class PVOptimierung extends IPSModule
             $lines[] = $plant['name'] . ' · ' . $details[$index];
         }
         return implode("\n", $lines);
-    }
-
-    public function TestBatteryControl(string $scenario): string
-    {
-        $maxPrice = $this->batteryMaximumPrice();
-        if ($maxPrice === null) {
-            return 'Simulation · Maximalpreis-Variable aus dem Energie Manager auswählen.';
-        }
-        $price = match ($scenario) {
-            'cheap' => $maxPrice - 1,
-            'expensive' => $maxPrice + 1,
-            'missing' => null,
-            default => throw new InvalidArgumentException('Unbekanntes Testszenario.'),
-        };
-        if ($price === null) {
-            return 'Simulation · Bezugspreis fehlt. Für dieses Intervall gibt es keine Preisfreigabe.';
-        }
-        $result = $price <= $maxPrice ? 'Preisbedingung erfüllt' : 'Bezugspreis überschreitet das Limit';
-        $currency = $this->ReadPropertyString('Currency');
-        return sprintf('Simulation · %s · Bezug %.4f / Maximalpreis %.4f %s/kWh.', $result, $price / 100, $maxPrice / 100, $currency);
     }
 
     public function TestConfiguredDevices(): string
@@ -2329,7 +2289,6 @@ class PVOptimierung extends IPSModule
             $state[$key] = array_filter($state[$key] ?? [], static fn(string $date): bool => $date >= $oldestForecast, ARRAY_FILTER_USE_KEY);
         }
         $this->updateControlJournal($state, $energy, $journal, $storedJournal, $planning);
-        $batteryTarget = $this->batteryControlTarget($plants);
         $plantReadings = [];
         $ownedPV = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         foreach ($plants as $index => $plant) {
@@ -2385,10 +2344,6 @@ class PVOptimierung extends IPSModule
                 'pv' => $manualPV === null ? null : ['until' => $manualPV['until'], 'command' => $manualPV['command']],
                 'battery' => $manualBattery === null ? null : ['until' => $manualBattery['until'], 'command' => $manualBattery['command']],
             ],
-            'batteryControl' => $batteryTarget === null ? null : GetValue($batteryTarget),
-            'showBattery' => $purchaseEnabled || $this->ReadPropertyInteger('BatteryActionVariable') > 0,
-            'purchasePrice' => $purchasePrice,
-            'batteryMaximumPrice' => $this->batteryMaximumPrice(),
             'integration' => $this->ReadPropertyInteger('EnergyManagerInstance') > 0 ? [
                 'import' => $energy['import'],
                 'export' => $energy['export'],
@@ -3570,46 +3525,6 @@ class PVOptimierung extends IPSModule
             !$battery['ready'] && !BatteryControl::available($battery['nativeBinding']) => 'Schaltbare Stellvariablen für den Speicher fehlen.',
             default => '',
         };
-    }
-
-    private function batteryControlValue(): ?bool
-    {
-        $target = $this->batteryControlTarget();
-        return $target === null ? null : GetValue($target);
-    }
-
-    private function batteryControlTarget(?array $plants = null): ?int
-    {
-        $id = $this->ReadPropertyInteger('BatteryActionVariable');
-        if (!$this->isEnergyManagerVariable($id)) {
-            return null;
-        }
-        $variable = IPS_GetVariable($id);
-        if ($variable['VariableType'] !== 0 || ($variable['VariableCustomAction'] ?: $variable['VariableAction']) <= 0) {
-            return null;
-        }
-        $plants ??= PlantBindings::resolve($this->ReadPropertyString('Plants'), $this->InstanceID);
-        $pvTargets = $plants === [] ? [$this->ReadPropertyInteger('ControlVariable')] : array_column($plants, 'target');
-        return in_array($id, $pvTargets, true) ? null : $id;
-    }
-
-    private function batteryMaximumPrice(): ?float
-    {
-        $id = $this->ReadPropertyInteger('BatteryMaximumPriceVariable');
-        if (!$this->isEnergyManagerVariable($id)) {
-            return null;
-        }
-        $value = GetValue($id);
-        return (is_int($value) || is_float($value)) && is_finite($value) ? $value : null;
-    }
-
-    private function isEnergyManagerVariable(int $id): bool
-    {
-        if ($id <= 0 || !IPS_VariableExists($id)) {
-            return false;
-        }
-        $parent = IPS_GetParent($id);
-        return $parent > 0 && IPS_InstanceExists($parent) && IPS_GetInstance($parent)['ModuleInfo']['ModuleID'] === EnergyManager::MODULE_ID;
     }
 
     private function measure(array &$plants): ?float

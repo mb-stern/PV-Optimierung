@@ -52,7 +52,7 @@
     .switch-with-hint:hover > .switch-hint, .switch-with-hint:has(button:focus-visible) > .switch-hint { visibility: visible; }
     .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .detail { font-size: 12px; }
-    .dashboard, .side-panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
+    .dashboard { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
     .dashboard { align-items: start; margin-top: 9px; }
     .charging-panels { display: contents; }
     #dailyPanel { container-type: inline-size; }
@@ -163,7 +163,6 @@
     }
     @media (min-width: 1240px) {
         .dashboard { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); }
-        .side-panels { display: contents; }
         .charging-panels:has(> .panel:not([hidden])) { display: grid; gap: 8px; min-width: 0; grid-column: 3; grid-row: 1 / span 2; }
     }
     [hidden] { display: none !important; }
@@ -332,7 +331,6 @@
                 </div>
             </section>
         </div>
-        <div class="side-panels">
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Netzanschluss</h2>
             <dl class="battery-prices">
@@ -349,20 +347,6 @@
             <p id="gridHistoryEmpty" class="empty" hidden>Für den Verlauf die Netzleistungsvariablen im Symcon-Archiv aufzeichnen.</p>
             <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
         </section>
-        <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
-            <h2 id="batteryTitle">Batterie · Netzladung</h2>
-            <dl class="battery-prices">
-                <div><dt>Aktueller Bezugspreis</dt><dd id="purchasePrice">—</dd></div>
-                <div><dt>Maximalpreis im Energie Manager</dt><dd id="batteryMaximumPrice">—</dd></div>
-            </dl>
-            <div class="control" id="batteryControls" hidden>
-                <button id="batterySwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryLabel" disabled>
-                    <span id="batteryLabel">Günstiges Laden im Energie Manager</span> · <strong id="batteryValue" aria-hidden="true">—</strong>
-                </button>
-                <span id="batteryFeedback" class="detail" role="status"></span>
-            </div>
-        </section>
-        </div>
     </div>
 </main>
 <script>
@@ -403,7 +387,6 @@
         {id: 'control', key: 'automaticControl', action: 'SetAutomaticControl', requested: null},
         {id: 'batteryArbitrage', key: 'batteryArbitrage', action: 'SetBatteryArbitrage', requested: null},
         {id: 'wallbox', key: 'wallboxControl', action: 'SetWallboxControl', requested: null},
-        {id: 'battery', key: 'batteryControl', action: 'SetBatteryControl', requested: null},
     ];
 
     function handleMessage(message) {
@@ -423,8 +406,6 @@
             }
             updateSwitch(control);
         }
-        get('batteryPanel').hidden = !state.showBattery;
-        get('batteryControls').hidden = typeof state.batteryControl !== 'boolean';
         const peak = state.peakHint;
         const hasPeak = Number.isFinite(peak?.start) && Number.isFinite(peak?.end) && Number.isFinite(peak?.value);
         get('peakHint').hidden = !hasPeak;
@@ -494,13 +475,10 @@
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
-        get('purchasePrice').textContent = displayPrice(state.purchasePrice);
-        const batteryMaximum = Number.isFinite(state.batteryMaximumPrice) ? state.batteryMaximumPrice / 100 : null;
-        get('batteryMaximumPrice').textContent = displayPrice(batteryMaximum);
         get('power').textContent = display(state.power, 'kW', 2);
         const plants = Array.isArray(state.plants) ? state.plants : [];
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
-            : Number.isFinite(state.power) ? 'Summe der PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
+            : Number.isFinite(state.power) ? 'Alle PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
         get('plants').replaceChildren(...plants.map((plant, index) => {
             const row = document.createElement('li');
             const name = document.createElement('span');
