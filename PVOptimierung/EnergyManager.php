@@ -52,11 +52,13 @@ final class EnergyManager
             // Custom rows have no template instance. Use their stable level variable instead.
             $key = $device > 0 ? $device : -$level;
             $soc = self::number($level);
-            $power = self::number((int) ($row['CurrentUsageVariableID'] ?? 0));
+            $powerVariable = (int) ($row['CurrentUsageVariableID'] ?? 0);
+            $power = self::number($powerVariable);
             $batteries[$key] = [
                 'key' => $key,
                 'instance' => $device,
                 'levelVariable' => $level,
+                'powerVariable' => $powerVariable,
                 'name' => $row['Name'] ?? 'Speicher',
                 'direct' => ($batteries[$key]['direct'] ?? false) || (bool) ($row['Active'] ?? false),
                 'capacity' => (float) ($row['Capacity'] ?? 0),
@@ -80,6 +82,8 @@ final class EnergyManager
                         'name' => $name !== '' ? $name : IPS_GetName($mode),
                         'mode' => $modeValue === null ? null : (int) $modeValue,
                         'power' => $power,
+                        'powerVariable' => $meter,
+                        'commandVariable' => $id,
                         'condition' => $row['Condition'] ?? '[]',
                         'command' => $command,
                         'surplusMinimum' => 0.0,
@@ -93,7 +97,6 @@ final class EnergyManager
                             'overnight' => self::ident($instance, 'OvernightChargeActive' . $id),
                             'lockedUntil' => ($row['ForceCondition'] ?? false) ? 0 : (int) self::number(self::ident($instance, 'LockedUntil' . $id)),
                             'socVariable' => (int) ($row['SoC'] ?? 0),
-                            'powerVariable' => $meter,
                             'plugVariable' => self::ident($openWB, 'PlugState'),
                             'energyVariable' => self::ident($openWB, 'Imported'),
                             'minimumPower' => 230.0 * (float) ($row['MinChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
@@ -114,6 +117,7 @@ final class EnergyManager
             }
         }
 
+        $plannedLoadVariable = self::ident($instance, 'UsedPower');
         return [
             'available' => true,
             'import' => $import,
@@ -122,7 +126,8 @@ final class EnergyManager
             'batteries' => $batteries,
             'loads' => $loads,
             'wallboxes' => $wallboxes,
-            'plannedLoad' => self::number(self::ident($instance, 'UsedPower')),
+            'plannedLoad' => self::number($plannedLoadVariable),
+            'plannedLoadVariable' => $plannedLoadVariable,
             'loadHysteresis' => max(0.0, (float) ($settings['Hysteresis'] ?? 0)),
             'updateInterval' => max(0, (int) ($settings['Interval'] ?? 0)),
             'plants' => self::rows($settings, 'EnergyProductionVariables'),
@@ -151,6 +156,22 @@ final class EnergyManager
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    public static function conditionVariables(mixed $condition): array
+    {
+        $groups = is_string($condition) ? json_decode($condition, true) : $condition;
+        $variables = [];
+        foreach (is_array($groups) ? $groups : [] as $group) {
+            $rules = $group['rules']['variable'] ?? [];
+            foreach (is_array($rules) ? $rules : [] as $rule) {
+                $variables[] = (int) ($rule['variableID'] ?? 0);
+                if (($rule['type'] ?? 0) === 1) {
+                    $variables[] = (int) ($rule['value'] ?? 0);
+                }
+            }
+        }
+        return $variables;
     }
 
     public static function availableSurplusConsumer(array $energy, float $surplus, float $tolerance): ?string

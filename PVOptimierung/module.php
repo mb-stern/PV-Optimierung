@@ -31,6 +31,8 @@ use PVOptimization\VehicleChargingHistory;
 class PVOptimierung extends IPSModule
 {
     private const UPDATE_INTERVAL = 15000;
+    private const INPUT_UPDATE_DELAY = 250;
+    private const POWER_UPDATE_DELAY = 2000;
     private const WALLBOX_SURPLUS_RESERVE = 200.0;
     private const MANUAL_TEST_SECONDS = 300;
     private const PV_TEST_RESPONSE_SECONDS = 2.5;
@@ -122,6 +124,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterVariableFloat('ProjectedStorageProfit', 'Prognostizierter Speicher-Mehrerlös', '', 180);
         $this->RegisterVariableBoolean('WallboxChargePause', 'Wallbox-Ladepause', '', 190);
         $this->RegisterTimer('Update', 0, 'PVOPT_Update($_IPS["TARGET"]);');
+        $this->RegisterTimer('InputUpdate', 0, 'PVOPT_UpdateFromInput($_IPS["TARGET"]);');
         $this->RegisterTimer('WallboxPauseGuard', 0, 'PVOPT_CheckWallboxPause($_IPS["TARGET"]);');
         $this->SetVisualizationType(1);
     }
@@ -1023,6 +1026,41 @@ class PVOptimierung extends IPSModule
         }
     }
 
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data): void
+    {
+        if ($Message === IM_CHANGESETTINGS && $SenderID === $this->ReadPropertyInteger('EnergyManagerInstance')) {
+            $this->scheduleInputUpdate(self::INPUT_UPDATE_DELAY);
+        } elseif ($Message === VM_UPDATE && ($Data[1] ?? false)) {
+            $inputs = json_decode($this->GetBuffer('InputUpdates'), true) ?? [];
+            if (isset($inputs[$SenderID])) {
+                $this->scheduleInputUpdate($inputs[$SenderID]);
+            }
+        }
+    }
+
+    public function UpdateFromInput(): void
+    {
+        if ($this->GetTimerInterval('InputUpdate') > 0) {
+            $this->Update();
+        }
+    }
+
+    private function scheduleInputUpdate(int $delay): void
+    {
+        $lock = 'PVOptimierung.InputUpdate.' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, self::INPUT_UPDATE_DELAY)) {
+            return;
+        }
+        try {
+            $pending = $this->GetTimerInterval('InputUpdate');
+            if ($pending !== $delay && ($delay === 0 || $pending === 0 || $delay < $pending)) {
+                $this->SetTimerInterval('InputUpdate', $delay);
+            }
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+    }
+
     public function FindSupportedPlants(): string
     {
         $instances = PlantBindings::discover();
@@ -1733,6 +1771,7 @@ class PVOptimierung extends IPSModule
             return false;
         }
         try {
+            $this->scheduleInputUpdate(0);
             $stored = $this->ReadAttributeString('State');
             $state = json_decode($stored, true) ?? [];
             unset($state['market']);
@@ -2165,6 +2204,7 @@ class PVOptimierung extends IPSModule
         $tomorrow = $mixedForecast[1]['value'];
         $forecastLabel = $forecast['label'];
         $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
+        $this->syncInputSubscriptions($energy, $plants);
         $meters = $this->forecastMeters($plants);
         $calibrationContext = $this->forecastCalibrationContext($meters, $today->getTimezone(), $state);
         $calibrationKey = $calibrationContext['key'];
@@ -2703,6 +2743,57 @@ class PVOptimierung extends IPSModule
     private function updateLock(): string
     {
         return 'PVOptimierung.' . $this->InstanceID;
+    }
+
+    private function syncInputSubscriptions(array $energy, array $plants): void
+    {
+        $powerVariables = array_merge(
+            array_keys($energy['gridMeters']),
+            array_column($energy['loads'], 'powerVariable'),
+            array_column($energy['loads'], 'commandVariable'),
+            array_column($energy['batteries'], 'powerVariable'),
+            array_column($energy['wallboxes'], 'socVariable'),
+            $plants === [] ? [$this->ReadPropertyInteger('PowerVariable')] : array_column($plants, 'power'),
+            [$energy['plannedLoadVariable'] ?? 0]
+        );
+        $inputs = array_fill_keys($powerVariables, self::POWER_UPDATE_DELAY);
+        foreach ($energy['loads'] as $mode => $load) {
+            foreach (EnergyManager::conditionVariables($load['condition']) as $id) {
+                $inputs[$id] ??= self::INPUT_UPDATE_DELAY;
+            }
+            $inputs[$mode] = self::INPUT_UPDATE_DELAY;
+            if (is_bool($load['command'])) {
+                $inputs[$load['commandVariable']] = self::INPUT_UPDATE_DELAY;
+            }
+        }
+        foreach (array_column($energy['wallboxes'], 'plugVariable') as $id) {
+            $inputs[$id] = self::INPUT_UPDATE_DELAY;
+        }
+        $inputs = array_filter($inputs, fn(int $id): bool => $id > 1 && IPS_VariableExists($id)
+            && IPS_GetParent($id) !== $this->InstanceID, ARRAY_FILTER_USE_KEY);
+        $mapping = json_encode($inputs, JSON_THROW_ON_ERROR);
+        if ($this->GetBuffer('InputUpdates') !== $mapping) {
+            $this->SetBuffer('InputUpdates', $mapping);
+        }
+
+        $manager = $energy['available'] ? $this->ReadPropertyInteger('EnergyManagerInstance') : 0;
+        $registered = $this->GetMessageList();
+        foreach ($registered as $id => $messages) {
+            if (!isset($inputs[$id]) && in_array(VM_UPDATE, $messages, true)) {
+                $this->UnregisterMessage($id, VM_UPDATE);
+            }
+            if ($id !== $manager && in_array(IM_CHANGESETTINGS, $messages, true)) {
+                $this->UnregisterMessage($id, IM_CHANGESETTINGS);
+            }
+        }
+        foreach (array_keys($inputs) as $id) {
+            if (!in_array(VM_UPDATE, $registered[$id] ?? [], true)) {
+                $this->RegisterMessage($id, VM_UPDATE);
+            }
+        }
+        if ($manager > 1 && !in_array(IM_CHANGESETTINGS, $registered[$manager] ?? [], true)) {
+            $this->RegisterMessage($manager, IM_CHANGESETTINGS);
+        }
     }
 
     private function forecastMeters(array $plants): array
