@@ -7,6 +7,7 @@ namespace PVOptimization;
 final class VehicleChargingHistory
 {
     private const METER_GAP = 900;
+    private const METER_JITTER_KWH = 0.02;
     private const LAST_READING_GRACE = 90;
     private const SOC_GAP = 2700;
     public const MINIMUM_CURRENT_SOC_GAIN = 5.0;
@@ -183,8 +184,11 @@ final class VehicleChargingHistory
             }
             $value = (float) $row['Value'];
             $sameConnection = $previous !== null && $previous['plug'] === $connection['since'];
-            if (!$sameConnection || $time - $previous['time'] > self::METER_GAP || $value < $previous['value']) {
+            if (!$sameConnection || $time - $previous['time'] > self::METER_GAP || $value < $previous['value'] - self::METER_JITTER_KWH) {
                 ++$session;
+            } else {
+                // Small backwards steps in the cumulative meter must not split a charging session.
+                $value = max($value, $previous['value']);
             }
             $meter[] = $previous = ['session' => $session, 'time' => $time, 'value' => $value, 'plug' => $connection['since']];
         }
