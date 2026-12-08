@@ -58,7 +58,7 @@
     #dailyPanel { container-type: inline-size; }
     .solar-measurements { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
     .solar-measurements output, .price-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
-    .forecast-annotation { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px 12px; }
+    .forecast-annotation { grid-column: 1 / -1; }
     .price-current { margin: 8px 0; }
     @container (max-width: 470px) {
         .solar-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -232,9 +232,9 @@
             <div class="solar-measurements">
                 <div><div id="powerLabel" class="detail">PV-Leistung aktuell</div><output id="power" aria-labelledby="powerLabel">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
                 <div><div id="todayYieldLabel" class="detail">Solarertrag heute</div><output id="todayYield" aria-labelledby="todayYieldLabel">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
-                <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output></div>
-                <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output></div>
-                <div class="forecast-annotation detail"><span id="source">—</span><span id="forecastCorrection" hidden></span></div>
+                <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output><div id="todayForecastDetail" class="detail" hidden></div></div>
+                <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output><div id="tomorrowForecastDetail" class="detail" hidden></div></div>
+                <div id="source" class="forecast-annotation detail">—</div>
             </div>
             <div class="solar-chart-tools">
                 <div class="control" role="group" aria-label="Ansicht des Solarertrags">
@@ -524,14 +524,13 @@
         get('todayYield').textContent = display(todayYield, 'kWh', 1);
         get('todayYieldDetail').textContent = Number.isFinite(todayYield)
             ? 'Seit Mitternacht' : 'Archivdaten fehlen';
-        get('todayForecast').textContent = display(state.todayForecast, 'kWh', 1);
-        get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
+        renderDailyForecast('todayForecast', 'todayForecastDetail', state.todayForecast, 0);
+        renderDailyForecast('tomorrow', 'tomorrowForecastDetail', state.tomorrow, 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';
         get('wallboxStatus').textContent = state.wallboxStatus || '';
         get('wallboxStatus').hidden = !state.wallboxStatus || Boolean(state.wallbox);
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
-        renderForecastCalibration();
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
@@ -541,15 +540,16 @@
         draw();
     }
 
-    function renderForecastCalibration() {
-        const efficiency = state.forecastEfficiency;
-        const correction = state.forecastCorrection?.percent;
-        const value = Number.isFinite(efficiency) ? efficiency
-            : Number.isFinite(correction) ? 1 + correction / 100 : null;
-        const label = get('forecastCorrection');
-        const caption = Number.isFinite(efficiency) ? 'Meteoblue-Wirkungsgrad ' : 'Prognosefaktor ';
-        label.textContent = value === null ? '' : caption + value.toFixed(3).replace('.', ',');
-        label.hidden = value === null;
+    function renderDailyForecast(outputId, detailId, energy, offset) {
+        get(outputId).textContent = display(energy, 'kWh', 1);
+        const day = state.forecastChart?.rows?.[offset];
+        const efficiency = day?.efficiency ?? state.forecastEfficiency;
+        const hasEfficiency = Number.isFinite(efficiency);
+        const value = hasEfficiency ? efficiency : day?.correctionFactor;
+        const detail = get(detailId);
+        detail.hidden = !Number.isFinite(energy) || !Number.isFinite(value);
+        const caption = hasEfficiency ? 'Wirkungsgrad ' : 'Prognosefaktor ';
+        detail.textContent = detail.hidden ? '' : caption + value.toFixed(3).replace('.', ',');
     }
 
     function updateSwitch(control) {

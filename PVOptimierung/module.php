@@ -2072,7 +2072,8 @@ class PVOptimierung extends IPSModule
                     unset($cache['hours'], $cache['hoursUpdated']);
                 }
                 $cache['meteoblueCalibration'] = $applied;
-                $cache['rows'] = $rows;
+                $efficiency = $parameters['power_efficiency'];
+                $cache['rows'] = array_map(static fn(array $row): array => $row + ['efficiency' => $efficiency], $rows);
                 $cache['updated'] = $now;
                 if ($source['hourly']) {
                     $this->cacheMeteoblueHours($cache, Providers::meteoblueHourly($body, $zone), $zone, $now);
@@ -2178,9 +2179,10 @@ class PVOptimierung extends IPSModule
         $calibrationKey = $this->forecastCalibrationKey($meters, $today->getTimezone(), $state);
         if ($tomorrow !== null) {
             $date = $today->modify('+1 day')->format('Y-m-d');
-            $state['forecastJournal'][$date] = [
-                'key' => $calibrationKey, 'value' => $tomorrow / ($forecast['meteoblueCalibration']['ratio'] ?? 1.0),
-            ];
+            $efficiency = $mixedForecast[1]['efficiency'] ?? null;
+            $base = $forecast['meteoblueBase'];
+            $ratio = $efficiency > 0 && $base > 0 ? $efficiency / $base : 1.0;
+            $state['forecastJournal'][$date] = ['key' => $calibrationKey, 'value' => $tomorrow / $ratio];
             if ($forecast['partialCalibration']) {
                 $state['forecastJournal'][$date]['adjustable'] = $forecast['adjustableDays'][1];
             }
@@ -2205,6 +2207,11 @@ class PVOptimierung extends IPSModule
             $appliedCalibration = ['percent' => round(($correction - 1) * 100, 1), 'automatic' => $calibration['automatic'] ?? false];
             if ($forecast['partialCalibration']) {
                 $appliedCalibration['partial'] = true;
+            }
+            foreach ($forecast['adjustableDays'] as $offset => $contribution) {
+                if ($contribution > 0) {
+                    $mixedForecast[$offset]['correctionFactor'] = $correction;
+                }
             }
         }
         $power = $this->measure($plants);
@@ -2409,7 +2416,6 @@ class PVOptimierung extends IPSModule
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
             'forecastCorrection' => $appliedCalibration,
-            'forecastEfficiency' => $forecast['meteoblueUsed'] ?? $forecast['meteoblueBase'],
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
             'priceChartEnd' => $graphPrices === [] ? null : max(array_column($graphPrices, 'end')),
@@ -2555,6 +2561,7 @@ class PVOptimierung extends IPSModule
         $meteoblueBase = $directCorrection ? $sources[0]['parameters']['power_efficiency'] : null;
         $meteoblueUsed = null;
         $meteoblueCalibration = null;
+        $meteoblueRows = [];
         $hourSlots = [];
         if (array_filter($sources, static fn(array $source): bool => $source['hourly'] || $source['provider'] === 'solcast') !== []) {
             $end = $days[2]->getTimestamp();
@@ -2576,6 +2583,7 @@ class PVOptimierung extends IPSModule
             if ($directCorrection && ($rows !== [] || $intervals !== [])) {
                 $meteoblueCalibration = $applied;
                 $meteoblueUsed = $applied['efficiency'] ?? $meteoblueBase;
+                $meteoblueRows = array_column($rows, null, 'start');
             } elseif ($applied !== null) {
                 $rows = $this->correctForecast($rows, 1 / $applied['ratio']);
                 $intervals = $this->correctForecast($intervals, 1 / $applied['ratio']);
@@ -2604,6 +2612,9 @@ class PVOptimierung extends IPSModule
                 'start' => $day->getTimestamp(), 'end' => $day->modify('+1 day')->getTimestamp(),
                 'value' => $value,
             ];
+            if ($directCorrection && $value !== null) {
+                $mixed[$offset]['efficiency'] = $meteoblueRows[$day->getTimestamp()]['efficiency'] ?? $meteoblueUsed;
+            }
         }
         $hourly = $adjustableHours = [];
         foreach ($hourSlots as $index => $slot) {
