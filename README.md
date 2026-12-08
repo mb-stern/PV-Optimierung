@@ -26,6 +26,8 @@ Unter **PV-Optimierung** werden die vorhandenen Variablen für PV-Gesamtleistung
 
 ### Regelungsverlauf
 
+Beim Überfahren der Automatikschalter mit der Maus oder beim Anwählen per Tabulatortaste erscheint ein Hinweis zur jeweiligen Funktion. Der Hinweis liegt mit deckendem Hintergrund über den Kachelinhalten.
+
 Der **Regelungsverlauf** öffnet sich über den Schalter neben den Automatikschaltern. Er zeigt je Seite zehn Einträge, jeweils den neuesten zuerst. Auf schmalen Kacheln öffnet er sich über die ganze Breite unter den Schaltern. Über **Ältere** und **Neuere** lassen sich die Seiten wechseln. Unter **Filter** kann die Liste nach Datum und Bereich eingeschränkt werden. Ein aufgeklappter Eintrag zeigt den Auslöser und die verfügbaren Werte zum Zeitpunkt des Eingriffs, etwa Vergütung, Netzleistung, Ladezustand und erwartetes Preisfenster. Markierungen in der Preisübersicht führen direkt zur Seite und zum passenden Eintrag.
 
 **In Symcon bestätigt** bedeutet, dass die zugeordneten Stellvariablen den gewünschten Wert zurückmelden. Die zusätzlich angezeigte gemessene Leistung ist ein separater Messwert. Mehrere Versuche desselben Stellbefehls während desselben Eingriffs bleiben in einem Eintrag. Der Verlauf beginnt nach dem Modulupdate und bewahrt abgeschlossene Vorgänge bis zu 30 Tage auf. Bei vielen Schaltungen werden ältere Einträge ab rund 500 Einträgen entfernt. Messreihen werden weiterhin im Symcon-Archiv geführt.

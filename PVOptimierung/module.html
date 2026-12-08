@@ -35,7 +35,7 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--card-color, transparent); color: var(--ink); }
     main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
-    header { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+    header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
     h3 { font-size: 13px; margin: 0; }
     header p, .detail, .empty, footer { color: var(--muted); }
@@ -48,7 +48,13 @@
     .control button:not(:disabled) { cursor: pointer; }
     .control button[aria-pressed="true"] { border-color: var(--series-color, var(--price)); }
     .switch-with-hint { position: relative; }
-    .switch-hint { position: absolute; inset-block-start: 100%; inset-inline-start: 0; z-index: 4; width: min(100%, 17rem); padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; visibility: hidden; pointer-events: none; }
+    .switch-hint {
+        position: absolute; inset-block-start: 100%; inset-inline-start: 0; z-index: 4;
+        width: min(100%, 17rem); padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px;
+        background: linear-gradient(var(--card-color, transparent), var(--card-color, transparent)) Canvas;
+        box-shadow: 0 4px 12px #0004; color: var(--ink); font-size: 12px;
+        visibility: hidden; pointer-events: none;
+    }
     .switch-with-hint:hover > .switch-hint, .switch-with-hint:has(button:focus-visible) > .switch-hint { visibility: visible; }
     .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .detail { font-size: 12px; }
