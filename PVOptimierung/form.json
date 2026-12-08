@@ -7,45 +7,7 @@
             "items": [
                 {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle", "validModules": ["{2E863560-5434-7166-C3F6-111D5D471A43}"]},
                 {"type": "Button", "caption": "Energie Manager finden", "onClick": "echo PVOPT_FindEnergyManager($id);", "link": false},
-                {"type": "Select", "name": "WallboxSelection", "caption": "Wallbox für Anzeige und Regelung", "visible": false, "options": []},
-                {
-                    "type": "ExpansionPanel",
-                    "caption": "Optional · Fahrzeuge und Ladeenergie",
-                    "items": [
-                        {"type": "SelectVariable", "name": "VehicleDetectionVariable", "caption": "Aktives Fahrzeug (Zahlenwert)", "validVariableTypes": [1]},
-                        {"type": "List", "name": "Vehicles", "caption": "Fahrzeuge", "rowCount": 4, "add": true, "delete": true,
-                         "columns": [
-                            {"name": "Name", "caption": "Fahrzeug", "width": "180px", "add": "", "edit": {"type": "ValidationTextBox"}},
-                            {"name": "VehicleValue", "caption": "Wert bei aktivem Fahrzeug", "width": "200px", "add": 1, "edit": {"type": "NumberSpinner", "minimum": 1, "digits": 0}},
-                            {"name": "SocVariable", "caption": "Gemessener Fahrzeug-SoC (%)", "width": "270px", "add": 0, "edit": {"type": "SelectVariable", "validVariableTypes": [1, 2]}},
-                            {"name": "EnergyVariable", "caption": "Ladeenergie-Zähler des Fahrzeugs (kWh)", "width": "330px", "add": 0, "edit": {"type": "SelectVariable", "validVariableTypes": [1, 2]}}
-                         ]}
-                    ]
-                },
-                {
-                    "type": "ExpansionPanel",
-                    "caption": "Optional · Netzbezug begrenzen",
-                    "items": [
-                        {"type": "CheckBox", "name": "ImportLimitEnabled", "caption": "Netzbezug begrenzen"},
-                        {"type": "NumberSpinner", "name": "MaximumGridImport", "caption": "Maximaler Netzbezug", "minimum": 0, "digits": 0, "suffix": " W"},
-                        {"type": "NumberSpinner", "name": "ImportHeadroom", "caption": "Reserve für Mess- und Schaltverzögerung", "minimum": 0, "digits": 0, "suffix": " W"},
-                        {
-                            "type": "List",
-                            "name": "ManagedLoads",
-                            "caption": "Verbraucher für die Netzbezugsgrenze",
-                            "rowCount": 4,
-                            "add": true,
-                            "delete": true,
-                            "columns": [
-                                {"name": "ModeVariable", "caption": "Gerät", "width": "250px", "add": 0, "save": true, "edit": {"type": "Select", "options": []}},
-                                {"name": "Shed", "caption": "Bei hohem Bezug sperren", "width": "200px", "add": false, "save": true, "edit": {"type": "CheckBox"}},
-                                {"name": "RatedPower", "caption": "Max. Leistung (W, 0 = automatisch)", "width": "245px", "add": 0, "save": true, "edit": {"type": "NumberSpinner", "digits": 0, "minimum": 0}}
-                            ],
-                            "values": []
-                        },
-                        {"type": "Button", "caption": "Aus dem Energie Manager übernehmen", "onClick": "$rows = []; foreach ($ManagedLoads as $row) { $rows[] = $row; } echo PVOPT_ImportEnergyManagerLoads($id, json_encode($rows));", "link": false}
-                    ]
-                }
+                {"type": "Select", "name": "WallboxSelection", "caption": "Wallbox für Anzeige und Regelung", "visible": false, "options": []}
             ]
         },
         {

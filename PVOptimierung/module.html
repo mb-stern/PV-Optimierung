@@ -219,6 +219,7 @@
                 <div><div class="detail">Ladeleistung</div><output id="vehiclePower" class="soc-value">—</output></div>
                 <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded" class="soc-value">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
             </div>
+            <p id="vehicleLearning" class="detail" hidden></p>
             <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
             <div class="charging-plan">
                 <strong>Ladevorschau</strong>
@@ -235,7 +236,7 @@
             <canvas id="vehicleHistoryCanvas" role="img" aria-label="Ladeverlauf der Wallbox"></canvas>
             <p id="vehicleHistoryEmpty" class="empty detail" hidden>Im gewählten Verlauf liegen noch keine Messwerte vor.</p>
             <details id="vehicleEstimates" class="vehicle-estimates" hidden>
-                <summary>Geschätzte Ladeenergie je Fahrzeug</summary>
+                <summary>Gelernte Ladeprofile</summary>
                 <ul id="vehicleEstimateRows" class="charging-windows detail"></ul>
             </details>
         </section>
@@ -244,7 +245,6 @@
             <h2 id="integrationTitle">Netzanschluss</h2>
             <dl class="battery-prices">
                 <div><dt id="gridPowerLabel">Netzleistung</dt><dd id="gridPower">—</dd></div>
-                <div id="importLimitItem" hidden><dt>Bezugsgrenze</dt><dd id="importLimit">—</dd></div>
                 <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
             </dl>
             <p id="buyBreakdown" class="detail" hidden></p>
@@ -382,8 +382,6 @@
             const net = netGridPower(integration);
             get('gridPowerLabel').textContent = net < 0 ? 'Netzbezug' : net > 0 ? 'Netzeinspeisung' : 'Netzleistung';
             get('gridPower').textContent = display(net === null ? null : Math.abs(net), 'W', 0);
-            get('importLimitItem').hidden = !Number.isFinite(integration.importLimit);
-            get('importLimit').textContent = display(integration.importLimit, 'W', 0);
             const purchase = integration.purchase;
             get('buyTariffItem').hidden = !purchase;
             get('buyTariffLabel').textContent = purchase ? purchase.period + ' Bezug' : 'Bezugstarif';
@@ -541,6 +539,9 @@
         const vehicleState = wallbox.plugged === false ? 'Kein Fahrzeug angeschlossen'
             : wallbox.vehicle || (wallbox.plugged ? 'Fahrzeug angeschlossen' : '');
         get('vehicleState').textContent = vehicleState;
+        const learning = get('vehicleLearning');
+        learning.hidden = !wallbox.learningStatus;
+        learning.textContent = wallbox.learningStatus || '';
         get('vehicleSoc').textContent = display(wallbox.soc, '%', 1);
         get('vehiclePower').textContent = display(Number.isFinite(wallbox.power) ? wallbox.power / 1000 : null, 'kW', 1);
         get('vehicleRemaining').hidden = !Number.isFinite(wallbox.energyToFull);
@@ -572,7 +573,7 @@
             const row = document.createElement('li');
             const name = document.createElement('strong');
             const energy = document.createElement('span');
-            name.textContent = estimate.name + (estimate.active ? ' · angeschlossen' : '');
+            name.textContent = estimate.active ? 'Aktuell erkannt' : 'Ladeprofil';
             energy.textContent = Number.isFinite(estimate.fullChargeKWh)
                 ? 'ca. ' + display(estimate.fullChargeKWh, 'kWh', 1) + ' für 100 Prozentpunkte · '
                     + (estimate.sessions === 1 ? '1 Ladevorgang' : estimate.sessions + ' Ladevorgänge')

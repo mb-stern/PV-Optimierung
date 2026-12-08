@@ -6,7 +6,7 @@ namespace PVOptimization;
 
 final class VehicleChargingHistory
 {
-    private const METER_GAP = 300;
+    private const METER_GAP = 900;
     private const LAST_READING_GRACE = 90;
     private const SOC_GAP = 2700;
     private const MINIMUM_SOC_GAIN = 10.0;
@@ -43,9 +43,30 @@ final class VehicleChargingHistory
         return $windows;
     }
 
-    public static function estimate(array $socRows, array $energyRows): array
+    public static function energyFromPower(array $powerRows, int $now): array
     {
-        $meter = self::chargingSessions($energyRows);
+        $energy = 0.0;
+        $meter = [];
+        foreach ($powerRows as $index => $row) {
+            $watts = $row['Value'];
+            if (!is_numeric($watts) || !is_finite((float) $watts) || $watts <= 50) {
+                continue;
+            }
+            $start = (int) $row['TimeStamp'];
+            $end = min($powerRows[$index + 1]['TimeStamp'] ?? $now, $start + self::SOC_GAP);
+            $meter[] = $rowAt = ['TimeStamp' => $start, 'Value' => $energy];
+            while ($rowAt['TimeStamp'] < $end) {
+                $time = min($end, $rowAt['TimeStamp'] + 300);
+                $energy += $watts * ($time - $rowAt['TimeStamp']) / 3_600_000;
+                $meter[] = $rowAt = ['TimeStamp' => $time, 'Value' => $energy];
+            }
+        }
+        return $meter;
+    }
+
+    public static function sessions(array $socRows, array $energyRows, array $plugRows): array
+    {
+        $meter = self::chargingSessions($energyRows, $plugRows);
         $index = 0;
         $previous = null;
         $totals = [];
@@ -65,47 +86,78 @@ final class VehicleChargingHistory
                 if ($gain < 0) {
                     $rejected[$session] = true;
                 } elseif ($gain > 0 && $kwh / $gain >= 0.025 && $kwh / $gain <= 3.0) {
-                    $totals[$session] ??= ['points' => 0.0, 'energy' => 0.0, 'time' => 0];
+                    $totals[$session] ??= ['points' => 0.0, 'energy' => 0.0, 'start' => $previous['time']];
                     $totals[$session]['points'] += $gain;
                     $totals[$session]['energy'] += $kwh;
                     $totals[$session]['time'] = $time;
+                    $totals[$session]['soc'] = (float) $soc;
                 }
             }
             $previous = $reading + ['soc' => (float) $soc, 'time' => $time];
         }
-        $estimates = [];
-        $last = null;
-        foreach ($totals as $session => $total) {
-            if (!isset($rejected[$session]) && $total['points'] >= self::MINIMUM_SOC_GAIN) {
-                $estimates[] = 100 * $total['energy'] / $total['points'];
-                $last = $total['time'];
+        $sessions = [];
+        foreach ($totals as $id => $total) {
+            if (!isset($rejected[$id]) && $total['points'] >= self::MINIMUM_SOC_GAIN) {
+                $sessions[] = ['start' => $total['start'], 'last' => $total['time'], 'soc' => $total['soc'],
+                    'capacity' => 100 * $total['energy'] / $total['points']];
             }
         }
-        sort($estimates);
-        $count = count($estimates);
-        $median = $count === 0 ? null : ($estimates[intdiv($count - 1, 2)] + $estimates[intdiv($count, 2)]) / 2;
-        return ['fullChargeKWh' => $median === null ? null : round($median, 1), 'sessions' => $count, 'last' => $last];
+        return $sessions;
     }
 
-    private static function chargingSessions(array $rows): array
+    public static function profiles(array $sessions, ?array $active): array
+    {
+        usort($sessions, static fn(array $a, array $b): int => $a['capacity'] <=> $b['capacity']);
+        $groups = [];
+        foreach ($sessions as $session) {
+            $index = array_key_last($groups);
+            if ($index === null || $session['capacity'] - $groups[$index][0]['capacity'] > max(3.0, 0.20 * $groups[$index][0]['capacity'])) {
+                $groups[] = [$session];
+            } else {
+                $groups[$index][] = $session;
+            }
+        }
+        $profiles = [];
+        foreach ($groups as $group) {
+            $count = count($group);
+            $median = ($group[intdiv($count - 1, 2)]['capacity'] + $group[intdiv($count, 2)]['capacity']) / 2;
+            $profiles[] = ['fullChargeKWh' => round($median, 1), 'sessions' => $count, 'active' => in_array($active, $group, true)];
+        }
+        return $profiles;
+    }
+
+    private static function chargingSessions(array $rows, array $plugRows): array
     {
         $meter = [];
         $session = 0;
         $previous = null;
+        $plugIndex = 0;
+        $plugStamp = null;
+        $plugged = null;
         foreach ($rows as $row) {
+            $time = (int) $row['TimeStamp'];
+            while (isset($plugRows[$plugIndex]) && $plugRows[$plugIndex]['TimeStamp'] <= $time) {
+                $plug = $plugRows[$plugIndex++];
+                $status = (bool) $plug['Value'];
+                if ($status !== $plugged) {
+                    $plugStamp = (int) $plug['TimeStamp'];
+                    $plugged = $status;
+                }
+            }
+            if ($plugged === false) {
+                $previous = null;
+                continue;
+            }
             if (!is_numeric($row['Value']) || !is_finite((float) $row['Value'])) {
                 $previous = null;
                 continue;
             }
-            $time = (int) $row['TimeStamp'];
             $value = (float) $row['Value'];
-            if ($previous !== null && $value === $previous['value']) {
-                continue;
-            }
-            if ($previous === null || $time - $previous['time'] > self::METER_GAP || $value < $previous['value']) {
+            $sameConnection = $previous !== null && $previous['plug'] === $plugStamp;
+            if (!$sameConnection || $time - $previous['time'] > self::METER_GAP || $value < $previous['value']) {
                 ++$session;
             }
-            $meter[] = $previous = ['session' => $session, 'time' => $time, 'value' => $value];
+            $meter[] = $previous = ['session' => $session, 'time' => $time, 'value' => $value, 'plug' => $plugStamp];
         }
         return $meter;
     }

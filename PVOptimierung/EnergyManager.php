@@ -79,18 +79,17 @@ final class EnergyManager
                         'name' => $name !== '' ? $name : IPS_GetName($mode),
                         'mode' => $modeValue === null ? null : (int) $modeValue,
                         'power' => $power,
-                        'nominal' => (float) ($row['Usage'] ?? 0),
-                        'controllable' => self::loadActionAvailable($mode, $instance),
                     ];
                     if ($group === 'EVs') {
+                        $openWB = ($row['Template'] ?? '') === 'openwb###series2' ? (int) ($row['InstanceID'] ?? 0) : 0;
                         $wallboxes[$mode] = $loads[$mode] + [
                             'enable' => self::ident($instance, 'CheapChargeActive' . $id),
                             'price' => self::ident($instance, 'CheapChargeValue' . $id),
                             'condition' => $row['Condition'] ?? '[]',
                             'socVariable' => (int) ($row['SoC'] ?? 0),
                             'powerVariable' => $meter,
-                            'plugVariable' => ($row['Template'] ?? '') === 'openwb###series2'
-                                ? self::ident((int) ($row['InstanceID'] ?? 0), 'PlugState') : 0,
+                            'plugVariable' => self::ident($openWB, 'PlugState'),
+                            'energyVariable' => self::ident($openWB, 'Imported'),
                             'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                         ];
                     }
