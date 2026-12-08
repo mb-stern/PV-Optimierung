@@ -34,6 +34,8 @@ class PVOptimierung extends IPSModule
     private const WALLBOX_SURPLUS_RESERVE = 200.0;
     private const MANUAL_TEST_SECONDS = 300;
     private const PV_TEST_RESPONSE_SECONDS = 2.5;
+    private const GOODWE_PV_TEST_RESPONSE_SECONDS = 15;
+    private const GOODWE_PV_RESTORE_SECONDS = 10;
     private const BATTERY_TEST_RESPONSE_SECONDS = 15;
     private const GOODWE_TEST_POWER = 1;
     private const TILE_VISUALIZATION = '{B5B875BB-9B76-45FD-4E67-2607E45B3AC4}';
@@ -1448,12 +1450,14 @@ class PVOptimierung extends IPSModule
                 $target = $plant['target'];
                 $guard = $plant['guard'];
                 $binary = $plant['mode'] === 'binary';
+                $goodWePV = $plant['mode'] === 'native' && $plant['goodWe'];
                 $measurement = PlantBindings::power($plant);
                 $power = $measurement === null ? 'Leistungsmesswert fehlt' : number_format($measurement, 2, ',', '') . ' kW gemessen';
                 $issue = match (true) {
                     $plant['mode'] === 'monitor' => 'Nur Messwerte eingerichtet',
                     ($counts[$target] ?? 0) > 1 || ($counts[$guard ?? 0] ?? 0) > 1 => 'Aktionsvariable mehrfach zugeordnet',
-                    $guard !== null && !$this->pvLimitSwitchReady($guard, $plant['mode'] === 'limit')
+                    $goodWePV && $guard === null => 'GoodWe-Freigabeschalter fehlt',
+                    $guard !== null && !$this->pvLimitSwitchReady($guard, $plant['mode'] === 'limit' || $goodWePV)
                         => 'Freigabeschalter fehlt oder ist nicht schaltbar',
                     !BatteryControl::actionAvailable($target, $binary ? [0] : [1, 2]) => 'Stellvariable fehlt oder ist nicht schaltbar',
                     !$binary && !$this->validReducedPVLimit($plant, IPS_GetVariable($target)['VariableType'] === 1)
@@ -1462,6 +1466,7 @@ class PVOptimierung extends IPSModule
                 };
                 $testTargets = $guard !== null && BatteryControl::actionAvailable($guard, [0]) ? [$target, $guard] : [$target];
                 $devices[] = ['name' => $plant['name'], 'status' => $power, 'issue' => $issue, 'targets' => $testTargets,
+                    'goodWePV' => $goodWePV ? $plant : null,
                     'waitSeconds' => self::PV_TEST_RESPONSE_SECONDS];
             }
             $battery = $energy['battery'];
@@ -1513,7 +1518,7 @@ class PVOptimierung extends IPSModule
                 continue;
             }
             $index = $indices[0];
-            if ($index === $goodWeIndex) {
+            if ($index === $goodWeIndex || isset($devices[$index]['goodWePV'])) {
                 continue;
             }
             $before = IPS_GetVariable($id)['VariableUpdated'];
@@ -1547,6 +1552,11 @@ class PVOptimierung extends IPSModule
                 IPS_Sleep(100);
             }
         }
+        foreach ($devices as $index => $device) {
+            if (isset($device['goodWePV']) && !isset($results[$index])) {
+                $results[$index] = $this->testGoodWePV($device['goodWePV']);
+            }
+        }
         if ($goodWeIndex !== null && !isset($results[$goodWeIndex])) {
             $results[$goodWeIndex] = $this->testGoodWeBattery($devices[$goodWeIndex]['goodWe'], $energy);
         }
@@ -1555,6 +1565,63 @@ class PVOptimierung extends IPSModule
             $lines[] = $device['name'] . ' · ' . $device['status'] . ' · ' . implode(' / ', $results[$index] ?? []);
         }
         return implode("\n", $lines);
+    }
+
+    private function testGoodWePV(array $plant): array
+    {
+        $target = $plant['target'];
+        $guard = $plant['guard'];
+        $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
+        if (isset($owned[$target])) {
+            return ['GoodWe-Einspeisebegrenzung befindet sich bereits in einem Stellvorgang'];
+        }
+        $variable = IPS_GetVariable($target);
+        if (GetValue($guard) !== false || !$this->samePVSetpoint(GetValue($target), 0) || $variable['VariableUpdated'] <= 0) {
+            return ['GoodWe-PV-Test setzt Einspeisebegrenzung Aus und einen bestätigten Grenzwert von 0 W voraus'];
+        }
+
+        $integer = $variable['VariableType'] === 1;
+        $original = $integer ? 0 : 0.0;
+        $testValue = $integer ? self::GOODWE_TEST_POWER : (float) self::GOODWE_TEST_POWER;
+        $owned[$target] = [
+            'guard' => $guard, 'original' => $original, 'observed' => $original, 'requested' => $testValue,
+            'attempt' => time(), 'switchWasOff' => true, 'deviceTest' => true,
+        ];
+        $this->savePVSetpoints($owned);
+        $results = [];
+        $switchAttempted = false;
+        try {
+            $deadline = microtime(true) + self::GOODWE_PV_TEST_RESPONSE_SECONDS;
+            if (!$this->testGoodWeValue($target, $testValue, $deadline, true, true)) {
+                $results[] = '1 W Testgrenzwert in Symcon unbestätigt · Begrenzung nicht eingeschaltet';
+            } elseif (GetValue($guard) !== false || !$this->samePVSetpoint(GetValue($target), $testValue)) {
+                $results[] = 'GoodWe-Stellwerte wurden während des Tests geändert';
+            } else {
+                $results[] = '1 W Testgrenzwert in Symcon bestätigt';
+                $switchAttempted = true;
+                $owned[$target]['switchAttempt'] = time();
+                $this->savePVSetpoints($owned);
+                $enabled = $this->testGoodWeValue($guard, true, $deadline, true, true);
+                $results[] = $enabled ? 'Einspeisebegrenzung Ein in Symcon bestätigt' : 'Einspeisebegrenzung Ein in Symcon unbestätigt';
+            }
+        } finally {
+            $deadline = microtime(true) + self::GOODWE_PV_RESTORE_SECONDS;
+            $current = GetValue($target);
+            $matchesTest = $this->samePVSetpoint($current, $testValue) || $this->samePVSetpoint($current, $original);
+            $off = $matchesTest && ($switchAttempted
+                ? $this->testGoodWeValue($guard, false, $deadline, true, true) : GetValue($guard) === false);
+            $current = GetValue($target);
+            $reset = $off && ($this->samePVSetpoint($current, $testValue) || $this->samePVSetpoint($current, $original))
+                && $this->testGoodWeValue($target, $original, $deadline, true, true);
+            if ($reset && GetValue($guard) === false) {
+                unset($owned[$target]);
+                $this->savePVSetpoints($owned);
+                $results[] = 'Rückstellung auf Aus und 0 W in Symcon bestätigt';
+            } else {
+                $results[] = 'Rückstellung auf Aus und 0 W unbestätigt · PV-Rückgabe wird im Regelzyklus geprüft';
+            }
+        }
+        return $results;
     }
 
     private function testGoodWeBattery(array $binding, array $energy): array
@@ -1643,16 +1710,20 @@ class PVOptimierung extends IPSModule
         return $results;
     }
 
-    private function testGoodWeValue(int $id, int $value, float $deadline, bool $force = false): bool
+    private function testGoodWeValue(int $id, bool|int|float $value, float $deadline, bool $force = false, bool $fresh = false): bool
     {
-        if (!$force && EnergyManager::number($id) === (float) $value) {
+        $before = GetValue($id);
+        $matchedBefore = $this->samePVSetpoint($before, $value);
+        $updated = $fresh ? IPS_GetVariable($id)['VariableUpdated'] : 0;
+        if (!$force && $matchedBefore) {
             return true;
         }
         if (microtime(true) >= $deadline || !$this->requestDeviceTestValue($id, $value)) {
             return false;
         }
         do {
-            if (EnergyManager::number($id) === (float) $value) {
+            if ($this->samePVSetpoint(GetValue($id), $value)
+                && (!$fresh || !$matchedBefore || IPS_GetVariable($id)['VariableUpdated'] > $updated)) {
                 return true;
             }
             IPS_Sleep(100);
@@ -2239,12 +2310,14 @@ class PVOptimierung extends IPSModule
         $this->updateControlJournal($state, $energy, $journal, $storedJournal, $planning);
         $batteryTarget = $this->batteryControlTarget($plants);
         $plantReadings = [];
+        $ownedPV = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         foreach ($plants as $index => $plant) {
             $plantReadings[] = [
                 'name' => $plant['name'],
                 'power' => $plant['reading'],
                 'mode' => $plant['mode'],
                 'status' => $plantStatuses[$index] ?? ($plant['mode'] === 'monitor' ? 'Nur Anzeige' : 'Automatik aus'),
+                'releasePending' => isset($ownedPV[$plant['target']]),
             ];
         }
 
@@ -3563,6 +3636,9 @@ class PVOptimierung extends IPSModule
             return [$description . ($release !== '' ? ' · ' . $release : ''), $statuses];
         }
 
+        if (!$simulate) {
+            $this->restorePVSetpoints($now, $journal, $names, $context, deviceTestsOnly: true);
+        }
         $legacy = $plants === [];
         if ($legacy) {
             $plants[] = ['mode' => 'binary', 'target' => $this->ReadPropertyInteger('ControlVariable'), 'guard' => null];
@@ -3636,6 +3712,9 @@ class PVOptimierung extends IPSModule
         }
         $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         $control = $owned[$target] ?? [];
+        if ($control['deviceTest'] ?? false) {
+            return 'GoodWe-Gerätetest · Rückgabe wartet auf Rückmeldung';
+        }
         if ($control !== [] && $control['guard'] !== $guard) {
             $this->restorePVSetpoints($now, $journal, [$target => $plant['name']], $context, $target);
             $command = [];
@@ -3778,13 +3857,16 @@ class PVOptimierung extends IPSModule
         $this->WriteAttributeString('PVControlOwnership', json_encode((object) $owned, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
     }
 
-    private function restorePVSetpoints(int $now, ?ControlJournal $journal, array $names, array $context, ?int $onlyTarget = null): string
+    private function restorePVSetpoints(
+        int $now, ?ControlJournal $journal, array $names, array $context, ?int $onlyTarget = null, bool $deviceTestsOnly = false
+    ): string
     {
         $stored = $this->ReadAttributeString('PVControlOwnership');
         $owned = json_decode($stored, true) ?? [];
         $restored = false;
         foreach ($owned as $target => &$control) {
-            if ($onlyTarget !== null && $target !== $onlyTarget) {
+            $deviceTest = $control['deviceTest'] ?? false;
+            if (($onlyTarget !== null && $target !== $onlyTarget) || ($deviceTestsOnly && !$deviceTest)) {
                 continue;
             }
             $guard = $control['guard'];
@@ -3810,7 +3892,7 @@ class PVOptimierung extends IPSModule
                 unset($owned[$target]);
                 continue;
             }
-            if ($this->samePVSetpoint($current, $control['original'])) {
+            if (!$deviceTest && $this->samePVSetpoint($current, $control['original'])) {
                 if ($this->samePVSetpoint($control['original'], $control['requested'])
                     || isset($control['restoreAttempt']) || $now - $control['attempt'] >= 60) {
                     unset($owned[$target]);
@@ -3831,7 +3913,7 @@ class PVOptimierung extends IPSModule
             $journal?->command('pv:' . $target, [
                 'kind' => 'pv', 'device' => $names[$target] ?? IPS_GetName($target), 'action' => 'PV-Stellwert zurückgeben',
             ] + $context, [$target => $control['original']], $accepted || $applied, false);
-            if ($applied) {
+            if ($applied && ($accepted || !$deviceTest)) {
                 $restored = true;
                 unset($owned[$target]);
             }

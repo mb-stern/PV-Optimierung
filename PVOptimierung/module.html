@@ -47,6 +47,9 @@
     .control button:focus-visible { outline: 2px solid var(--solar); outline-offset: 2px; }
     .control button:not(:disabled) { cursor: pointer; }
     .control button[aria-pressed="true"] { border-color: var(--series-color, var(--price)); }
+    .switch-with-hint { position: relative; }
+    .switch-hint { position: absolute; inset-block-start: 100%; inset-inline-start: 0; z-index: 4; width: min(100%, 17rem); padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; visibility: hidden; pointer-events: none; }
+    .switch-with-hint:hover > .switch-hint, .switch-with-hint:has(button:focus-visible) > .switch-hint { visibility: visible; }
     .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr)); gap: 8px; margin: 9px 0; }
     .metric, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .metric { padding: 9px 12px; }
@@ -149,17 +152,26 @@
 <main aria-label="PV-Optimierung">
     <header>
         <div class="control">
-            <button id="controlSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="controlLabel" disabled>
-                <span id="controlLabel">Automatische PV-Abregelung</span> · <strong id="controlValue" aria-hidden="true">—</strong>
-            </button>
+            <div class="switch-with-hint">
+                <button id="controlSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="controlLabel" aria-describedby="controlHint" disabled>
+                    <span id="controlLabel">Automatische PV-Abregelung</span> · <strong id="controlValue" aria-hidden="true">—</strong>
+                </button>
+                <div id="controlHint" class="switch-hint" role="tooltip">Begrenzt die eingebundenen PV-Anlagen bei negativer Vergütung und verbleibender Netzeinspeisung. Bei Aus stellt das Modul die vorherigen Gerätewerte wieder her.</div>
+            </div>
             <span id="controlFeedback" class="detail" role="status"></span>
-            <button id="batteryArbitrageSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryArbitrageLabel" disabled>
-                <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
-            </button>
+            <div class="switch-with-hint">
+                <button id="batteryArbitrageSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryArbitrageLabel" aria-describedby="batteryArbitrageHint" disabled>
+                    <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
+                </button>
+                <div id="batteryArbitrageHint" class="switch-hint" role="tooltip">Plant Laden und Entladen des Hausakkus nach Bezugspreis und Einspeisevergütung. Bei Aus übernimmt der Normalbetrieb des Speichers.</div>
+            </div>
             <span id="batteryArbitrageFeedback" class="detail" role="status"></span>
-            <button id="wallboxSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="wallboxLabel" aria-describedby="wallboxStatus" disabled>
-                <span id="wallboxLabel">Automatische Wallboxregelung</span> · <strong id="wallboxValue" aria-hidden="true">—</strong>
-            </button>
+            <div class="switch-with-hint">
+                <button id="wallboxSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="wallboxLabel" aria-describedby="wallboxHint wallboxStatus" disabled>
+                    <span id="wallboxLabel">Automatische Wallboxregelung</span> · <strong id="wallboxValue" aria-hidden="true">—</strong>
+                </button>
+                <div id="wallboxHint" class="switch-hint" role="tooltip">Bevorzugt das Laden im Minuspreisfenster. Bei passender Prognose kann die Wallbox vorher pausieren. Bei Aus übernimmt der Energie Manager.</div>
+            </div>
             <span id="wallboxFeedback" class="detail" role="status"></span>
         </div>
         <p id="status" aria-live="polite"></p>
@@ -231,6 +243,7 @@
                 <div><div class="detail">Ladeleistung</div><output id="vehiclePower" class="soc-value">—</output></div>
                 <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded" class="soc-value">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
             </div>
+            <p id="vehicleFullCharge" class="detail" title="Hochgerechnet aus der gemessenen Ladeenergie für 0–100 %, inklusive Ladeverlusten." hidden>Geschätzte Akkukapazität · <strong id="vehicleFullChargeEnergy"></strong></p>
             <p id="vehicleLearning" class="detail" hidden></p>
             <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
             <div class="charging-plan">
@@ -469,7 +482,8 @@
             name.textContent = plant.name;
             power.textContent = display(plant.power, 'kW', 2);
             status.className = 'detail';
-            status.textContent = plant.mode !== 'monitor' && state.automaticControl === false && !state.manual?.pv ? 'Automatik aus'
+            status.textContent = plant.mode !== 'monitor' && state.automaticControl === false && !state.manual?.pv
+                ? (plant.releasePending ? 'Rückgabe an Wechselrichter läuft' : 'Regelung am Wechselrichter')
                 : plant.status === 'Automatik aus' && state.automaticControl === true ? 'Nächste Prüfung ausstehend' : plant.status;
             row.append(name, power, status);
             return row;
@@ -574,6 +588,10 @@
         get('vehicleEnergyNeeded').textContent = display(wallbox.energyToFull, 'kWh', 1);
         get('vehicleEstimateConfidence').hidden = wallbox.estimateSessions >= 3;
         setSocMeter('vehicleSocMeter', wallbox.soc);
+        const estimates = wallbox.estimates ?? [];
+        const profile = estimates.find(estimate => estimate.active)?.fullChargeKWh;
+        get('vehicleFullCharge').hidden = !Number.isFinite(profile);
+        get('vehicleFullChargeEnergy').textContent = display(profile, 'kWh', 1);
 
         const windows = wallbox.windows ?? [];
         get('vehicleWindows').replaceChildren(...windows.slice(0, 3).map(window => {
@@ -597,7 +615,6 @@
                 + display(pause.available, 'kWh', 1) + ' PV-Überschuss erwartet · ' + display(pause.required, 'kWh', 1) + ' Ladebedarf.'
             : [plan, operating, state.wallboxPauseStatus].filter(Boolean).join(' ');
 
-        const estimates = wallbox.estimates ?? [];
         get('vehicleEstimates').hidden = estimates.length === 0;
         get('vehicleEstimateRows').replaceChildren(...estimates.map(estimate => {
             const row = document.createElement('li');
