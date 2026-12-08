@@ -50,15 +50,18 @@
     .switch-with-hint { position: relative; }
     .switch-hint { position: absolute; inset-block-start: 100%; inset-inline-start: 0; z-index: 4; width: min(100%, 17rem); padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 12px; visibility: hidden; pointer-events: none; }
     .switch-with-hint:hover > .switch-hint, .switch-with-hint:has(button:focus-visible) > .switch-hint { visibility: visible; }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr)); gap: 8px; margin: 9px 0; }
-    .metric, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
-    .metric { padding: 9px 12px; }
-    .metric output { display: block; font-size: clamp(20px, 2.8vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
-    .forecast-metrics { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-block: 3px; }
-    .forecast-metrics > div { flex: 1 0 auto; }
-    .forecast-metrics output { font-size: clamp(17px, 2.2vw, 24px); }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .detail { font-size: 12px; }
     .dashboard, .side-panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
+    .dashboard { margin-top: 9px; }
+    #dailyPanel { container-type: inline-size; }
+    .solar-measurements { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+    .solar-measurements output, .price-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .forecast-annotation { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px 12px; }
+    .price-current { margin: 8px 0; }
+    @container (max-width: 470px) {
+        .solar-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 8px 0 2px; }
     .solar-legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--forecast); }
     .solar-legend span:first-child::before { background: var(--plant-green); }
@@ -127,18 +130,12 @@
         header .control button { width: 100%; text-align: left; }
         header .control span[role="status"]:empty { display: none; }
         .control button { min-height: 44px; }
-        .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .metric { padding: 8px 9px; }
-        .metric output { font-size: clamp(17px, 4.7vw, 22px); }
         .panel { padding: 9px; }
         canvas { height: clamp(140px, 42vw, 190px); }
         #wallboxPanel { grid-row: 1; }
         .journal-line { grid-template-columns: minmax(0, 1fr) auto; }
         .journal-line strong { grid-column: 1 / -1; grid-row: 2; }
         .journal-context { margin-inline-start: 6px; }
-    }
-    @media (max-width: 360px) {
-        .metrics { grid-template-columns: minmax(0, 1fr); }
     }
     @media (min-width: 760px) {
         .dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -177,23 +174,16 @@
         <p id="status" aria-live="polite"></p>
         <p id="wallboxStatus" class="detail" aria-live="polite" hidden></p>
     </header>
-    <div class="metrics">
-        <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
-        <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
-        <div class="metric"><div>Solarertrag heute</div><output id="todayYield">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
-        <div class="metric">
-            <div>Solarprognose</div>
-            <div class="forecast-metrics">
-                <div><div class="detail">Heute</div><output id="todayForecast">—</output></div>
-                <div><div class="detail">Morgen</div><output id="tomorrow">—</output></div>
-            </div>
-            <div class="detail" id="source">—</div>
-            <div id="forecastCorrection" class="detail" hidden></div>
-        </div>
-    </div>
     <div class="dashboard">
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
-            <div class="heading"><h2 id="dailyTitle">Solarertrag</h2><span class="detail">kWh je Intervall</span></div>
+            <div class="heading"><h2 id="dailyTitle">Solarproduktion</h2><span class="detail">kWh je Intervall</span></div>
+            <div class="solar-measurements">
+                <div><div id="powerLabel" class="detail">PV-Leistung aktuell</div><output id="power" aria-labelledby="powerLabel">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
+                <div><div id="todayYieldLabel" class="detail">Solarertrag heute</div><output id="todayYield" aria-labelledby="todayYieldLabel">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
+                <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output></div>
+                <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output></div>
+                <div class="forecast-annotation detail"><span id="source">—</span><span id="forecastCorrection" hidden></span></div>
+            </div>
             <div class="control" role="group" aria-label="Ansicht des Solarertrags">
                 <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
                 <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
@@ -212,6 +202,11 @@
         </section>
         <section class="panel" aria-labelledby="priceTitle">
             <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
+            <div class="price-current">
+                <div id="compensationLabel" class="detail">Aktuelle Einspeisevergütung</div>
+                <output id="compensation" aria-labelledby="compensationLabel">—</output>
+                <div class="detail" id="market">—</div>
+            </div>
             <div class="chart-notes price-context detail">
                 <p id="peakHint" hidden></p>
                 <p id="priceThreshold" hidden></p>
@@ -953,7 +948,7 @@
         const measuredSolar = state.measuredSolar;
         const hasTomorrow = (forecast?.rows?.length || 0) >= 2;
         if (!hasTomorrow && forecastHourDay === 1) forecastHourDay = 0;
-        get('dailyPanel').hidden = !forecast && !measuredSolar && !state.plants?.length;
+        get('dailyPanel').hidden = !forecast && !measuredSolar && !state.plants?.length && !Number.isFinite(state.power);
         get('forecastDayView').setAttribute('aria-pressed', String(!showForecastHours));
         get('forecastHourView').setAttribute('aria-pressed', String(showForecastHours));
         get('forecastHourlyRanges').hidden = !showForecastHours
