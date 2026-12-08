@@ -26,7 +26,7 @@ Unter **PV-Optimierung** werden die vorhandenen Variablen für PV-Gesamtleistung
 
 ### Regelungsverlauf
 
-Der Button **Regelungsverlauf** neben den Automatikschaltern öffnet das Protokoll. Es lässt sich nach Datum und Bereich filtern und zeigt geplante Hochpreisfenster, Stellbefehle für PV-Anlagen, Speicher und Verbraucher sowie die Rückgabe an deren Normalbetrieb. Ein aufgeklappter Eintrag zeigt den Auslöser und die verfügbaren Werte zum Zeitpunkt des Eingriffs, etwa Vergütung, Netzleistung, Ladezustand und erwartetes Hochpreisfenster. In der Preisübersicht führen Markierungen während des sichtbaren Zeitraums zum passenden Eintrag.
+Der aufklappbare **Regelungsverlauf** unten in der Kachel zeigt je Seite zehn Einträge, jeweils den neuesten zuerst. Über **Ältere** und **Neuere** lassen sich die Seiten wechseln. Unter **Filter** kann die Liste nach Datum und Bereich eingeschränkt werden. Ein aufgeklappter Eintrag zeigt den Auslöser und die verfügbaren Werte zum Zeitpunkt des Eingriffs, etwa Vergütung, Netzleistung, Ladezustand und erwartetes Preisfenster. Markierungen in der Preisübersicht führen direkt zur Seite und zum passenden Eintrag.
 
 **In Symcon bestätigt** bedeutet, dass die zugeordneten Stellvariablen den gewünschten Wert zurückmelden. Die zusätzlich angezeigte gemessene Leistung ist ein separater Messwert. Mehrere Versuche desselben Stellbefehls während desselben Eingriffs bleiben in einem Eintrag. Der Verlauf beginnt nach dem Modulupdate und bewahrt abgeschlossene Vorgänge bis zu 30 Tage auf. Bei vielen Schaltungen werden ältere Einträge ab rund 500 Einträgen entfernt. Messreihen werden weiterhin im Symcon-Archiv geführt.
 
