@@ -135,6 +135,8 @@
     .journal-context dd { margin: 2px 0 0; overflow-wrap: anywhere; }
     .journal-context > div:first-child { flex: 0 0 100%; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #houseBatteryCanvas { height: clamp(124px, 16vh, 158px); }
+    #houseBatteryEmpty { margin: 5px 0 0; }
     #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
     #gridHistoryDirection { margin: 4px 0 0; }
     @media (max-width: 600px) {
@@ -330,6 +332,8 @@
         <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
             <div class="heading"><h2 id="batteryHistoryTitle">Hausakku</h2><span id="batteryLevel" class="detail"></span></div>
             <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Hausakku" hidden></progress>
+            <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Hausakkus in Prozent, letzte sechs Stunden"></canvas>
+            <p id="houseBatteryEmpty" class="detail" hidden>Für den Verlauf fehlen Archivmesswerte zum Ladezustand.</p>
             <div class="chart-notes detail">
                 <p id="batteryHistoryGoal" hidden></p>
                 <p id="batteryHistoryStatus" hidden></p>
@@ -1095,6 +1099,21 @@
             }
         }
 
+        const battery = state.batteryHistory;
+        if (battery) {
+            const from = now - 6 * 3600;
+            const points = (battery.samples ?? []).filter(point => point.time >= from && point.time <= now);
+            const history = view('houseBattery', points.length > 0);
+            get('houseSocMeter').hidden = points.length > 0 || !Number.isFinite(battery.level);
+            if (history) {
+                const chart = frame(history, [100], from, now, '%', hour);
+                if (Number.isFinite(battery.goal) && battery.goal >= 0 && battery.goal <= 100) {
+                    measured(history.ctx, [{time: from, value: battery.goal}, {time: now, value: battery.goal}],
+                        chart, 'forecast', now - from, [4, 4]);
+                }
+                measured(history.ctx, points, chart, 'solar', 600);
+            }
+        }
         drawForecast();
 
         const earliest = now - 2 * 3600;
