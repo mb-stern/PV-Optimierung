@@ -79,17 +79,20 @@ final class EnergyManager
                         'name' => $name !== '' ? $name : IPS_GetName($mode),
                         'mode' => $modeValue === null ? null : (int) $modeValue,
                         'power' => $power,
+                        'condition' => $row['Condition'] ?? '[]',
                     ];
                     if ($group === 'EVs') {
                         $openWB = ($row['Template'] ?? '') === 'openwb###series2' ? (int) ($row['InstanceID'] ?? 0) : 0;
                         $wallboxes[$mode] = $loads[$mode] + [
                             'enable' => self::ident($instance, 'CheapChargeActive' . $id),
                             'price' => self::ident($instance, 'CheapChargeValue' . $id),
-                            'condition' => $row['Condition'] ?? '[]',
+                            'overnight' => self::ident($instance, 'OvernightChargeActive' . $id),
+                            'lockedUntil' => ($row['ForceCondition'] ?? false) ? 0 : (int) self::number(self::ident($instance, 'LockedUntil' . $id)),
                             'socVariable' => (int) ($row['SoC'] ?? 0),
                             'powerVariable' => $meter,
                             'plugVariable' => self::ident($openWB, 'PlugState'),
                             'energyVariable' => self::ident($openWB, 'Imported'),
+                            'minimumPower' => 230.0 * (float) ($row['MinChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                             'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                         ];
                     }
@@ -133,6 +136,32 @@ final class EnergyManager
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    public static function wallboxConditionsWithoutPause(array $loads, int $mode, int $pause): ?array
+    {
+        $result = null;
+        foreach ($loads as $id => $load) {
+            $condition = $load['condition'] ?? '[]';
+            $groups = is_string($condition) ? json_decode($condition, true) : $condition;
+            foreach (is_array($groups) ? $groups : [] as $g => $group) {
+                foreach ($group['rules']['variable'] ?? [] as $r => $rule) {
+                    $source = ($rule['variableID'] ?? 0) === $pause;
+                    $target = ($rule['type'] ?? 0) === 1 && ($rule['value'] ?? 0) === $pause;
+                    if (!$source && !$target) {
+                        continue;
+                    }
+                    if ($id !== $mode || $result !== null || ($group['id'] ?? null) !== 0 || ($group['operation'] ?? null) !== 0
+                        || ($rule['type'] ?? null) !== 0 || ($rule['comparison'] ?? null) !== 0 || ($rule['value'] ?? null) !== false) {
+                        return null;
+                    }
+                    $result = $groups;
+                    unset($result[$g]['rules']['variable'][$r]);
+                    $result[$g]['rules']['variable'] = array_values($result[$g]['rules']['variable']);
+                }
+            }
+        }
+        return $result;
     }
 
     public static function prices(int $variable): array

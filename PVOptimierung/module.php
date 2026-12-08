@@ -120,13 +120,16 @@ class PVOptimierung extends IPSModule
         $this->RegisterVariableString('ControlStatus', 'Regelungsstatus', '', 100);
         $this->RegisterVariableString('IntegrationStatus', 'Energie-Manager-Regelung', '', 120);
         $this->RegisterVariableFloat('ProjectedStorageProfit', 'Prognostizierter Speicher-Mehrerlös', '', 180);
+        $this->RegisterVariableBoolean('WallboxChargePause', 'Wallbox-Ladepause', '', 190);
         $this->RegisterTimer('Update', 0, 'PVOPT_Update($_IPS["TARGET"]);');
+        $this->RegisterTimer('WallboxPauseGuard', 0, 'PVOPT_CheckWallboxPause($_IPS["TARGET"]);');
         $this->SetVisualizationType(1);
     }
 
     public function ApplyChanges(): void
     {
         parent::ApplyChanges();
+        $this->writeWallboxPause(null, time());
         $this->SetBuffer('ArchiveCharts', '');
         $this->SetBuffer('ArchiveLogging', '');
         $this->SetBuffer('VehicleLearning', '');
@@ -924,9 +927,13 @@ class PVOptimierung extends IPSModule
         }
         try {
             $this->WriteAttributeBoolean('WallboxControl', $enabled);
+            if (!$enabled) {
+                $this->writeWallboxPause(null, time());
+            }
             $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
             $tile['wallboxControl'] = $enabled;
             $tile['wallboxStatus'] = $enabled ? 'Wallboxregelung wird geprüft' : 'Wallbox wird an den Energie Manager zurückgegeben';
+            $tile['wallboxPause'] = null;
             $this->updateTile($tile);
             $this->SetTimerInterval('Update', 250);
         } finally {
@@ -1685,6 +1692,9 @@ class PVOptimierung extends IPSModule
             if ($updated !== $stored) {
                 $this->WriteAttributeString('State', $updated);
             }
+        } catch (Throwable $error) {
+            $this->writeWallboxPause(null, time());
+            throw $error;
         } finally {
             IPS_SemaphoreLeave($lock);
         }
@@ -1895,7 +1905,9 @@ class PVOptimierung extends IPSModule
             $key = $source['key'];
             $state['forecastSources'][$key] ??= ['key' => $key];
             $cache = &$state['forecastSources'][$key];
-            [$attempted, $message] = $this->updateForecastProvider($state, $cache, $today->getTimezone(), $source, $manual, $test, $test || !$fetched);
+            [$attempted, $message] = $this->updateForecastProvider(
+                $state, $cache, $today->getTimezone(), $source, $manual, $test, $test || !$fetched, count($sources) === 1
+            );
             $fetched = $fetched || $attempted;
             $messages[] = $source['label'] . ' · ' . $message;
             unset($cache);
@@ -1903,7 +1915,9 @@ class PVOptimierung extends IPSModule
         return $messages;
     }
 
-    private function updateForecastProvider(array &$state, array &$cache, DateTimeZone $zone, array $source, bool $manual, bool $test, bool $allowed): array
+    private function updateForecastProvider(
+        array &$state, array &$cache, DateTimeZone $zone, array $source, bool $manual, bool $test, bool $allowed, bool $soleSource = false
+    ): array
     {
         $issue = ForecastSources::credentialIssue($source);
         if ($issue !== '') {
@@ -1957,12 +1971,30 @@ class PVOptimierung extends IPSModule
             if ($source['provider'] === 'meteoblue') {
                 $package = $source['hourly'] ? 'pvpro-1h,pvpro-day' : 'pvpro-day';
                 $parameters = $source['parameters'] + ['apikey' => $source['token']];
+                $applied = null;
+                if ($soleSource && is_finite($parameters['power_efficiency']) && $parameters['power_efficiency'] > 0) {
+                    $calibration = $this->storedForecastCalibration();
+                    $key = $this->forecastCalibrationKey($this->configuredForecastMeters($this->energy()), $zone, $state);
+                    if (($calibration['key'] ?? '') === $key && isset($calibration['factor'])) {
+                        $base = $parameters['power_efficiency'];
+                        $parameters['power_efficiency'] = max(0.00001, min(1.0, round($base * $this->forecastCorrection($calibration, $key), 5)));
+                        $applied = [
+                            'base' => $base, 'efficiency' => $parameters['power_efficiency'],
+                            'ratio' => $parameters['power_efficiency'] / $base, 'automatic' => $calibration['automatic'] ?? false,
+                        ];
+                    }
+                }
                 if ($source['hourly']) {
                     $parameters += ['tz' => $zone->getName(), 'timeformat' => 'iso8601'];
                 }
                 $body = Providers::get('https://my.meteoblue.com/packages/' . $package . '?'
                     . http_build_query($parameters, '', '&', PHP_QUERY_RFC3986));
-                $cache['rows'] = Providers::meteoblue($body, $zone, $source['field'], $source['unit']);
+                $rows = Providers::meteoblue($body, $zone, $source['field'], $source['unit']);
+                if ((float) ($cache['meteoblueCalibration']['ratio'] ?? 1.0) !== ($applied['ratio'] ?? 1.0)) {
+                    unset($cache['hours'], $cache['hoursUpdated']);
+                }
+                $cache['meteoblueCalibration'] = $applied;
+                $cache['rows'] = $rows;
                 $cache['updated'] = $now;
                 if ($source['hourly']) {
                     $this->cacheMeteoblueHours($cache, Providers::meteoblueHourly($body, $zone), $zone, $now);
@@ -2068,17 +2100,27 @@ class PVOptimierung extends IPSModule
         $calibrationKey = $this->forecastCalibrationKey($meters, $today->getTimezone(), $state);
         if ($tomorrow !== null) {
             $date = $today->modify('+1 day')->format('Y-m-d');
-            $state['forecastJournal'][$date] = ['key' => $calibrationKey, 'value' => $tomorrow];
+            $state['forecastJournal'][$date] = [
+                'key' => $calibrationKey, 'value' => $tomorrow / ($forecast['meteoblueCalibration']['ratio'] ?? 1.0),
+            ];
         }
         $calibration = $this->storedForecastCalibration();
         if ($forecast['hasSources'] && $this->ReadPropertyBoolean('ForecastAutoCalibration')) {
             $calibration = $this->reviewForecastCalibration($calibration, $state, $meters, $calibrationKey, $today);
         }
         $correction = $this->forecastCorrection($calibration, $calibrationKey);
-        if ($correction !== 1.0) {
+        if (!$forecast['directCorrection'] && $correction !== 1.0) {
             $mixedForecast = $this->correctForecast($mixedForecast, $correction);
             $hourlyForecast = $this->correctForecast($hourlyForecast, $correction);
             $tomorrow = $mixedForecast[1]['value'];
+        }
+        $requestCalibration = $forecast['meteoblueCalibration'];
+        $appliedCalibration = $requestCalibration === null ? null : [
+            'percent' => round(($requestCalibration['ratio'] - 1) * 100, 1),
+            'automatic' => $requestCalibration['automatic'], 'efficiency' => $requestCalibration['efficiency'] * 100,
+        ];
+        if (!$forecast['directCorrection'] && $forecast['hasSources'] && ($calibration['key'] ?? '') === $calibrationKey && isset($calibration['factor'])) {
+            $appliedCalibration = ['percent' => round(($correction - 1) * 100, 1), 'automatic' => $calibration['automatic'] ?? false];
         }
         $power = $this->measure($plants);
         $manual = $this->manualControls($now);
@@ -2118,6 +2160,9 @@ class PVOptimierung extends IPSModule
         $storedJournal = $this->ReadAttributeString('ControlJournal');
         $journal = new ControlJournal(json_decode($storedJournal, true) ?? [], $now);
         $journalContext = ['currency' => $currency, 'price' => $compensation, 'import' => $energy['import'], 'export' => $energy['export']];
+        if (array_column($mixedForecast, 'value') !== [null, null, null]) {
+            $this->journalForecastCorrection($state, $journal, $appliedCalibration);
+        }
         $batteryIssue = $this->batteryArbitrageIssue($energy);
         $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
@@ -2157,7 +2202,16 @@ class PVOptimierung extends IPSModule
             ? EnergyPlan::storageProjection($energy, $batteryPrices, $energyOptions, $now, $hourlyForecast, $loadKW) : null;
         $projectedProfit = $storageProjection['profit'] ?? null;
         $this->notifyPeak($state, $peakHint, $now);
+        $wallboxView = $wallbox === null ? null : $this->wallboxView(
+            $wallbox, $archiveID, $series, $graphPrices, $hourlyForecast, $now
+        );
+        [$wallboxPause, $wallboxPauseStatus] = $this->updateWallboxPause(
+            $energy, $wallbox, $wallboxView, $hourlyForecast, $power, $compensation, $now, $journal, $journalContext
+        );
         $wallboxStatus = $this->updateWallboxCharging($energy, $compensation, $managerPrice, $journal, $journalContext);
+        if ($wallboxPause !== null) {
+            $wallboxStatus = 'Ladepause vor negativer Einspeisevergütung';
+        }
         if ($manualPV === null) {
             [$pvDecision, $goodWeFirst, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now);
         } else {
@@ -2207,9 +2261,6 @@ class PVOptimierung extends IPSModule
         $this->SetValue('IntegrationStatus', implode("\n", array_filter([$integration['batteryStatus'], $wallboxStatus, ...$integration['status']])));
         $this->SetValue('ProjectedStorageProfit', $projectedProfit ?? 0.0);
         $this->configureArchiveLogging($archiveID, [...array_keys($meters), ...$historyIds, $wallbox['energyVariable'] ?? 0], $now, $plugVariable);
-        $wallboxView = $wallbox === null ? null : $this->wallboxView(
-            $wallbox, $archiveID, $series, $graphPrices, $hourlyForecast, $now
-        );
         $this->publishPurchasePrices($purchaseEnabled, $purchasePrices);
         $this->updateTile([
             'now' => $now,
@@ -2220,12 +2271,15 @@ class PVOptimierung extends IPSModule
             'hknSurcharge' => $hkn,
             'power' => $power,
             'plants' => $plantReadings,
+            'todayForecast' => $mixedForecast[0]['value'],
             'tomorrow' => $tomorrow,
             'status' => $status,
             'automaticControl' => $this->automaticControlEnabled(),
             'wallboxControl' => $this->ReadAttributeBoolean('WallboxControl'),
             'wallboxStatus' => $wallboxStatus,
             'wallbox' => $wallboxView,
+            'wallboxPause' => $wallboxPause,
+            'wallboxPauseStatus' => $wallboxPauseStatus,
             'batteryArbitrage' => $this->batteryArbitrageEnabled(),
             'batteryArbitrageReady' => $batteryReady,
             'batteryArbitrageIssue' => $batteryIssue,
@@ -2266,8 +2320,7 @@ class PVOptimierung extends IPSModule
             ],
             'batteryHistory' => $batteryHistory,
             'forecastLabel' => $forecastLabel,
-            'forecastCorrection' => $forecast['hasSources'] && ($calibration['key'] ?? '') === $calibrationKey && isset($calibration['factor'])
-                ? ['percent' => round(($correction - 1) * 100, 1), 'automatic' => $calibration['automatic'] ?? false] : null,
+            'forecastCorrection' => $appliedCalibration,
             'forecastChart' => $forecast['hasSources'] ? ['rows' => $mixedForecast, 'hours' => $hourlyForecast] : null,
             'prices' => $graphPrices,
             'priceChartEnd' => $graphPrices === [] ? null : max(array_column($graphPrices, 'end')),
@@ -2293,6 +2346,23 @@ class PVOptimierung extends IPSModule
         }
     }
 
+    private function journalForecastCorrection(array &$state, ControlJournal $journal, ?array $correction): void
+    {
+        $previous = $state['appliedForecastCorrection'] ?? null;
+        if ($previous == $correction) {
+            return;
+        }
+        $state['appliedForecastCorrection'] = $correction;
+        $change = $correction === null ? 'Korrektur zurückgesetzt' : sprintf('Prognosekorrektur %+.1f %%', $correction['percent']);
+        $method = match (true) {
+            $correction === null => 'Aktuelle Prognose verwendet wieder die Grundeinstellung',
+            isset($correction['efficiency']) => sprintf('Meteoblue-Abruf mit %.1f %% Anlagenwirkungsgrad', $correction['efficiency']),
+            default => 'Korrektur der zusammengefassten Prognose',
+        };
+        $journal->command('forecast-correction', ['kind' => 'forecast', 'device' => 'Solarprognose',
+            'action' => $change, 'reason' => $method], [], true, false);
+    }
+
     private function updateControlJournal(array $state, array $energy, ControlJournal $journal, string $stored, bool $planning): void
     {
         $active = $planning ? ['battery-plan' => []] : [];
@@ -2301,6 +2371,9 @@ class PVOptimierung extends IPSModule
         }
         foreach ($state['managedLoads'] ?? [] as $id => $record) {
             $active['load:' . $id] = ['watts' => $energy['loads'][$id]['power'] ?? null];
+        }
+        if ($this->GetValue('WallboxChargePause') === true) {
+            $active['wallbox-pause'] = [];
         }
         $batteryCommand = $state['batteryCommand'] ?? [];
         $binding = $batteryCommand['binding'] ?? null;
@@ -2361,6 +2434,8 @@ class PVOptimierung extends IPSModule
             $days[] = $today->modify('+' . $offset . ' days');
         }
         $sources = $this->forecastSources($today->getTimezone());
+        $directCorrection = count($sources) === 1 && $sources[0]['provider'] === 'meteoblue';
+        $meteoblueCalibration = null;
         $hourSlots = [];
         if (array_filter($sources, static fn(array $source): bool => $source['hourly'] || $source['provider'] === 'solcast') !== []) {
             $end = $days[2]->getTimestamp();
@@ -2377,6 +2452,13 @@ class PVOptimierung extends IPSModule
             $intervals = !$daily ? $rows : [];
             if ($source['hourly'] && $now - ($cache['hoursUpdated'] ?? 0) <= 36 * 3600) {
                 $intervals = $cache['hours'] ?? [];
+            }
+            $applied = $cache['meteoblueCalibration'] ?? null;
+            if ($directCorrection && ($rows !== [] || $intervals !== [])) {
+                $meteoblueCalibration = $applied;
+            } elseif ($applied !== null) {
+                $rows = $this->correctForecast($rows, 1 / $applied['ratio']);
+                $intervals = $this->correctForecast($intervals, 1 / $applied['ratio']);
             }
             $areas[$source['area']][] = [
                 'days' => array_map(static fn(DateTimeImmutable $day): ?float => Providers::dayEnergy($rows, $day, $daily), $days),
@@ -2408,6 +2490,7 @@ class PVOptimierung extends IPSModule
         $selected = $sources[0] ?? null;
         return [
             'mixed' => $mixed, 'hourly' => $hourly, 'hasSources' => $sources !== [],
+            'directCorrection' => $directCorrection, 'meteoblueCalibration' => $meteoblueCalibration,
             'label' => match (true) {
                 $overlap => 'Anlagenzuordnung prüfen',
                 count($areas) > 1 => 'Summe der Teilanlagen',
@@ -3017,6 +3100,89 @@ class PVOptimierung extends IPSModule
             'windows' => VehicleChargingHistory::negativeWindows($prices, $forecast, $now),
             'pricesAvailable' => (bool) array_filter($prices, static fn(array $row): bool => $row['end'] > $now && $row['value'] !== null),
         ];
+    }
+
+    private function updateWallboxPause(
+        array $energy, ?array $wallbox, ?array $view, array $forecast, ?float $pv, ?float $price, int $now,
+        ControlJournal $journal, array $context
+    ): array {
+        $id = EnergyManager::ident($this->InstanceID, 'WallboxChargePause');
+        $conditions = $wallbox === null || $id <= 0 ? null
+            : EnergyManager::wallboxConditionsWithoutPause($energy['loads'], $wallbox['modeVariable'], $id);
+        $previous = json_decode($this->GetBuffer('WallboxPause'), true) ?? [];
+        $enabled = $this->ReadAttributeBoolean('WallboxControl');
+        $plan = null;
+        if ($enabled && $conditions !== null && $view['plugged'] === true && $price !== null && $price >= 0
+            && $wallbox['mode'] === EnergyManager::LOAD_AUTOMATIC && EnergyManager::wallboxConditionPassing($conditions)
+            && !$this->wallboxChargeOverride($wallbox['enable']) && !$this->wallboxChargeOverride($wallbox['overnight'])) {
+            $chargeWatts = $previous === [] ? ($wallbox['power'] ?? 0) : $previous['chargeWatts'];
+            $plan = EnergyPlan::wallboxPause($wallbox, $view, $forecast, $energy, $pv, min($wallbox['maximumPower'], $chargeWatts), $now);
+            if ($plan !== null) {
+                $plan['mode'] = $wallbox['modeVariable'];
+                $plan['device'] = $wallbox['name'];
+                if ($previous !== [] && ($previous['start'] !== $plan['start'] || $previous['mode'] !== $plan['mode'])) {
+                    $plan = null;
+                }
+            }
+        }
+        $changed = $this->writeWallboxPause($plan, $now);
+        $ended = json_decode($this->GetBuffer('WallboxPauseEnded'), true);
+        if (is_array($ended) && $id > 0) {
+            $journal->command('wallbox-pause', ['kind' => 'load', 'device' => $ended['device'],
+                'action' => 'Ladepause beendet', 'reason' => 'Ladefreigabe an den Energie Manager zurückgeben', 'window' => $ended,
+            ] + $context, [$id => false], true, false);
+            $this->SetBuffer('WallboxPauseEnded', '');
+        }
+        if ($changed && $plan !== null && $id > 0) {
+            $journal->command('wallbox-pause', [
+                'kind' => 'load', 'device' => $plan['device'], 'action' => 'Ladepause vor Minuspreisfenster',
+                'reason' => sprintf('Erwarteter PV-Überschuss %.1f kWh · Ladebedarf %.1f kWh', $plan['available'], $plan['required']),
+                'window' => $plan,
+            ] + $context, [$id => true], true, true);
+        }
+        $status = $enabled && $wallbox !== null && $conditions === null
+            ? 'Ladepause noch nicht verknüpft · im Energie Manager die Wallbox-Bedingung ergänzen.' : '';
+        return [$plan, $status];
+    }
+
+    private function wallboxChargeOverride(int $id): bool
+    {
+        return $id > 0 && IPS_VariableExists($id) && GetValue($id) === true;
+    }
+
+    public function CheckWallboxPause(): void
+    {
+        $this->writeWallboxPause(null, time(), true);
+    }
+
+    private function writeWallboxPause(?array $plan, int $now, bool $expireOnly = false): bool
+    {
+        $lock = 'PVOptimierung.WallboxPause.' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 1000)) {
+            throw new RuntimeException('Die Ladefreigabe wird gerade aktualisiert.');
+        }
+        try {
+            $current = $this->GetValue('WallboxChargePause') === true;
+            $previous = $current ? $this->GetBuffer('WallboxPause') : '';
+            if ($expireOnly && (json_decode($previous, true)['expires'] ?? 0) > $now) {
+                return false;
+            }
+            $paused = $plan !== null;
+            $this->SetBuffer('WallboxPause', $paused ? json_encode($plan + ['expires' => min($plan['start'], $now + 60)], JSON_THROW_ON_ERROR) : '');
+            $interval = $paused ? self::UPDATE_INTERVAL : 0;
+            if ($this->GetTimerInterval('WallboxPauseGuard') !== $interval) {
+                $this->SetTimerInterval('WallboxPauseGuard', $interval);
+            }
+            if ($paused !== $current) {
+                $this->SetValue('WallboxChargePause', $paused);
+                if (!$paused && $previous !== '') {
+                    $this->SetBuffer('WallboxPauseEnded', $previous);
+                }
+            }
+            return $paused !== $current;
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
     }
 
     private function updateWallboxCharging(

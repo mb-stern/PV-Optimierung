@@ -51,6 +51,9 @@
     .metric, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .metric { padding: 9px 12px; }
     .metric output { display: block; font-size: clamp(20px, 2.8vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
+    .forecast-metrics { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-block: 3px; }
+    .forecast-metrics > div { flex: 1 0 auto; }
+    .forecast-metrics output { font-size: clamp(17px, 2.2vw, 24px); }
     .detail { font-size: 12px; }
     .dashboard, .side-panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
     .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 8px 0 2px; }
@@ -155,7 +158,6 @@
                 <span id="wallboxLabel">Automatische Wallboxregelung</span> · <strong id="wallboxValue" aria-hidden="true">—</strong>
             </button>
             <span id="wallboxFeedback" class="detail" role="status"></span>
-            <button id="openJournal" type="button" aria-controls="journalPanel" aria-expanded="false">Regelungsverlauf</button>
         </div>
         <p id="status" aria-live="polite"></p>
         <p id="wallboxStatus" class="detail" aria-live="polite" hidden></p>
@@ -164,12 +166,19 @@
         <div class="metric"><div>PV-Leistung</div><output id="power">—</output><div class="detail" id="powerDetail">Aktueller Messwert</div></div>
         <div class="metric"><div>Einspeisevergütung</div><output id="compensation">—</output><div class="detail" id="market">—</div></div>
         <div class="metric"><div>Solarertrag heute</div><output id="todayYield">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
-        <div class="metric"><div>Prognose morgen</div><output id="tomorrow">—</output><div class="detail" id="source">—</div></div>
+        <div class="metric">
+            <div>Solarprognose</div>
+            <div class="forecast-metrics">
+                <div><div class="detail">Heute</div><output id="todayForecast">—</output></div>
+                <div><div class="detail">Morgen</div><output id="tomorrow">—</output></div>
+            </div>
+            <div class="detail" id="source">—</div>
+            <div id="forecastCorrection" class="detail" hidden></div>
+        </div>
     </div>
     <div class="dashboard">
         <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
             <div class="heading"><h2 id="dailyTitle">Solarertrag</h2><span class="detail">kWh je Intervall</span></div>
-            <p id="forecastCorrection" class="detail" hidden></p>
             <div class="control" role="group" aria-label="Ansicht des Solarertrags">
                 <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
                 <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
@@ -294,6 +303,7 @@
                 <select id="journalKind">
                     <option value="all">Alle</option>
                     <option value="pv">PV-Anlagen</option>
+                    <option value="forecast">Solarprognose</option>
                     <option value="battery">Speicher</option>
                     <option value="load">Verbraucher</option>
                 </select>
@@ -457,6 +467,7 @@
         get('todayYield').textContent = display(todayYield, 'kWh', 1);
         get('todayYieldDetail').textContent = Number.isFinite(todayYield)
             ? 'Aus Messwerten seit Mitternacht' : 'Archivdaten seit Mitternacht fehlen';
+        get('todayForecast').textContent = display(state.todayForecast, 'kWh', 1);
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';
@@ -467,7 +478,8 @@
         get('forecastCorrection').hidden = !Number.isFinite(correction?.percent);
         get('forecastCorrection').textContent = get('forecastCorrection').hidden ? ''
             : (correction.automatic ? 'Automatische' : 'Manuelle') + ' Prognosekorrektur '
-                + (correction.percent > 0 ? '+' : '') + display(correction.percent, '%', 1);
+                + (correction.percent > 0 ? '+' : '') + display(correction.percent, '%', 1)
+                + (Number.isFinite(correction.efficiency) ? ' · Meteoblue-Wirkungsgrad ' + display(correction.efficiency, '%', 1) : '');
         updateForecastControls();
         for (const id of ['marketError', 'forecastError']) {
             get(id).textContent = state[id] || '';
@@ -564,8 +576,12 @@
         const plan = windows.length > 0
             ? 'Zusätzliche Ladefreigabe bei negativer Vergütung und genügend PV-Überschuss.'
             : wallbox.pricesAvailable ? 'Kein negatives Einspeisefenster in der Preisvorschau.' : 'Einspeisevorschau fehlt.';
+        const pause = state.wallboxPause;
         const operating = state.wallboxStatus || (state.wallboxControl === false ? 'Wallboxregelung aus · Energie Manager übernimmt' : '');
-        get('vehiclePlan').textContent = [plan, operating].filter(Boolean).join(' ');
+        get('vehiclePlan').textContent = pause
+            ? 'Ladepause bis ' + date(pause.start) + ' ' + hour(pause.start) + ' · '
+                + display(pause.available, 'kWh', 1) + ' PV-Überschuss erwartet · ' + display(pause.required, 'kWh', 1) + ' Ladebedarf.'
+            : [plan, operating, state.wallboxPauseStatus].filter(Boolean).join(' ');
 
         const estimates = wallbox.estimates ?? [];
         get('vehicleEstimates').hidden = estimates.length === 0;
@@ -797,7 +813,11 @@
             context.append(item);
         };
         add('Grund', event.reason);
-        if (event.window) add('Hochpreisfenster', intervalLabel(event.window) + ' · Basisvergütung bis ' + journalPrice(event.window.value, event.currency));
+        if (event.window) {
+            const label = event.kind === 'load' ? 'Minuspreisfenster' : 'Hochpreisfenster';
+            const description = event.kind === 'load' ? ' · Tiefstwert ' : ' · Basisvergütung bis ';
+            add(label, intervalLabel(event.window) + description + journalPrice(event.window.value, event.currency));
+        }
         if (Number.isFinite(event.price)) add(event.basePrice ? 'Basisvergütung beim Stellbefehl' : 'Einspeisevergütung beim Stellbefehl', journalPrice(event.price, event.currency));
         if (Number.isFinite(event.purchase)) add('Bezugstarif', journalPrice(event.purchase, event.currency));
         if (event.solarBeforeWindow > 0) add('PV-Ladung vor dem Hochpreisfenster geschätzt', display(event.solarBeforeWindow, 'kWh', 1));
@@ -1092,15 +1112,6 @@
             renderHighPriceForm();
         }, 16000);
         requestAction('SetHighPriceDifference', value);
-    });
-    get('openJournal').addEventListener('click', () => {
-        const panel = get('journalPanel');
-        panel.open = true;
-        panel.scrollIntoView?.({block: 'start'});
-        get('journalSummary').focus?.({preventScroll: true});
-    });
-    get('journalPanel').addEventListener('toggle', event => {
-        get('openJournal').setAttribute('aria-expanded', String(event.currentTarget.open));
     });
     get('journalDate').addEventListener('change', event => {
         journalDay = event.target.value || undefined;
