@@ -57,6 +57,7 @@ class PVOptimierung extends IPSModule
         'BatteryChargeLimitVariable' => 0, 'BatteryDischargeLimitVariable' => 0,
     ];
     private const BATTERY_SOC_DEFAULTS = ['BatteryReserve' => 20.0, 'BatteryTarget' => 90.0];
+    private const DEFAULT_BATTERY_EFFICIENCY = 90.0;
 
     public function Create(): void
     {
@@ -74,12 +75,12 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyString('PowerUnit', 'w');
         $this->RegisterPropertyBoolean('AutomaticControl', false);
         $this->RegisterPropertyInteger('ControlVariable', 0);
-        $this->RegisterPropertyBoolean('PurchasePriceEnabled', false);
         $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
         $this->RegisterPropertyInteger('WallboxSelection', 0);
         $this->RegisterPropertyBoolean('BatteryArbitrage', false);
         $this->RegisterPropertyInteger('BatterySelection', 0);
         $this->RegisterPropertyString('Batteries', '[]');
+        $this->RegisterPropertyString('PurchaseTariffType', 'fixed');
         $this->RegisterPropertyString('PurchaseTariffInput', 'total');
         foreach (self::PURCHASE_PRICE_FIELDS as $field) {
             $default = $field === 'HighPriceDifference' ? 0.03 : 0.0;
@@ -90,8 +91,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyString('OffPeakStart', '22:00');
         $this->RegisterPropertyString('OffPeakEnd', '06:00');
         $this->RegisterPropertyBoolean('OffPeakWeekends', false);
-        $this->RegisterPropertyFloat('BatteryEfficiency', 90);
-        $this->RegisterPropertyFloat('MinimumSalePrice', 0);
         $this->RegisterPropertyBoolean('PeakPushEnabled', false);
         $this->RegisterPropertyBoolean('ForecastPushEnabled', true);
         $this->RegisterPropertyString('PeakPushVisualizations', '[]');
@@ -176,6 +175,10 @@ class PVOptimierung extends IPSModule
         unset($config['ImportLimitEnabled'], $config['MaximumGridImport'], $config['ImportHeadroom'], $config['ManagedLoads']);
         unset($config['VehicleDetectionVariable'], $config['Vehicles']);
         unset($config['BatteryActionVariable'], $config['BatteryMaximumPriceVariable']);
+        if (array_key_exists('PurchasePriceEnabled', $config)) {
+            $config['PurchaseTariffType'] ??= $config['PurchasePriceEnabled'] ? 'dynamic' : 'fixed';
+            unset($config['PurchasePriceEnabled']);
+        }
         if (isset($config['MinimumBatteryMargin'])) {
             $swiss = ($config['Currency'] ?? '') === 'CHF';
             $field = $swiss ? 'HighPriceDifferenceRappen' : 'HighPriceDifference';
@@ -227,6 +230,7 @@ class PVOptimierung extends IPSModule
             $config['Batteries'] = json_encode([['BatterySource' => $source] + $settings], JSON_THROW_ON_ERROR);
         }
         $config = array_diff_key($config, self::LEGACY_BATTERY_SETTINGS);
+        unset($config['MinimumSalePrice']);
         $this->migrateBatteryOperatingLimits($config, $source);
         ForecastSources::migrate($config, $state, new DateTimeZone(date_default_timezone_get()));
         if (isset($config['SolarForecasts'])) {
@@ -251,7 +255,10 @@ class PVOptimierung extends IPSModule
 
     private function migrateBatteryOperatingLimits(array &$config, int $source): void
     {
-        $oldFields = self::BATTERY_SOC_DEFAULTS + ['BatteryChargeMaximum' => 2000, 'BatteryDischargeMaximum' => 2000, 'BatteryPreserveForPeak' => false];
+        $oldFields = self::BATTERY_SOC_DEFAULTS + [
+            'BatteryChargeMaximum' => 2000, 'BatteryDischargeMaximum' => 2000,
+            'BatteryPreserveForPeak' => false, 'BatteryEfficiency' => self::DEFAULT_BATTERY_EFFICIENCY,
+        ];
         if (array_intersect_key($config, $oldFields) === []) {
             return;
         }
@@ -259,11 +266,12 @@ class PVOptimierung extends IPSModule
         $config = array_diff_key($config, $oldFields);
         $rows = $this->batterySettings($config['Batteries'] ?? '[]');
         $soc = array_intersect_key($limits, self::BATTERY_SOC_DEFAULTS);
-        if ($rows === [] && ($soc != self::BATTERY_SOC_DEFAULTS || $limits['BatteryPreserveForPeak'])) {
+        $efficiency = (float) $limits['BatteryEfficiency'];
+        if ($rows === [] && ($soc != self::BATTERY_SOC_DEFAULTS || $limits['BatteryPreserveForPeak'] || $efficiency !== self::DEFAULT_BATTERY_EFFICIENCY)) {
             $rows[] = ['BatterySource' => $source, 'BatteryControlMode' => 'monitor'];
         }
         foreach ($rows as &$row) {
-            $row += $soc + ['BatteryPreserveForPeak' => (bool) $limits['BatteryPreserveForPeak']];
+            $row += $soc + ['BatteryPreserveForPeak' => (bool) $limits['BatteryPreserveForPeak'], 'BatteryEfficiency' => $efficiency];
             if (in_array($row['BatteryControlMode'] ?? '', ['signed', 'mode'], true)) {
                 $row += [
                     'BatteryChargeRatedPower' => $limits['BatteryChargeMaximum'],
@@ -303,7 +311,12 @@ class PVOptimierung extends IPSModule
                 $element['visible'] = $schedule !== [];
                 $element['caption'] = implode(' · ', $schedule);
             } elseif (($element['name'] ?? '') === 'PurchaseTariffSettings') {
-                $visibility = $this->tariffVisibility($this->ReadPropertyString('PurchaseTariffInput'), $this->ReadPropertyBoolean('DualTariff'), $currency);
+                $visibility = $this->tariffVisibility(
+                    $this->ReadPropertyString('PurchaseTariffInput'),
+                    $this->ReadPropertyBoolean('DualTariff'),
+                    $currency,
+                    $this->dynamicPurchaseTariff()
+                );
                 $element['items'] = $this->tariffFormItems($element['items'], $visibility, $currency);
             } elseif (($element['name'] ?? '') === 'Batteries') {
                 $element['columns'][0]['edit']['options'] = $this->batteryChoices($energy);
@@ -471,10 +484,13 @@ class PVOptimierung extends IPSModule
         }
 
         if ($batteryPricing || $peakPush) {
-            array_push($issues, ...PurchaseTariff::issues($this->purchaseTariff()));
-            $efficiency = $this->ReadPropertyFloat('BatteryEfficiency');
-            if (!is_finite($efficiency) || $efficiency <= 0 || $efficiency > 100) {
-                $issues[] = 'Für die Preisplanung einen Speicherwirkungsgrad zwischen 1 und 100 % eintragen.';
+            if (!$this->dynamicPurchaseTariff()) {
+                array_push($issues, ...PurchaseTariff::issues($this->purchaseTariff()));
+            } elseif (!is_finite($this->purchasePriceProperty('PurchasePriceAdder'))) {
+                $issues[] = 'Unter Bezugstarif einen gültigen Aufschlag auf den Spotpreis eingeben.';
+            }
+            if ($energy['battery'] !== null && $energy['battery']['efficiency'] <= 0) {
+                $issues[] = 'Im ausgewählten Speichereintrag einen Wirkungsgrad zwischen 1 und 100 % eintragen.';
             }
         }
         if ($batteryPricing) {
@@ -696,7 +712,10 @@ class PVOptimierung extends IPSModule
     {
         $soleBattery = count($energy['batteries']) === 1 ? array_key_first($energy['batteries']) : 0;
         foreach ($rows as &$row) {
-            $row += self::BATTERY_SOC_DEFAULTS + ['BatteryPreserveForPeak' => false, 'BatteryChargeRatedPower' => 0, 'BatteryDischargeRatedPower' => 0];
+            $row += self::BATTERY_SOC_DEFAULTS + [
+                'BatteryEfficiency' => self::DEFAULT_BATTERY_EFFICIENCY, 'BatteryPreserveForPeak' => false,
+                'BatteryChargeRatedPower' => 0, 'BatteryDischargeRatedPower' => 0,
+            ];
             $source = (int) ($row['BatterySource'] ?? 0) ?: $soleBattery;
             $battery = $energy['batteries'][$source] ?? null;
             $binding = GoodWeBattery::binding($battery['instance'] ?? 0);
@@ -743,11 +762,12 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    public function UpdateTariffFields(string $mode, bool $dual, string $currency = ''): void
+    public function UpdateTariffFields(string $mode, bool $dual, string $currency = '', string $type = ''): void
     {
         $currency = $currency !== '' ? $currency : $this->ReadPropertyString('Currency');
         $this->UpdateFormField('PriceHknRappen', 'visible', $currency === 'CHF');
-        foreach ($this->tariffVisibility($mode, $dual, $currency) as $field => $visible) {
+        $dynamic = $type === '' ? $this->dynamicPurchaseTariff() : $type === 'dynamic';
+        foreach ($this->tariffVisibility($mode, $dual, $currency, $dynamic) as $field => $visible) {
             $this->UpdateFormField($field, 'visible', $visible);
         }
         foreach (self::PURCHASE_PRICE_FIELDS as $field) {
@@ -755,13 +775,17 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function tariffVisibility(string $mode, bool $dual, string $currency): array
+    private function tariffVisibility(string $mode, bool $dual, string $currency, bool $dynamic): array
     {
+        $fixed = !$dynamic;
         $split = $mode === 'split';
+        $offPeak = $fixed && $dual;
         $visible = [
-            'PurchaseTotalPrice' => !$split, 'FixedPurchasePrice' => $split, 'FixedGridPrice' => $split,
-            'OffPeakTotalPrice' => $dual && !$split, 'OffPeakPurchasePrice' => $dual && $split, 'OffPeakGridPrice' => $dual && $split,
-            'OffPeakStart' => $dual, 'OffPeakEnd' => $dual, 'OffPeakWeekends' => $dual, 'PurchasePriceAdder' => true,
+            'PurchaseTariffInput' => $fixed, 'DualTariff' => $fixed,
+            'PurchaseTotalPrice' => $fixed && !$split, 'FixedPurchasePrice' => $fixed && $split, 'FixedGridPrice' => $fixed && $split,
+            'OffPeakTotalPrice' => $offPeak && !$split, 'OffPeakPurchasePrice' => $offPeak && $split, 'OffPeakGridPrice' => $offPeak && $split,
+            'OffPeakStart' => $offPeak, 'OffPeakEnd' => $offPeak, 'OffPeakWeekends' => $offPeak,
+            'PurchasePriceAdder' => $dynamic, 'DynamicTariffNote' => $dynamic,
             'HighPriceDifference' => true,
         ];
         foreach (self::PURCHASE_PRICE_FIELDS as $field) {
@@ -783,8 +807,6 @@ class PVOptimierung extends IPSModule
                 $rappen = $name . 'Rappen';
                 $result[] = array_replace($item, ['name' => $rappen, 'suffix' => ' Rp./kWh', 'visible' => $visibility[$rappen]]);
                 $item['suffix'] = ' ' . $currency . '/kWh';
-            } elseif (isset($item['items'])) {
-                $item['items'] = $this->tariffFormItems($item['items'], $visibility, $currency);
             }
             $result[] = $item;
         }
@@ -1827,6 +1849,8 @@ class PVOptimierung extends IPSModule
             $battery['dischargeMax'] = $this->batteryLimit($instance, $settings, $goodWe, false);
             $battery['reserve'] = max(0, min(100, (float) ($settings['BatteryReserve'] ?? self::BATTERY_SOC_DEFAULTS['BatteryReserve'])));
             $battery['target'] = max(0, min(100, (float) ($settings['BatteryTarget'] ?? self::BATTERY_SOC_DEFAULTS['BatteryTarget'])));
+            $efficiency = (float) ($settings['BatteryEfficiency'] ?? self::DEFAULT_BATTERY_EFFICIENCY);
+            $battery['efficiency'] = is_finite($efficiency) && $efficiency >= 1 && $efficiency <= 100 ? $efficiency / 100 : 0.0;
             $battery['preserveForPeak'] = $goodWe && (bool) ($settings['BatteryPreserveForPeak'] ?? false);
         }
         $energy['battery'] = $battery;
@@ -2101,7 +2125,7 @@ class PVOptimierung extends IPSModule
         $hkn = $energyOptions['hkn'];
         $priceFactor = $this->ReadPropertyFloat('PriceFactor') / 100;
         $priceFee = $this->ReadPropertyFloat('PriceFee');
-        $purchaseEnabled = $this->ReadPropertyBoolean('PurchasePriceEnabled');
+        $purchaseEnabled = $this->dynamicPurchaseTariff();
         $purchaseAdder = $this->purchasePriceProperty('PurchasePriceAdder');
         foreach ($market['rows'] ?? [] as $row) {
             $base = $rate !== null ? $row['value'] / 1000 * $rate * $priceFactor - $priceFee : null;
@@ -2814,6 +2838,11 @@ class PVOptimierung extends IPSModule
         return $rows;
     }
 
+    private function dynamicPurchaseTariff(): bool
+    {
+        return $this->ReadPropertyString('PurchaseTariffType') === 'dynamic';
+    }
+
     private function purchaseTariff(): array
     {
         $split = $this->ReadPropertyString('PurchaseTariffInput') === 'split';
@@ -2839,23 +2868,25 @@ class PVOptimierung extends IPSModule
 
     private function energyOptions(int $now, DateTimeZone $zone, ?array $battery): array
     {
-        $tariff = $this->purchaseTariff();
-        $purchase = PurchaseTariff::at($now, $zone, $tariff);
+        $tariff = $this->dynamicPurchaseTariff() ? null : $this->purchaseTariff();
+        $purchase = $tariff === null ? null : PurchaseTariff::at($now, $zone, $tariff);
         $nextCheaper = $purchase === null ? null : PurchaseTariff::nextCheaper($now, $zone, $tariff, $purchase['total']);
         if ($purchase !== null) {
             $purchase['split'] = $tariff['split'];
         }
-        $fixed = $tariff['highEnergy'] + $tariff['highGrid'];
-        $low = $tariff['lowEnergy'] + $tariff['lowGrid'];
-        $saleCost = $tariff['dual'] ? max($fixed, $low) : $fixed;
+        $saleCost = null;
+        if ($tariff !== null) {
+            $fixed = $tariff['highEnergy'] + $tariff['highGrid'];
+            $low = $tariff['lowEnergy'] + $tariff['lowGrid'];
+            $saleCost = $tariff['dual'] ? max($fixed, $low) : $fixed;
+        }
         return [
             'enabled' => $this->batteryArbitrageEnabled(),
             'purchase' => isset($purchase['total']) ? $purchase : null,
             'cost' => $purchase['total'] ?? null,
             'saleCost' => $saleCost > 0 ? $saleCost : null,
             'nextCheaper' => $nextCheaper,
-            'efficiency' => min(1.0, $this->ReadPropertyFloat('BatteryEfficiency') / 100),
-            'minimumSale' => $this->ReadPropertyFloat('MinimumSalePrice'),
+            'efficiency' => $battery['efficiency'] ?? self::DEFAULT_BATTERY_EFFICIENCY / 100,
             'highPriceDifference' => $this->highPriceDifference(),
             'hkn' => $this->ReadPropertyString('Currency') === 'CHF' ? max(0.0, $this->ReadPropertyFloat('PriceHknRappen')) / 100 : 0.0,
             'reserve' => $battery['reserve'] ?? self::BATTERY_SOC_DEFAULTS['BatteryReserve'],

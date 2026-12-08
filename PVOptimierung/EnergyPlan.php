@@ -101,7 +101,7 @@ final class EnergyPlan
     {
         $breakEven = self::gridBreakEven($buyPrice, $options['efficiency']);
         return $breakEven === null ? null
-            : max($options['minimumSale'], $breakEven + $options['highPriceDifference']);
+            : max(0.0, $breakEven + $options['highPriceDifference']);
     }
 
     public static function saleWindow(array $prices, array $options, int $now): ?array
@@ -265,7 +265,7 @@ final class EnergyPlan
             ?: ($a['value'] <=> $b['value']) ?: ($a['start'] <=> $b['start']));
         foreach ($inputs as &$input) {
             $input['minimumSale'] = $input['solar']
-                ? max($options['minimumSale'], $input['value'] / $efficiency,
+                ? max($input['value'] / $efficiency,
                     self::highPriceThreshold(max($cost, $input['value']), $options['highPriceDifference']) - $options['hkn'])
                 : self::minimumSalePrice($input['value'], $options);
         }
