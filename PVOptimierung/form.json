@@ -366,7 +366,7 @@
                 {"type": "ValidationTextBox", "name": "OffPeakStart", "caption": "Niedertarif ab (HH:MM)"},
                 {"type": "ValidationTextBox", "name": "OffPeakEnd", "caption": "Niedertarif bis (HH:MM)"},
                 {"type": "CheckBox", "name": "OffPeakWeekends", "caption": "Niedertarif am Samstag und Sonntag ganztägig"},
-                {"type": "NumberSpinner", "name": "HighPriceDifference", "caption": "Hochpreis-Differenz zum Bezugspreis", "minimum": 0, "digits": 5},
+                {"type": "NumberSpinner", "name": "HighPriceDifference", "caption": "Mindestmarge beim Netzladen über der Kostendeckung", "minimum": 0, "digits": 5},
                 {
                     "type": "ExpansionPanel",
                     "caption": "Optional · Dynamischer Bezugstarif",

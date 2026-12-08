@@ -57,13 +57,7 @@ final class EnergyPlan
 
         $window = $options['batteryWindow'] ?? self::saleWindow($prices, $options, $now);
         if ($window === null) {
-            $highPrice = self::highPriceThreshold($options['cost'], $options['highPriceDifference']) - $options['hkn'];
-            $highPriceSeen = $sellPrice >= $highPrice;
-            foreach ($prices as $slot) {
-                $highPriceSeen = $highPriceSeen || ($slot['value'] !== null && $slot['start'] > $now && $slot['value'] >= $highPrice);
-            }
-            return [0, $highPriceSeen ? 'Bereit · Hochpreis erkannt, Vorladen braucht eine höhere Basisvergütung'
-                : 'Bereit · Kein geeignetes Hochpreisfenster in den verfügbaren Preisen'];
+            return [0, 'Bereit · Kein geeignetes Hochpreisfenster für Netzladung'];
         }
         if ($battery['soc'] >= $options['target']) {
             return [0, 'Ladeziel erreicht · Hochpreisfenster steht bevor', true];
@@ -97,13 +91,17 @@ final class EnergyPlan
         return $buyPrice !== null && is_finite($buyPrice) ? $buyPrice + $difference : null;
     }
 
+    public static function gridBreakEven(?float $buyPrice, float $efficiency): ?float
+    {
+        return $buyPrice !== null && is_finite($buyPrice) && is_finite($efficiency) && $efficiency > 0
+            ? $buyPrice / $efficiency : null;
+    }
+
     public static function minimumSalePrice(?float $buyPrice, array $options): ?float
     {
-        $highPrice = self::highPriceThreshold($buyPrice, $options['highPriceDifference']);
-        if ($highPrice === null || $options['efficiency'] <= 0) {
-            return null;
-        }
-        return max($options['minimumSale'], $buyPrice / $options['efficiency'], $highPrice - $options['hkn']);
+        $breakEven = self::gridBreakEven($buyPrice, $options['efficiency']);
+        return $breakEven === null ? null
+            : max($options['minimumSale'], $breakEven + $options['highPriceDifference']);
     }
 
     public static function saleWindow(array $prices, array $options, int $now): ?array
@@ -265,10 +263,14 @@ final class EnergyPlan
         }
         usort($inputs, static fn(array $a, array $b): int => ($b['solar'] <=> $a['solar'])
             ?: ($a['value'] <=> $b['value']) ?: ($a['start'] <=> $b['start']));
-        $minimum = max(
-            self::minimumSalePrice(min(array_column($inputs, 'value')), $options),
-            self::highPriceThreshold($cost, $options['highPriceDifference']) - $options['hkn']
-        );
+        foreach ($inputs as &$input) {
+            $input['minimumSale'] = $input['solar']
+                ? max($options['minimumSale'], $input['value'] / $efficiency,
+                    self::highPriceThreshold(max($cost, $input['value']), $options['highPriceDifference']) - $options['hkn'])
+                : self::minimumSalePrice($input['value'], $options);
+        }
+        unset($input);
+        $minimum = min(array_column($inputs, 'minimumSale'));
         $sales = array_values(array_filter($prices, static fn(array $slot): bool =>
             $slot['start'] > $now && $slot['end'] > $slot['start'] && $slot['value'] !== null && $slot['value'] >= $minimum));
         usort($sales, static fn(array $a, array $b): int => $b['value'] <=> $a['value'] ?: $a['start'] <=> $b['start']);
@@ -282,7 +284,7 @@ final class EnergyPlan
             }
             $later = array_filter($sales, static fn(array $laterSale): bool => $laterSale['start'] >= $cutoff);
             $bestPrice = $later[array_key_first($later)]['value'];
-            $purchase = self::projectionPurchases($inputs, $cutoff, $target - $base, $bestPrice, $options);
+            $purchase = self::projectionPurchases($inputs, $cutoff, $target - $base, $bestPrice, $efficiency);
             $candidate = self::projectionSales($later, $purchase, $dischargePower, $base, $reserve, $options);
             if ($candidate['profit'] > $best['profit']) {
                 $best = $candidate;
@@ -344,19 +346,19 @@ final class EnergyPlan
         return isset($rows[$index]) && $rows[$index]['start'] <= $time ? $rows[$index] : null;
     }
 
-    private static function projectionPurchases(array $inputs, int $before, float $room, float $bestPrice, array $options): array
+    private static function projectionPurchases(array $inputs, int $before, float $room, float $bestPrice, float $efficiency): array
     {
         $purchases = [];
         foreach ($inputs as $slot) {
             $seconds = min($slot['end'], $before) - $slot['start'];
-            if ($seconds <= 0 || self::minimumSalePrice($slot['value'], $options) > $bestPrice) {
+            if ($seconds <= 0 || $slot['minimumSale'] > $bestPrice) {
                 continue;
             }
-            $energy = min($room, $slot['watts'] * $seconds / 3_600_000 * $options['efficiency']);
+            $energy = min($room, $slot['watts'] * $seconds / 3_600_000 * $efficiency);
             if ($energy <= 0) {
                 break;
             }
-            $purchases[] = ['energy' => $energy, 'price' => $slot['value'], 'solar' => $slot['solar']];
+            $purchases[] = ['energy' => $energy, 'price' => $slot['value'], 'solar' => $slot['solar'], 'minimumSale' => $slot['minimumSale']];
             $room -= $energy;
         }
         usort($purchases, static fn(array $a, array $b): int => $a['price'] <=> $b['price']);
@@ -393,11 +395,11 @@ final class EnergyPlan
             $fromExisting = min($existing, $slotEnergy);
             $existing -= $fromExisting;
             $remaining = $slotEnergy - $fromExisting;
-            while ($remaining > 0 && isset($purchases[$purchaseIndex])) {
-                $purchase = &$purchases[$purchaseIndex];
-                if ($sale['value'] < self::minimumSalePrice($purchase['price'], $options)) {
+            for ($i = $purchaseIndex; $remaining > 0 && isset($purchases[$i]); $i++) {
+                $purchase = &$purchases[$i];
+                if ($purchase['energy'] <= 0 || $sale['value'] < $purchase['minimumSale']) {
                     unset($purchase);
-                    break 2;
+                    continue;
                 }
                 $energy = min($remaining, $purchase['energy']);
                 $profit[$purchase['solar'] ? 'solarProfit' : 'gridProfit'] += $energy * ($sale['value'] - $purchase['price'] / $efficiency);
@@ -405,7 +407,7 @@ final class EnergyPlan
                 $charged[$purchase['solar'] ? 'solarCharge' : 'gridCharge'] += $energy / $efficiency;
                 $remaining -= $energy;
                 $purchase['energy'] -= $energy;
-                if ($purchase['energy'] <= 0) {
+                if ($purchase['energy'] <= 0 && $i === $purchaseIndex) {
                     $purchaseIndex++;
                 }
                 unset($purchase);

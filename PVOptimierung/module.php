@@ -1392,9 +1392,7 @@ class PVOptimierung extends IPSModule
             $lines[] = 'PV · ' . (!$this->automaticControlEnabled() ? 'Automatik aus'
                 : ($decision === false ? 'Abregelungsgrenze · bei eingebundenem GoodWe zuerst dort' : 'Normalbetrieb des Wechselrichters'));
             if ($setup === 'charge') {
-                $future[0]['value'] += $options['hkn'];
-                $highPrice = EnergyPlan::highPriceThreshold($options['cost'], $options['highPriceDifference']);
-                $hint = $this->peakHint($future, $highPrice, $zone, $now);
+                $hint = $this->peakHint(EnergyPlan::saleWindow($future, $options, $now), $zone);
                 $lines[] = $hint === null ? 'Push · kein Hochpreishinweis' : 'Push-Vorschau · ' . $hint['text'];
             }
         }
@@ -2255,9 +2253,9 @@ class PVOptimierung extends IPSModule
         $batteryIssue = $this->batteryArbitrageIssue($energy);
         $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
-        $priceThreshold = EnergyPlan::highPriceThreshold($energyOptions['cost'], $energyOptions['highPriceDifference']);
-        $peakHint = $this->peakHint($graphPrices, $priceThreshold, $today->getTimezone(), $now);
+        $priceThreshold = EnergyPlan::minimumSalePrice($energyOptions['cost'], $energyOptions);
         $batteryWindow = EnergyPlan::saleWindow($batteryPrices, $energyOptions, $now);
+        $peakHint = $this->peakHint($batteryWindow, $today->getTimezone());
         $energyOptions['batteryWindow'] = $batteryWindow;
         $loadKW = null;
         if ($power !== null && $battery !== null && $battery['chargeMax'] !== null
@@ -2393,12 +2391,11 @@ class PVOptimierung extends IPSModule
             ] : null,
             'peakHint' => $peakHint === null ? null : [
                 'start' => $peakHint['start'], 'end' => $peakHint['end'], 'value' => $peakHint['value'],
-                'planned' => $windowPlanned && $peakHint['start'] === $batteryWindow['start'] && $peakHint['end'] === $batteryWindow['end'],
+                'planned' => $windowPlanned,
             ],
             'priceThreshold' => $priceThreshold,
             'highPriceDifference' => $energyOptions['highPriceDifference'],
-            'gridBreakEven' => $energyOptions['cost'] !== null && $energyOptions['efficiency'] > 0
-                ? $energyOptions['cost'] / $energyOptions['efficiency'] : null,
+            'gridBreakEven' => EnergyPlan::gridBreakEven($energyOptions['cost'], $energyOptions['efficiency']),
             'projectedStorageProfit' => $projectedProfit,
             'storageProjection' => $storageProjection,
             'measuredSolar' => [
@@ -2847,26 +2844,8 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    private function peakHint(array $prices, ?float $minimum, DateTimeZone $zone, int $now): ?array
+    private function peakHint(?array $window, DateTimeZone $zone): ?array
     {
-        if ($minimum === null) {
-            return null;
-        }
-        $window = null;
-        foreach ($prices as $row) {
-            if ($row['start'] <= $now) {
-                continue;
-            }
-            if ($row['value'] === null || $row['value'] < $minimum || ($window !== null && $row['start'] !== $window['end'])) {
-                if ($window !== null) {
-                    break;
-                }
-                continue;
-            }
-            $window = $window === null ? $row : [
-                'start' => $window['start'], 'end' => $row['end'], 'value' => max($window['value'], $row['value']),
-            ];
-        }
         if ($window === null) {
             return null;
         }
@@ -2881,8 +2860,8 @@ class PVOptimierung extends IPSModule
             'end' => $window['end'],
             'value' => $window['value'],
             'text' => sprintf(
-                '%s bis %s Uhr · Vergütung bis %.*f %s · Schwelle %.*f %s',
-                $from, $to, $digits, $window['value'] * $factor, $unit, $digits, $minimum * $factor, $unit
+                '%s bis %s Uhr · Basisvergütung bis %.*f %s',
+                $from, $to, $digits, $window['value'] * $factor, $unit
             ),
         ];
     }

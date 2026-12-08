@@ -274,7 +274,7 @@
             <details class="price-edit">
                 <summary>Hochpreis einstellen</summary>
                 <form id="highPriceForm">
-                    <label for="highPriceDifference" class="detail">Mehrpreis gegenüber Netzbezug</label>
+                    <label for="highPriceDifference" class="detail">Mindestmarge über der Kostendeckung</label>
                     <div class="control">
                         <input id="highPriceDifference" type="number" min="0" step="any" required aria-describedby="highPriceUnit">
                         <span id="highPriceUnit" class="detail"></span>
@@ -430,10 +430,12 @@
         get('peakHint').hidden = !hasPeak;
         get('peakHint').textContent = hasPeak
             ? (peak.planned ? 'Geplantes Einspeisefenster' : 'Hochpreisfenster in der Vorschau') + ' · '
-                + intervalLabel(peak) + ' · bis ' + displayPrice(peak.value)
+                + intervalLabel(peak) + ' · Basisvergütung bis ' + displayPrice(peak.value)
             : '';
         get('priceThreshold').hidden = !Number.isFinite(state.priceThreshold);
-        get('priceThreshold').textContent = Number.isFinite(state.priceThreshold) ? 'Hochpreis ab ' + displayPrice(state.priceThreshold) : '';
+        get('priceThreshold').textContent = Number.isFinite(state.priceThreshold)
+            ? 'Netzladeschwelle ab ' + number(state.priceThreshold * priceScale(), state.currency === 'CHF' ? 2 : 4).replace('.', ',')
+                + ' ' + priceUnit() + ' Basisvergütung' : '';
         const breakEven = get('gridBreakEven');
         breakEven.hidden = !Number.isFinite(state.gridBreakEven);
         breakEven.textContent = breakEven.hidden ? '' : 'Netzladen kostendeckend ab ' + displayPrice(state.gridBreakEven) + ' Basisvergütung';
@@ -1139,7 +1141,7 @@
             const chart = frame(price, barsInDisplayUnit.map(row => row.value), from, to, priceUnit(), tickLabel, ticks);
             bars(price, barsInDisplayUnit, chart, from, to, 'price', now);
             if (Number.isFinite(state.priceThreshold)) {
-                const y = chart.y(state.priceThreshold * factor);
+                const y = chart.y((state.priceThreshold + (state.hknSurcharge ?? 0)) * factor);
                 if (price.top <= y && y <= price.bottom) {
                     const {ctx, left, right} = price;
                     ctx.save();
