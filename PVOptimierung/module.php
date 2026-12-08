@@ -1162,8 +1162,9 @@ class PVOptimierung extends IPSModule
         $today = new DateTimeImmutable('today');
         $meters = $this->configuredForecastMeters($this->energy());
         $state = json_decode($this->ReadAttributeString('State'), true) ?? [];
-        $key = $this->forecastCalibrationKey($meters, $today->getTimezone(), $state);
-        $result = ForecastVerification::compare($state, $meters, $key, $today);
+        $context = $this->forecastCalibrationContext($meters, $today->getTimezone(), $state);
+        $key = $context['key'];
+        $result = ForecastVerification::compare($state, $meters, $key, $today, $context['efficiencyReference']);
         if ($result['factor'] === null) {
             return $result['message'] . "\nFür eine Korrektur braucht es mindestens drei vergleichbare Tage.";
         }
@@ -1176,7 +1177,7 @@ class PVOptimierung extends IPSModule
                 return 'Eine Aktualisierung läuft. Den Faktor danach erneut übernehmen.';
             }
             try {
-                $this->saveForecastCalibration($this->forecastCalibrationResult($key, $today, $result, false));
+                $this->saveForecastCalibration($this->forecastCalibrationResult($context, $today, $result, false));
             } finally {
                 IPS_SemaphoreLeave($lock);
             }
@@ -2015,9 +2016,12 @@ class PVOptimierung extends IPSModule
                 $parameters = $source['parameters'] + ['apikey' => $source['token']];
                 $applied = null;
                 if ($soleSource && $source['autoCalibration']) {
-                    $calibration = $this->storedForecastCalibration();
-                    $key = $this->forecastCalibrationKey($this->configuredForecastMeters($this->energy()), $zone, $state);
-                    $applied = $this->meteoblueCalibration($calibration, $key, $parameters['power_efficiency']);
+                    $meters = $this->configuredForecastMeters($this->energy());
+                    $context = $this->forecastCalibrationContext($meters, $zone, $state);
+                    $calibration = $this->reviewForecastCalibration(
+                        $this->storedForecastCalibration(), $state, $meters, $context, new DateTimeImmutable('today', $zone)
+                    );
+                    $applied = $this->meteoblueCalibration($calibration, $context['key'], $parameters['power_efficiency']);
                     if ($applied !== null) {
                         $parameters['power_efficiency'] = $applied['efficiency'];
                     }
@@ -2136,20 +2140,25 @@ class PVOptimierung extends IPSModule
         $forecastLabel = $forecast['label'];
         $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
         $meters = $this->forecastMeters($plants);
-        $calibrationKey = $this->forecastCalibrationKey($meters, $today->getTimezone(), $state);
+        $calibrationContext = $this->forecastCalibrationContext($meters, $today->getTimezone(), $state);
+        $calibrationKey = $calibrationContext['key'];
         if ($tomorrow !== null) {
             $date = $today->modify('+1 day')->format('Y-m-d');
             $efficiency = $mixedForecast[1]['efficiency'] ?? null;
             $base = $forecast['meteoblueBase'];
             $ratio = $efficiency > 0 && $base > 0 ? $efficiency / $base : 1.0;
             $state['forecastJournal'][$date] = ['key' => $calibrationKey, 'value' => $tomorrow / $ratio];
+            $reference = $calibrationContext['efficiencyReference'];
+            if ($reference !== null) {
+                $state['forecastJournal'][$date] += ['referenceKey' => $reference['key'], 'baseEfficiency' => $reference['base']];
+            }
             if ($forecast['partialCalibration']) {
                 $state['forecastJournal'][$date]['adjustable'] = $forecast['adjustableDays'][1];
             }
         }
         $calibration = $this->storedForecastCalibration();
         if ($forecast['calibrationEnabled']) {
-            $calibration = $this->reviewForecastCalibration($calibration, $state, $meters, $calibrationKey, $today);
+            $calibration = $this->reviewForecastCalibration($calibration, $state, $meters, $calibrationContext, $today);
         }
         $correction = $forecast['calibrationEnabled'] ? $this->forecastCorrection($calibration, $calibrationKey) : 1.0;
         if (!$forecast['directCorrection'] && $correction !== 1.0) {
@@ -2664,15 +2673,27 @@ class PVOptimierung extends IPSModule
         return $meters;
     }
 
-    private function forecastCalibrationKey(array $meters, DateTimeZone $zone, array $state): string
+    private function forecastCalibrationContext(array $meters, DateTimeZone $zone, array $state): array
     {
         $signature = ForecastSources::signature($this->forecastRows(), $zone, ForecastSources::symconLocation());
+        $key = hash('sha256', serialize([$meters, $zone->getName(), $signature]));
         $legacy = $state['legacyForecastCalibration'] ?? [];
         if (($legacy['signature'] ?? '') === json_encode($signature, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)) {
             $fields = json_decode($legacy['fields'], true, 512, JSON_THROW_ON_ERROR);
-            return hash('sha256', serialize([$meters, $zone->getName(), ...$fields]));
+            $key = hash('sha256', serialize([$meters, $zone->getName(), ...$fields]));
         }
-        return hash('sha256', serialize([$meters, $zone->getName(), $signature]));
+        $reference = null;
+        if (count($signature) === 1 && $signature[0][0] === 'meteoblue') {
+            $base = $signature[0][2][0]['power_efficiency'];
+            if (is_finite($base) && $base > 0) {
+                $signature[0][2][0]['power_efficiency'] = null;
+                $reference = [
+                    'base' => $base, 'signature' => $signature,
+                    'key' => hash('sha256', serialize([$meters, $zone->getName(), $signature])),
+                ];
+            }
+        }
+        return ['key' => $key, 'efficiencyReference' => $reference];
     }
 
     private function configuredForecastMeters(array $energy): array
@@ -2704,36 +2725,42 @@ class PVOptimierung extends IPSModule
         ];
     }
 
-    private function reviewForecastCalibration(array $current, array $state, array $meters, string $key, DateTimeImmutable $today): array
+    private function reviewForecastCalibration(array $current, array $state, array $meters, array $context, DateTimeImmutable $today): array
     {
+        $key = $context['key'];
         $date = $today->format('Y-m-d');
         $review = $current['review'] ?? [];
-        if (($review['key'] ?? '') === $key && ($review['date'] ?? '') === $date) {
+        $reference = $context['efficiencyReference']['key'] ?? null;
+        if (($review['key'] ?? '') === $key && ($review['date'] ?? '') === $date && ($review['efficiencyReference'] ?? null) === $reference) {
             return $current;
         }
         try {
-            $result = ForecastVerification::compare($state, $meters, $key, $today);
+            $result = ForecastVerification::compare($state, $meters, $key, $today, $context['efficiencyReference']);
         } catch (Throwable $error) {
             $this->SendDebug('Solarprognose', $error->getMessage(), 0);
             $result = ['factor' => null, 'count' => 0];
         }
         if ($result['factor'] !== null) {
-            $current = $this->forecastCalibrationResult($key, $today, $result, true);
+            $current = $this->forecastCalibrationResult($context, $today, $result, true);
         } else {
-            $current['review'] = ['key' => $key, 'date' => $date, 'count' => $result['count']];
+            $current['review'] = ['key' => $key, 'date' => $date, 'count' => $result['count'], 'efficiencyReference' => $reference];
         }
         $this->saveForecastCalibration($current);
         return $current;
     }
 
-    private function forecastCalibrationResult(string $key, DateTimeImmutable $today, array $result, bool $automatic): array
+    private function forecastCalibrationResult(array $context, DateTimeImmutable $today, array $result, bool $automatic): array
     {
+        $key = $context['key'];
         $date = $today->format('Y-m-d');
         return [
             'key' => $key, 'date' => $date, 'automatic' => $automatic,
             'factor' => $result['factor'], 'count' => $result['count'],
             'predicted' => $result['predicted'], 'measured' => $result['measured'],
-            'review' => ['key' => $key, 'date' => $date, 'count' => $result['count']],
+            'review' => [
+                'key' => $key, 'date' => $date, 'count' => $result['count'],
+                'efficiencyReference' => $context['efficiencyReference']['key'] ?? null,
+            ],
         ];
     }
 

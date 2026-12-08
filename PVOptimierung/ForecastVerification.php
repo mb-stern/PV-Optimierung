@@ -10,7 +10,7 @@ final class ForecastVerification
 {
     public const MINIMUM_DAYS = 3;
 
-    public static function compare(array $state, array $meters, string $key, DateTimeImmutable $today): array
+    public static function compare(array $state, array $meters, string $key, DateTimeImmutable $today, ?array $reference = null): array
     {
         $archive = ArchiveHistory::instance();
         if ($archive <= 0 || $meters === []) {
@@ -22,14 +22,31 @@ final class ForecastVerification
             }
         }
         $checks = [];
+        $legacyEfficiencies = null;
         $predicted = $measured = $adjustable = 0.0;
         $count = 0;
         for ($i = 1; $i <= 14; $i++) {
             $day = $today->modify("-{$i} days");
             $date = $day->format('Y-m-d');
             $snapshot = $state['forecastJournal'][$date] ?? [];
-            if (($snapshot['key'] ?? '') !== $key || ($snapshot['value'] ?? 0) <= 0) {
+            if (($snapshot['value'] ?? 0) <= 0) {
                 continue;
+            }
+            $scale = 1.0;
+            if (($snapshot['key'] ?? '') !== $key) {
+                if ($reference === null) {
+                    continue;
+                }
+                if (isset($snapshot['referenceKey'])) {
+                    $oldBase = $snapshot['referenceKey'] === $reference['key'] ? ($snapshot['baseEfficiency'] ?? null) : null;
+                } else {
+                    $legacyEfficiencies ??= self::legacyEfficiencies($reference['signature'], $meters, $today);
+                    $oldBase = $legacyEfficiencies[$snapshot['key'] ?? ''] ?? null;
+                }
+                if ($oldBase === null || !is_finite((float) $oldBase) || $oldBase <= 0) {
+                    continue;
+                }
+                $scale = $reference['base'] / $oldBase;
             }
             if (!empty($state['forecastCurtailment'][$date])) {
                 $checks[] = $date . ' · wegen PV-Abregelung ausgelassen';
@@ -40,8 +57,8 @@ final class ForecastVerification
                 $checks[] = $date . ' · kein vollständiger positiver Messwert';
                 continue;
             }
-            $estimated = (float) $snapshot['value'];
-            $part = (float) ($snapshot['adjustable'] ?? $estimated);
+            $estimated = (float) $snapshot['value'] * $scale;
+            $part = (float) ($snapshot['adjustable'] ?? $snapshot['value']) * $scale;
             if ($part <= 0 || $part > $estimated + 0.000001) {
                 continue;
             }
@@ -60,6 +77,19 @@ final class ForecastVerification
             'predicted' => $predicted,
             'measured' => $measured,
         ];
+    }
+
+    private static function legacyEfficiencies(array $signature, array $meters, DateTimeImmutable $today): array
+    {
+        // Old entries contain only the full key. Check the values supported by the three-decimal form field.
+        $efficiencies = [];
+        $zone = $today->getTimezone()->getName();
+        for ($step = 1; $step <= 1000; $step++) {
+            $efficiency = $step / 1000.0;
+            $signature[0][2][0]['power_efficiency'] = $efficiency;
+            $efficiencies[hash('sha256', serialize([$meters, $zone, $signature]))] = $efficiency;
+        }
+        return $efficiencies;
     }
 
     private static function measured(int $archive, array $meters, DateTimeImmutable $day): ?float
