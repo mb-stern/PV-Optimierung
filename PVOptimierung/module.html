@@ -454,7 +454,7 @@
         if (integration) {
             const net = netGridPower(integration);
             get('gridPowerLabel').textContent = net < 0 ? 'Netzbezug' : net > 0 ? 'Netzeinspeisung' : 'Netzleistung';
-            get('gridPower').textContent = display(net === null ? null : Math.abs(net), 'W', 0);
+            get('gridPower').textContent = display(net === null ? null : Math.abs(net) / 1000, 'kW');
             const purchase = integration.purchase;
             get('buyTariffItem').hidden = !purchase;
             get('buyTariffLabel').textContent = purchase ? purchase.period + ' Bezug' : 'Bezugstarif';
