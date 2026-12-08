@@ -82,6 +82,7 @@
                     "caption": "Optional · Push-Hinweise",
                     "items": [
                         {"type": "CheckBox", "name": "PeakPushEnabled", "caption": "An ein bevorstehendes Hochpreisfenster erinnern"},
+                        {"type": "CheckBox", "name": "ForecastPushEnabled", "caption": "Über angewendete Prognosekorrekturen informieren"},
                         {"type": "Label", "caption": "Symcon sendet den Hinweis an alle Geräte, die in der jeweiligen Kachel-Visualisierung unter «Benachrichtigungen» für Push aktiviert sind."},
                         {
                             "type": "List",
@@ -97,7 +98,7 @@
                             ],
                             "values": []
                         },
-                        {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für die Benachrichtigung", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
+                        {"type": "NumberSpinner", "name": "PeakPushHours", "caption": "Maximaler Vorlauf für Hochpreishinweise", "minimum": 1, "maximum": 24, "digits": 0, "suffix": " h"}
                     ]
                 }
             ]

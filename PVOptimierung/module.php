@@ -93,6 +93,7 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyFloat('BatteryEfficiency', 90);
         $this->RegisterPropertyFloat('MinimumSalePrice', 0);
         $this->RegisterPropertyBoolean('PeakPushEnabled', false);
+        $this->RegisterPropertyBoolean('ForecastPushEnabled', true);
         $this->RegisterPropertyString('PeakPushVisualizations', '[]');
         $this->RegisterPropertyInteger('PeakPushHours', 3);
 
@@ -492,9 +493,9 @@ class PVOptimierung extends IPSModule
                 $issues[] = 'Beim ausgewählten Speicher muss der Höchstladestand über dem Mindestladestand liegen.';
             }
         }
-        if ($peakPush) {
+        if ($peakPush || $this->ReadPropertyBoolean('ForecastPushEnabled')) {
             $targets = $this->peakPushTargets();
-            if ($targets === []) {
+            if ($peakPush && $targets === []) {
                 $issues[] = 'Unter Einspeisevergütung → Push-Hinweise mindestens eine Symcon-Kachel-Visualisierung auswählen und aktivieren.';
             }
             foreach ($targets as $target) {
@@ -2161,8 +2162,9 @@ class PVOptimierung extends IPSModule
         $journal = new ControlJournal(json_decode($storedJournal, true) ?? [], $now);
         $journalContext = ['currency' => $currency, 'price' => $compensation, 'import' => $energy['import'], 'export' => $energy['export']];
         if (array_column($mixedForecast, 'value') !== [null, null, null]) {
-            $this->journalForecastCorrection($state, $journal, $appliedCalibration);
+            $this->journalForecastCorrection($state, $journal, $appliedCalibration, $now);
         }
+        $this->notifyForecastCorrection($state, $now);
         $batteryIssue = $this->batteryArbitrageIssue($energy);
         $batteryReady = $batteryIssue === '';
         $decision = $this->recommendation($compensation);
@@ -2346,7 +2348,7 @@ class PVOptimierung extends IPSModule
         }
     }
 
-    private function journalForecastCorrection(array &$state, ControlJournal $journal, ?array $correction): void
+    private function journalForecastCorrection(array &$state, ControlJournal $journal, ?array $correction, int $now): void
     {
         $previous = $state['appliedForecastCorrection'] ?? null;
         if ($previous == $correction) {
@@ -2361,6 +2363,17 @@ class PVOptimierung extends IPSModule
         };
         $journal->command('forecast-correction', ['kind' => 'forecast', 'device' => 'Solarprognose',
             'action' => $change, 'reason' => $method], [], true, false);
+        $oldPercent = (float) ($previous['percent'] ?? 0);
+        $newPercent = (float) ($correction['percent'] ?? 0);
+        $targets = $this->peakPushTargets();
+        if ($this->ReadPropertyBoolean('ForecastPushEnabled') && $targets !== []
+            && ($oldPercent !== $newPercent || ($newPercent !== 0.0 && ($previous['efficiency'] ?? null) != ($correction['efficiency'] ?? null)))) {
+            $state['forecastPush'] = [
+                'text' => $change . ' · ' . $method,
+                'expires' => $now + 86400,
+                'attempts' => array_fill_keys($targets, 0),
+            ];
+        }
     }
 
     private function updateControlJournal(array $state, array $energy, ControlJournal $journal, string $stored, bool $planning): void
@@ -2807,6 +2820,34 @@ class PVOptimierung extends IPSModule
             }
         }
         $state['pushTargets'] = $deliveries;
+    }
+
+    private function notifyForecastCorrection(array &$state, int $now): void
+    {
+        $notice = $state['forecastPush'] ?? null;
+        if ($notice === null || $notice['expires'] <= $now || !$this->ReadPropertyBoolean('ForecastPushEnabled')) {
+            unset($state['forecastPush']);
+            return;
+        }
+        $attempts = array_intersect_key($notice['attempts'], array_fill_keys($this->peakPushTargets(), true));
+        foreach ($attempts as $target => $last) {
+            if ($now - $last < 900 || !$this->peakVisualizationAvailable($target)) {
+                continue;
+            }
+            $attempts[$target] = $now;
+            try {
+                if (@VISU_PostNotification($target, 'Solarprognose angepasst', $notice['text'], 'Info', $this->InstanceID) !== false) {
+                    unset($attempts[$target]);
+                }
+            } catch (Throwable $error) {
+                $this->SendDebug('Solarprognose #' . $target, $error->getMessage(), 0);
+            }
+        }
+        if ($attempts === []) {
+            unset($state['forecastPush']);
+        } else {
+            $state['forecastPush']['attempts'] = $attempts;
+        }
     }
 
     private function coordinateEnergy(
