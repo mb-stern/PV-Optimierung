@@ -35,16 +35,16 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--card-color, transparent); color: var(--ink); }
     main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+    header { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
     h3 { font-size: 13px; margin: 0; }
     header p, .detail, .empty, footer { color: var(--muted); }
     header p { margin: 0; }
     .control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 7px; }
-    header .control { margin: 0; }
-    .control button { padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
+    header > .control { margin: 0; min-width: 0; }
+    .control button, .journal > summary { padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
     .control button[aria-checked="true"] { border-color: var(--solar); }
-    .control button:focus-visible { outline: 2px solid var(--solar); outline-offset: 2px; }
+    .control button:focus-visible, .journal > summary:focus-visible { outline: 2px solid var(--solar); outline-offset: 2px; }
     .control button:not(:disabled) { cursor: pointer; }
     .control button[aria-pressed="true"] { border-color: var(--series-color, var(--price)); }
     .switch-with-hint { position: relative; }
@@ -53,7 +53,7 @@
     .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
     .detail { font-size: 12px; }
     .dashboard, .side-panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
-    .dashboard { margin-top: 9px; }
+    .dashboard { align-items: start; margin-top: 9px; }
     #dailyPanel { container-type: inline-size; }
     .solar-measurements { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
     .solar-measurements output, .price-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -62,7 +62,10 @@
     @container (max-width: 470px) {
         .solar-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 8px 0 2px; }
+    .solar-chart-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; }
+    .solar-chart-tools .control { margin: 0; }
+    .solar-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+    #dailyReadout { margin: 5px 0 7px; }
     .solar-legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--forecast); }
     .solar-legend span:first-child::before { background: var(--plant-green); }
     #dailyCanvas { height: clamp(160px, 23vh, 226px); }
@@ -78,6 +81,7 @@
     .battery-prices dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
     .energy-status { margin: 10px 0 0; padding-left: 18px; }
     .energy-status li { margin: 4px 0; }
+    .energy-status:empty { display: none; }
     .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
     canvas { width: 100%; height: clamp(138px, 24vw, 176px); display: block; margin-top: 3px; }
     canvas:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
@@ -91,6 +95,7 @@
     .price-edit summary { cursor: pointer; width: fit-content; }
     .price-edit input { width: 7rem; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
     .price-edit form { margin-top: 4px; }
+    #gridBreakEven { margin: 6px 0 0; }
     .ev-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 10px 0; }
     .ev-overview .soc-value { font-size: clamp(22px, 4vw, 34px); font-weight: 700; letter-spacing: -.03em; }
     .soc-meter { width: 100%; height: 8px; display: block; margin: 7px 0 9px; accent-color: var(--solar); }
@@ -106,33 +111,44 @@
     .event-pins { position: absolute; inset: 0; pointer-events: none; }
     .event-pin { position: absolute; top: 4px; transform: translateX(-50%); display: grid; place-items: center; width: 21px; height: 21px; padding: 0; border: 1px solid var(--price); border-radius: 50%; background: var(--surface); color: var(--ink); font: 600 11px system-ui; pointer-events: auto; cursor: pointer; }
     .event-pin:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-    .journal { margin-top: 8px; }
-    .journal summary { cursor: pointer; padding: 3px 0; }
-    .journal > summary { font-weight: 700; }
+    .journal summary { cursor: pointer; }
+    .journal > summary { display: flex; align-items: center; justify-content: space-between; gap: 9px; list-style: none; }
+    .journal > summary::-webkit-details-marker { display: none; }
+    .journal > summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-2px) rotate(45deg); }
+    .journal[open] > summary { border-color: var(--solar); }
+    .journal[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+    .journal-dropdown {
+        position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 0; z-index: 5;
+        width: min(100%, 48rem); max-height: min(65vh, 34rem); overflow-y: auto; overscroll-behavior: contain;
+        background: var(--card-color, Canvas); box-shadow: 0 8px 24px #0004;
+    }
     .journal-filter-options { margin-top: 4px; }
     .journal-filter-options > summary { width: fit-content; }
-    .journal-filters label { display: flex; gap: 6px; align-items: center; }
-    .journal-filters input, .journal-filters select { min-height: 34px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
+    .journal-filters label { display: flex; gap: 6px; align-items: center; max-width: 100%; }
+    .journal-filters input, .journal-filters select { min-width: 0; min-height: 34px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
     .journal-list { margin: 10px 0 0; padding: 0; list-style: none; }
     .journal-list li { border-top: 1px solid var(--line); padding: 6px 0; }
     .journal-pages { justify-content: center; border-top: 1px solid var(--line); padding-top: 8px; }
-    .journal-line { display: inline-grid; width: calc(100% - 23px); grid-template-columns: minmax(112px, auto) minmax(0, 1fr) auto; gap: 5px 12px; align-items: baseline; margin-left: 6px; vertical-align: top; }
+    .journal-line { display: inline-grid; width: calc(100% - 23px); grid-template-columns: minmax(112px, auto) minmax(0, 1fr) auto; gap: 5px 12px; align-items: baseline; margin-left: 6px; vertical-align: top; overflow-wrap: anywhere; }
     .journal-context { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 4px 16px; }
     .journal-context dt { font-size: 12px; color: var(--muted); }
-    .journal-context dd { margin: 2px 0 0; }
+    .journal-context dd { margin: 2px 0 0; overflow-wrap: anywhere; }
     .journal-context > div:first-child { flex: 0 0 100%; }
     #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
     #gridHistoryDirection { margin: 4px 0 0; }
     @media (max-width: 600px) {
         main { padding: 8px; overflow-wrap: anywhere; }
-        header .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
-        header .control button { width: 100%; text-align: left; }
-        header .control span[role="status"]:empty { display: none; }
+        header > .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+        header .switch-with-hint button { width: 100%; text-align: left; }
+        header > .control span[role="status"]:empty { display: none; }
+        .journal > summary { min-height: 44px; }
+        .journal-dropdown { position: static; margin-top: 5px; width: 100%; max-height: 55vh; box-shadow: none; }
+        .journal-filters input, .journal-filters select { min-height: 44px; }
+        .journal-list li > details > summary { min-height: 44px; }
         .control button { min-height: 44px; }
         .panel { padding: 9px; }
         canvas { height: clamp(140px, 42vw, 190px); }
-        #wallboxPanel { grid-row: 1; }
         .journal-line { grid-template-columns: minmax(0, 1fr) auto; }
         .journal-line strong { grid-column: 1 / -1; grid-row: 2; }
         .journal-context { margin-inline-start: 6px; }
@@ -141,6 +157,10 @@
         .dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         canvas { height: clamp(104px, 16vh, 176px); }
         #dailyCanvas { height: clamp(140px, 18vh, 200px); }
+    }
+    @media (min-width: 1240px) {
+        .dashboard { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); }
+        .side-panels { display: contents; }
     }
     [hidden] { display: none !important; }
 </style>
@@ -170,6 +190,34 @@
                 <div id="wallboxHint" class="switch-hint" role="tooltip">Bevorzugt das Laden im Minuspreisfenster. Bei passender Prognose kann die Wallbox vorher pausieren. Bei Aus übernimmt der Energie Manager.</div>
             </div>
             <span id="wallboxFeedback" class="detail" role="status"></span>
+            <details id="journalPanel" class="journal">
+                <summary id="journalSummary">Regelungsverlauf</summary>
+                <div class="panel journal-dropdown">
+                    <details class="journal-filter-options">
+                        <summary id="journalFilterSummary" class="detail">Filter</summary>
+                        <div class="control journal-filters">
+                            <label>Datum <input id="journalDate" type="date"></label>
+                            <label>Bereich
+                                <select id="journalKind">
+                                    <option value="all">Alle</option>
+                                    <option value="pv">PV-Anlagen</option>
+                                    <option value="forecast">Solarprognose</option>
+                                    <option value="battery">Speicher</option>
+                                    <option value="load">Verbraucher</option>
+                                </select>
+                            </label>
+                            <button id="clearJournalFilters" type="button" hidden>Filter zurücksetzen</button>
+                        </div>
+                    </details>
+                    <p id="journalEmpty" class="empty" hidden>Für diese Auswahl gibt es keine Einträge.</p>
+                    <ol id="journalEntries" class="journal-list" aria-label="Regelentscheide und Stellbefehle"></ol>
+                    <nav id="journalPagination" class="control journal-pages" aria-label="Seiten des Regelungsverlaufs" hidden>
+                        <button id="journalNewer" type="button" aria-controls="journalEntries">‹ Neuere</button>
+                        <span id="journalPageStatus" class="detail" aria-live="polite"></span>
+                        <button id="journalOlder" type="button" aria-controls="journalEntries">Ältere ›</button>
+                    </nav>
+                </div>
+            </details>
         </div>
         <p id="status" aria-live="polite"></p>
         <p id="wallboxStatus" class="detail" aria-live="polite" hidden></p>
@@ -184,16 +232,18 @@
                 <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output></div>
                 <div class="forecast-annotation detail"><span id="source">—</span><span id="forecastCorrection" hidden></span></div>
             </div>
-            <div class="control" role="group" aria-label="Ansicht des Solarertrags">
-                <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
-                <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
+            <div class="solar-chart-tools">
+                <div class="control" role="group" aria-label="Ansicht des Solarertrags">
+                    <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
+                    <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
+                </div>
+                <div class="solar-legend detail"><span>Ist · gemessen</span><span>Soll · Prognose</span></div>
             </div>
             <div id="forecastHourlyRanges" class="control" role="group" aria-label="Tage in der Stundenansicht auswählen" hidden>
                 <button id="forecastHoursBoth" type="button" aria-pressed="true">Heute und morgen</button>
                 <button id="forecastHoursToday" type="button" aria-pressed="false">Heute</button>
                 <button id="forecastHoursTomorrow" type="button" aria-pressed="false">Morgen</button>
             </div>
-            <div class="solar-legend detail"><span>Ist · gemessen</span><span>Soll · Prognose</span></div>
             <p id="forecastError" class="detail" hidden></p>
             <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
             <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
@@ -306,32 +356,6 @@
         </section>
         </div>
     </div>
-    <details id="journalPanel" class="panel journal">
-        <summary id="journalSummary">Regelungsverlauf</summary>
-        <details class="journal-filter-options">
-            <summary id="journalFilterSummary" class="detail">Filter</summary>
-            <div class="control journal-filters">
-                <label>Datum <input id="journalDate" type="date"></label>
-                <label>Bereich
-                    <select id="journalKind">
-                        <option value="all">Alle</option>
-                        <option value="pv">PV-Anlagen</option>
-                        <option value="forecast">Solarprognose</option>
-                        <option value="battery">Speicher</option>
-                        <option value="load">Verbraucher</option>
-                    </select>
-                </label>
-                <button id="clearJournalFilters" type="button" hidden>Filter zurücksetzen</button>
-            </div>
-        </details>
-        <p id="journalEmpty" class="empty" hidden>Für diese Auswahl gibt es keine Einträge.</p>
-        <ol id="journalEntries" class="journal-list" aria-label="Regelentscheide und Stellbefehle"></ol>
-        <nav id="journalPagination" class="control journal-pages" aria-label="Seiten des Regelungsverlaufs" hidden>
-            <button id="journalNewer" type="button" aria-controls="journalEntries">‹ Neuere</button>
-            <span id="journalPageStatus" class="detail" aria-live="polite"></span>
-            <button id="journalOlder" type="button" aria-controls="journalEntries">Ältere ›</button>
-        </nav>
-    </details>
 </main>
 <script>
     let state = {};
@@ -489,7 +513,7 @@
         const todayYield = state.measuredSolar?.today?.value;
         get('todayYield').textContent = display(todayYield, 'kWh', 1);
         get('todayYieldDetail').textContent = Number.isFinite(todayYield)
-            ? 'Aus Messwerten seit Mitternacht' : 'Archivdaten seit Mitternacht fehlen';
+            ? 'Seit Mitternacht' : 'Archivdaten fehlen';
         get('todayForecast').textContent = display(state.todayForecast, 'kWh', 1);
         get('tomorrow').textContent = display(state.tomorrow, 'kWh', 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
@@ -1186,7 +1210,18 @@
             renderJournal();
         });
     }
-    get('journalPanel').addEventListener('toggle', event => {
+    const journalPanel = get('journalPanel');
+    journalPanel.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !journalPanel.open || event.defaultPrevented) return;
+        journalPanel.open = false;
+        get('journalSummary').focus();
+    });
+    document.addEventListener('click', event => {
+        if (journalPanel.open && !journalPanel.contains(event.target) && !event.target.closest?.('.event-pin')) {
+            journalPanel.open = false;
+        }
+    });
+    journalPanel.addEventListener('toggle', event => {
         if (!event.currentTarget.open) {
             journalPage = 0;
             renderJournal();
