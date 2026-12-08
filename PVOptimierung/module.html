@@ -389,7 +389,9 @@
     const forecastHourButtons = ['forecastHoursBoth', 'forecastHoursToday', 'forecastHoursTomorrow'];
     const get = id => document.getElementById(id);
     const number = (value, digits = 2) => new Intl.NumberFormat('de-CH', {maximumFractionDigits: digits}).format(value);
-    const display = (value, unit, digits) => Number.isFinite(value) ? number(value, digits) + ' ' + unit : '—';
+    const powerNumber = new Intl.NumberFormat('de-CH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const kilowatts = value => powerNumber.format(value).replace('.', ',');
+    const display = (value, unit, digits) => Number.isFinite(value) ? (unit === 'kW' ? kilowatts(value) : number(value, digits)) + ' ' + unit : '—';
     const priceScale = () => state.currency === 'CHF' ? 100 : 1;
     const priceUnit = () => state.currency === 'CHF' ? 'Rp./kWh' : (state.currency || 'EUR') + '/kWh';
     const displayPrice = (value, digits = 4) => display(Number.isFinite(value) ? value * priceScale() : null,
@@ -487,13 +489,13 @@
         const batteryWatts = Number.isFinite(batteryPower) ? Math.round(batteryPower) : null;
         get('batteryLevel').textContent = display(batteryHistory?.level, '%', 1);
         get('houseBatteryPowerLabel').textContent = batteryWatts === null || batteryWatts === 0 ? 'Leistung' : batteryWatts > 0 ? 'Lädt' : 'Entlädt';
-        get('houseBatteryPower').textContent = display(batteryWatts === null ? null : Math.abs(batteryWatts) / 1000, 'kW', 3);
+        get('houseBatteryPower').textContent = display(batteryWatts === null ? null : Math.abs(batteryWatts) / 1000, 'kW');
         setSocMeter('houseSocMeter', batteryHistory?.level);
         get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
         get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
-        get('power').textContent = display(state.power, 'kW', 2);
+        get('power').textContent = display(state.power, 'kW');
         const plants = Array.isArray(state.plants) ? state.plants : [];
         get('powerDetail').textContent = plants.length === 0 ? 'Aktueller Messwert'
             : Number.isFinite(state.power) ? 'Alle PV-Anlagen' : 'Gesamtleistung nicht verfügbar';
@@ -505,7 +507,7 @@
             name.className = 'plant-name';
             name.style.setProperty('--plant-color', 'var(--' + plantColor(index) + ')');
             name.textContent = plant.name;
-            power.textContent = display(plant.power, 'kW', 2);
+            power.textContent = display(plant.power, 'kW');
             status.className = 'detail';
             status.textContent = plant.mode !== 'monitor' && state.automaticControl === false && !state.manual?.pv
                 ? (plant.releasePending ? 'Rückgabe an Wechselrichter läuft' : 'Regelung am Wechselrichter')
@@ -619,7 +621,7 @@
         learning.hidden = !wallbox.learningStatus;
         learning.textContent = wallbox.learningStatus || '';
         get('vehicleSoc').textContent = display(wallbox.soc, '%', 1);
-        get('vehiclePower').textContent = display(Number.isFinite(wallbox.power) ? wallbox.power / 1000 : null, 'kW', 1);
+        get('vehiclePower').textContent = display(Number.isFinite(wallbox.power) ? wallbox.power / 1000 : null, 'kW');
         get('vehicleRemaining').hidden = !Number.isFinite(wallbox.energyToFull);
         get('vehicleEnergyNeeded').textContent = display(wallbox.energyToFull, 'kWh', 1);
         get('vehicleEstimateConfidence').hidden = !wallbox.estimateProvisional;
@@ -698,8 +700,8 @@
             ctx.lineTo(right, y(value));
             ctx.stroke();
             ctx.fillStyle = palette('muted');
-            const digits = unit === 'kW' || unit === 'kWh' ? 1 : unit === 'Rp./kWh' ? 2 : 4;
-            ctx.fillText(number(value, digits), left - 6, y(value));
+            const digits = unit === 'kWh' ? 1 : unit === 'Rp./kWh' ? 2 : 4;
+            ctx.fillText(unit === 'kW' ? kilowatts(value) : number(value, digits), left - 6, y(value));
         }
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
@@ -1110,7 +1112,7 @@
         function show(index) {
             const point = points[index];
             pvPowerInterval = point.start;
-            const text = hour(point.start) + '–' + hour(point.end) + ' · ' + display(point.value, 'kW', 2);
+            const text = hour(point.start) + '–' + hour(point.end) + ' · ' + display(point.value, 'kW');
             if (output.textContent !== text) output.textContent = text;
         }
         const selected = points.findIndex(point => point.start === pvPowerInterval);
