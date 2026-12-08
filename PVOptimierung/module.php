@@ -3132,7 +3132,7 @@ class PVOptimierung extends IPSModule
         $status = $this->releaseLegacyLoads($state, $now, $journal, $context);
         foreach ($energy['loads'] as $load) {
             if (($load['power'] ?? 0) > 50) {
-                $status[] = $load['name'] . ' · ' . round($load['power']) . ' W';
+                $status[] = $load['name'] . ' · ' . number_format($load['power'] / 1000, 2, ',', '') . ' kW';
             }
         }
         return [
@@ -3335,16 +3335,17 @@ class PVOptimierung extends IPSModule
         array $wallbox, int $archive, array $series, array $prices, array $forecast, int $now
     ): array {
         $plug = $wallbox['plugVariable'];
-        $plugged = $plug > 0 && IPS_VariableExists($plug) ? GetValue($plug) : null;
+        $plugged = $wallbox['plugged'];
         $socVariable = $wallbox['socVariable'];
-        $soc = $plugged === false ? null : EnergyManager::number($socVariable);
-        $soc = $soc !== null && $soc >= 0 && $soc <= 100 ? $soc : null;
+        $soc = $wallbox['soc'];
+        $waitingSoc = $wallbox['waitingSoc'];
+        $connectedSince = $wallbox['connectedSince'];
         $sessions = $this->vehicleLearning($wallbox, $archive, $now, $soc);
         $recent = $sessions[array_key_last($sessions)] ?? null;
         $current = null;
         if ($soc !== null && $recent !== null) {
             $currentConnection = $plugged === true
-                ? $recent['start'] >= (IPS_GetVariable($plug)['VariableChanged'] ?? $now)
+                ? $recent['start'] > $connectedSince
                 : $recent['last'] >= $now - 900 && ($wallbox['power'] ?? 0) > 50;
             if ($currentConnection && $soc >= $recent['soc'] - 2) {
                 $current = $recent;
@@ -3358,11 +3359,13 @@ class PVOptimierung extends IPSModule
         }
         $remaining = (100 - ($soc ?? 100)) / 100;
         $levelSamples = array_filter($series[$socVariable] ?? [], static fn(float $value, int $time): bool =>
-            $value >= 0 && $value <= 100 && ($plug === 0 || ($series[$plug][$time] ?? 0.0) === 1.0), ARRAY_FILTER_USE_BOTH);
+            $value >= 0 && $value <= 100 && (!$waitingSoc || $time < $connectedSince)
+            && ($plug === 0 || ($series[$plug][$time] ?? 0.0) === 1.0), ARRAY_FILTER_USE_BOTH);
         return [
             'mode' => $wallbox['mode'], 'plugged' => $plugged, 'soc' => $soc, 'power' => $wallbox['power'],
             'estimates' => $profiles,
             'learningStatus' => match (true) {
+                $waitingSoc => 'Warte auf aktuellen Ladestand',
                 $socVariable <= 0 => 'Fahrzeug-SoC im Energie Manager fehlt.',
                 $estimate['ambiguous'] ?? false => 'Mehrere Ladeprofile passen zum aktuellen SoC-Verlauf.',
                 $estimate !== null, $plugged === false => '',
@@ -3478,6 +3481,8 @@ class PVOptimierung extends IPSModule
             !$this->ReadAttributeBoolean('WallboxControl') => '',
             $wallbox === null => count($wallboxes) > 1 ? 'Wallbox in der Konfiguration auswählen' : 'Wallbox im Energie Manager einrichten',
             $wallbox['mode'] !== EnergyManager::LOAD_AUTOMATIC => 'Pausiert · Wallbox im Energie Manager ausserhalb von Automatisch',
+            ($wallbox['plugged'] ?? null) === false => 'Kein Fahrzeug angeschlossen · Energie Manager übernimmt',
+            $wallbox['waitingSoc'] ?? false => 'Energie Manager übernimmt bis zur aktuellen SoC-Meldung',
             !EnergyManager::loadActionAvailable($active, $manager, [0]), !EnergyManager::loadActionAvailable($price, $manager, [2])
                 => 'Günstiges Laden der Wallbox im Energie Manager nicht verfügbar',
             $compensation === null || $managerPrice === null => 'Keine aktuelle Vergütung · normale Regelung im Energie Manager',

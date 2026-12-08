@@ -102,6 +102,7 @@ final class EnergyManager
                             'minimumPower' => 230.0 * (float) ($row['MinChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                             'maximumPower' => 230.0 * (float) ($row['MaxChargingCurrent'] ?? 0) * (int) ($row['Phases'] ?? 0),
                         ];
+                        $wallboxes[$mode] += self::vehicleChargeState($wallboxes[$mode]['socVariable'], $wallboxes[$mode]['plugVariable']);
                         $switching = $row['Switching'] ?? false;
                         $loads[$mode]['surplusMinimum'] = $switching
                             ? 230.0 * (float) ($row['MinChargingCurrent'] ?? 0) : $wallboxes[$mode]['minimumPower'];
@@ -158,6 +159,25 @@ final class EnergyManager
         }
     }
 
+    private static function vehicleChargeState(int $socVariable, int $plugVariable): array
+    {
+        $plugged = $plugVariable > 0 && IPS_VariableExists($plugVariable) ? GetValue($plugVariable) : null;
+        $connectedSince = $plugged === true ? (int) (IPS_GetVariable($plugVariable)['VariableChanged'] ?? 0) : null;
+        $hasSoC = $socVariable > 0 && IPS_VariableExists($socVariable);
+        // Repeated reports of the previous vehicle's percentage must not mark it as fresh.
+        $fresh = $hasSoC && ($connectedSince === null || (IPS_GetVariable($socVariable)['VariableChanged'] ?? 0) > $connectedSince);
+        $soc = $fresh && $plugged !== false ? self::number($socVariable) : null;
+        if ($soc !== null && ($soc < 0 || $soc > 100)) {
+            $soc = null;
+        }
+        return [
+            'plugged' => $plugged,
+            'connectedSince' => $connectedSince,
+            'soc' => $soc,
+            'waitingSoc' => $plugged === true && $soc === null && $hasSoC,
+        ];
+    }
+
     public static function conditionVariables(mixed $condition): array
     {
         $groups = is_string($condition) ? json_decode($condition, true) : $condition;
@@ -200,10 +220,8 @@ final class EnergyManager
             $minimum = $load['surplusMinimum'] ?? 0;
             if (isset($energy['wallboxes'][$id])) {
                 $wallbox = $energy['wallboxes'][$id];
-                $plug = $wallbox['plugVariable'];
                 if (!is_finite($minimum) || $minimum <= 0 || $minimum > $maximum
-                    || ($plug > 0 && IPS_VariableExists($plug) && GetValue($plug) === false)
-                    || ($plug > 0 && self::number($wallbox['socVariable']) === 100.0)) {
+                    || $wallbox['plugged'] === false || ($wallbox['plugged'] === true && $wallbox['soc'] === 100.0)) {
                     continue;
                 }
             }

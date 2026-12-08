@@ -71,25 +71,30 @@ final class VehicleChargingHistory
         $index = 0;
         $previous = null;
         $totals = [];
-        $rejected = [];
+        $plugIndex = 0;
+        $connection = ['since' => null, 'plugged' => null];
         foreach ($socRows as $row) {
             $soc = $row['Value'];
             $time = (int) $row['TimeStamp'];
+            self::advanceConnection($plugRows, $time, $plugIndex, $connection);
             $reading = self::energyAt($meter, $index, $time);
-            if ($reading === null || !is_numeric($soc) || !is_finite((float) $soc) || $soc < 0 || $soc > 100) {
+            if ($reading === null || $connection['plugged'] === false || $reading['plug'] !== $connection['since']
+                || ($connection['since'] !== null && $time <= $connection['since'])
+                || !is_numeric($soc) || !is_finite((float) $soc) || $soc < 0 || $soc > 100) {
                 $previous = null;
                 continue;
             }
             $session = $reading['session'];
-            if ($previous !== null && $previous['session'] === $session && $time - $previous['time'] <= self::SOC_GAP) {
+            if ($previous !== null && $previous['session'] === $session) {
                 $gain = (float) $soc - $previous['soc'];
                 $kwh = $reading['value'] - $previous['value'];
                 if ($gain === 0.0) {
                     continue;
                 }
                 if ($gain < 0) {
-                    $rejected[$session] = true;
-                } elseif ($gain > 0 && $kwh / $gain >= 0.025 && $kwh / $gain <= 3.0) {
+                    // A corrected start reading makes earlier gains in this charging session unreliable.
+                    unset($totals[$session]);
+                } elseif ($time - $previous['time'] <= self::SOC_GAP && $kwh / $gain >= 0.025 && $kwh / $gain <= 3.0) {
                     $totals[$session] ??= ['points' => 0.0, 'energy' => 0.0, 'start' => $previous['time']];
                     $totals[$session]['points'] += $gain;
                     $totals[$session]['energy'] += $kwh;
@@ -100,8 +105,8 @@ final class VehicleChargingHistory
             $previous = $reading + ['soc' => (float) $soc, 'time' => $time];
         }
         $sessions = [];
-        foreach ($totals as $id => $total) {
-            if (!isset($rejected[$id]) && $total['points'] >= self::MINIMUM_CURRENT_SOC_GAIN) {
+        foreach ($totals as $total) {
+            if ($total['points'] >= self::MINIMUM_CURRENT_SOC_GAIN) {
                 $sessions[] = ['start' => $total['start'], 'last' => $total['time'], 'soc' => $total['soc'],
                     'points' => $total['points'], 'capacity' => 100 * $total['energy'] / $total['points']];
             }
@@ -164,19 +169,11 @@ final class VehicleChargingHistory
         $session = 0;
         $previous = null;
         $plugIndex = 0;
-        $plugStamp = null;
-        $plugged = null;
+        $connection = ['since' => null, 'plugged' => null];
         foreach ($rows as $row) {
             $time = (int) $row['TimeStamp'];
-            while (isset($plugRows[$plugIndex]) && $plugRows[$plugIndex]['TimeStamp'] <= $time) {
-                $plug = $plugRows[$plugIndex++];
-                $status = (bool) $plug['Value'];
-                if ($status !== $plugged) {
-                    $plugStamp = (int) $plug['TimeStamp'];
-                    $plugged = $status;
-                }
-            }
-            if ($plugged === false) {
+            self::advanceConnection($plugRows, $time, $plugIndex, $connection);
+            if ($connection['plugged'] === false) {
                 $previous = null;
                 continue;
             }
@@ -185,13 +182,24 @@ final class VehicleChargingHistory
                 continue;
             }
             $value = (float) $row['Value'];
-            $sameConnection = $previous !== null && $previous['plug'] === $plugStamp;
+            $sameConnection = $previous !== null && $previous['plug'] === $connection['since'];
             if (!$sameConnection || $time - $previous['time'] > self::METER_GAP || $value < $previous['value']) {
                 ++$session;
             }
-            $meter[] = $previous = ['session' => $session, 'time' => $time, 'value' => $value, 'plug' => $plugStamp];
+            $meter[] = $previous = ['session' => $session, 'time' => $time, 'value' => $value, 'plug' => $connection['since']];
         }
         return $meter;
+    }
+
+    private static function advanceConnection(array $plugRows, int $time, int &$index, array &$connection): void
+    {
+        while (isset($plugRows[$index]) && $plugRows[$index]['TimeStamp'] <= $time) {
+            $row = $plugRows[$index++];
+            $plugged = (bool) $row['Value'];
+            if ($plugged !== $connection['plugged']) {
+                $connection = ['since' => (int) $row['TimeStamp'], 'plugged' => $plugged];
+            }
+        }
     }
 
     private static function energyAt(array $meter, int &$index, int $time): ?array
@@ -206,10 +214,10 @@ final class VehicleChargingHistory
         $next = $meter[$index + 1] ?? null;
         if ($next === null || $next['session'] !== $row['session']) {
             return $time - $row['time'] <= self::LAST_READING_GRACE
-                ? ['session' => $row['session'], 'value' => $row['value']] : null;
+                ? ['session' => $row['session'], 'value' => $row['value'], 'plug' => $row['plug']] : null;
         }
         $span = $next['time'] - $row['time'];
         $fraction = $span > 0 ? ($time - $row['time']) / $span : 0;
-        return ['session' => $row['session'], 'value' => $row['value'] + $fraction * ($next['value'] - $row['value'])];
+        return ['session' => $row['session'], 'value' => $row['value'] + $fraction * ($next['value'] - $row['value']), 'plug' => $row['plug']];
     }
 }
