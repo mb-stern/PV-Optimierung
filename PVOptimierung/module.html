@@ -54,6 +54,7 @@
     .detail { font-size: 12px; }
     .dashboard, .side-panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
     .dashboard { align-items: start; margin-top: 9px; }
+    .charging-panels { display: contents; }
     #dailyPanel { container-type: inline-size; }
     .solar-measurements { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
     .solar-measurements output, .price-current output { display: block; margin: 2px 0; font-size: clamp(17px, 2.2vw, 24px); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -163,6 +164,7 @@
     @media (min-width: 1240px) {
         .dashboard { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); }
         .side-panels { display: contents; }
+        .charging-panels:has(> .panel:not([hidden])) { display: grid; gap: 8px; min-width: 0; grid-column: 3; grid-row: 1 / span 2; }
     }
     [hidden] { display: none !important; }
 </style>
@@ -283,35 +285,53 @@
             </details>
             <p id="gridBreakEven" class="detail" hidden></p>
         </section>
-        <section id="wallboxPanel" class="panel" aria-labelledby="wallboxTitle" hidden>
-            <div class="heading"><h2 id="wallboxTitle">Wallbox</h2><span id="vehicleState" class="detail"></span></div>
-            <div class="ev-overview">
-                <div><div class="detail">Ladestand</div><output id="vehicleSoc" class="soc-value">—</output></div>
-                <div><div class="detail">Ladeleistung</div><output id="vehiclePower" class="soc-value">—</output></div>
-                <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded" class="soc-value">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
-            </div>
-            <p id="vehicleFullCharge" class="detail" title="Hochgerechnet aus der gemessenen Ladeenergie für 0–100 %, inklusive Ladeverlusten." hidden>Geschätzte Akkukapazität · <strong id="vehicleFullChargeEnergy"></strong></p>
-            <p id="vehicleLearning" class="detail" hidden></p>
-            <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
-            <div class="charging-plan">
-                <strong>Ladevorschau</strong>
-                <ul id="vehicleWindows" class="charging-windows"></ul>
-                <p id="vehiclePlan" class="detail"></p>
-            </div>
-            <div class="heading">
-                <h3>Ladeverlauf</h3><span class="detail">Letzte 6 Stunden</span>
-            </div>
-            <div class="control" role="group" aria-label="Ladeverlauf">
-                <button id="vehicleGraphPower" type="button" aria-pressed="true">Ladeleistung</button>
-                <button id="vehicleGraphSoc" type="button" aria-pressed="false">Ladestand</button>
-            </div>
-            <canvas id="vehicleHistoryCanvas" role="img" aria-label="Ladeverlauf der Wallbox"></canvas>
-            <p id="vehicleHistoryEmpty" class="empty detail" hidden>Im gewählten Verlauf liegen noch keine Messwerte vor.</p>
-            <details id="vehicleEstimates" class="vehicle-estimates" hidden>
-                <summary>Gelernte Ladeprofile</summary>
-                <ul id="vehicleEstimateRows" class="charging-windows detail"></ul>
-            </details>
-        </section>
+        <div class="charging-panels">
+            <section id="wallboxPanel" class="panel" aria-labelledby="wallboxTitle" hidden>
+                <div class="heading"><h2 id="wallboxTitle">Wallbox</h2><span id="vehicleState" class="detail"></span></div>
+                <div class="ev-overview">
+                    <div><div class="detail">Ladestand</div><output id="vehicleSoc" class="soc-value">—</output></div>
+                    <div><div class="detail">Ladeleistung</div><output id="vehiclePower" class="soc-value">—</output></div>
+                    <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded" class="soc-value">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
+                </div>
+                <p id="vehicleFullCharge" class="detail" title="Hochgerechnet aus der gemessenen Ladeenergie für 0–100 %, inklusive Ladeverlusten." hidden>Geschätzte Akkukapazität · <strong id="vehicleFullChargeEnergy"></strong></p>
+                <p id="vehicleLearning" class="detail" hidden></p>
+                <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
+                <div class="charging-plan">
+                    <strong>Ladevorschau</strong>
+                    <ul id="vehicleWindows" class="charging-windows"></ul>
+                    <p id="vehiclePlan" class="detail"></p>
+                </div>
+                <div class="heading">
+                    <h3>Ladeverlauf</h3><span class="detail">Letzte 6 Stunden</span>
+                </div>
+                <div class="control" role="group" aria-label="Ladeverlauf">
+                    <button id="vehicleGraphPower" type="button" aria-pressed="true">Ladeleistung</button>
+                    <button id="vehicleGraphSoc" type="button" aria-pressed="false">Ladestand</button>
+                </div>
+                <canvas id="vehicleHistoryCanvas" role="img" aria-label="Ladeverlauf der Wallbox"></canvas>
+                <p id="vehicleHistoryEmpty" class="empty detail" hidden>Im gewählten Verlauf liegen noch keine Messwerte vor.</p>
+                <details id="vehicleEstimates" class="vehicle-estimates" hidden>
+                    <summary>Gelernte Ladeprofile</summary>
+                    <ul id="vehicleEstimateRows" class="charging-windows detail"></ul>
+                </details>
+            </section>
+            <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
+                <div class="heading"><h2 id="batteryHistoryTitle">Hausakku</h2><span id="batteryLevel" class="detail"></span></div>
+                <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Hausakku" hidden></progress>
+                <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Hausakkus in Prozent, letzte sechs Stunden"></canvas>
+                <p id="houseBatteryEmpty" class="detail" hidden>Für den Verlauf fehlen Archivmesswerte zum Ladezustand.</p>
+                <div class="chart-notes detail">
+                    <p id="batteryHistoryGoal" hidden></p>
+                    <p id="batteryHistoryStatus" hidden></p>
+                    <p id="storageProfitItem" hidden>Möglicher Mehrerlös über die Preisvorschau · <output id="storageProfit">—</output></p>
+                    <dl id="storageProfitSources" class="battery-prices" hidden>
+                        <div><dt>Solarüberschuss</dt><dd id="storageSolarProfit">—</dd></div>
+                        <div><dt>Netzladung</dt><dd id="storageGridProfit">—</dd></div>
+                    </dl>
+                    <p id="storageProjectionDetail" hidden></p>
+                </div>
+            </section>
+        </div>
         <div class="side-panels">
         <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
             <h2 id="integrationTitle">Netzanschluss</h2>
@@ -328,22 +348,6 @@
             <canvas id="gridHistoryCanvas" role="img" aria-label="Netzverlauf in Kilowatt. Negative Werte zeigen Netzbezug, positive Werte Einspeisung."></canvas>
             <p id="gridHistoryEmpty" class="empty" hidden>Für den Verlauf die Netzleistungsvariablen im Symcon-Archiv aufzeichnen.</p>
             <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
-        </section>
-        <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-            <div class="heading"><h2 id="batteryHistoryTitle">Hausakku</h2><span id="batteryLevel" class="detail"></span></div>
-            <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Hausakku" hidden></progress>
-            <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Hausakkus in Prozent, letzte sechs Stunden"></canvas>
-            <p id="houseBatteryEmpty" class="detail" hidden>Für den Verlauf fehlen Archivmesswerte zum Ladezustand.</p>
-            <div class="chart-notes detail">
-                <p id="batteryHistoryGoal" hidden></p>
-                <p id="batteryHistoryStatus" hidden></p>
-                <p id="storageProfitItem" hidden>Möglicher Mehrerlös über die Preisvorschau · <output id="storageProfit">—</output></p>
-                <dl id="storageProfitSources" class="battery-prices" hidden>
-                    <div><dt>Solarüberschuss</dt><dd id="storageSolarProfit">—</dd></div>
-                    <div><dt>Netzladung</dt><dd id="storageGridProfit">—</dd></div>
-                </dl>
-                <p id="storageProjectionDetail" hidden></p>
-            </div>
         </section>
         <section id="batteryPanel" class="panel" aria-labelledby="batteryTitle" hidden>
             <h2 id="batteryTitle">Batterie · Netzladung</h2>
