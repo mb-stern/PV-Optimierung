@@ -48,29 +48,6 @@ final class PurchaseTariff
         return self::valid($high);
     }
 
-    public static function nextCheaper(int $now, DateTimeZone $zone, array $tariff, float $current): ?int
-    {
-        $start = self::minute($tariff['start']);
-        $end = self::minute($tariff['end']);
-        if (!$tariff['dual'] || $start === null || $end === null || $start === $end) {
-            return null;
-        }
-        $day = (new DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0);
-        $boundaries = [];
-        foreach ([$day, $day->modify('+1 day'), $day->modify('+2 days')] as $date) {
-            foreach ([0, $start, $end] as $minute) {
-                $boundaries[] = $date->setTime(intdiv($minute, 60), $minute % 60)->getTimestamp();
-            }
-        }
-        sort($boundaries);
-        foreach ($boundaries as $boundary) {
-            if ($boundary > $now && (self::at($boundary, $zone, $tariff)['total'] ?? INF) < $current) {
-                return $boundary;
-            }
-        }
-        return null;
-    }
-
     private static function minute(string $value): ?int
     {
         if (!preg_match('/^([01][0-9]|2[0-3]):([0-5][0-9])$/D', $value, $parts)) {

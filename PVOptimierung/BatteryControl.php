@@ -28,35 +28,15 @@ final class BatteryControl
         return EnergyManager::number($binding['signed'] ? $binding['power'] : $binding['mode']);
     }
 
-    public static function authority(array $binding, int $watts, ?int $holdMode = null): int
-    {
-        if ($binding['signed']) {
-            return $binding['invert'] ? -$watts : $watts;
-        }
-        return $watts > 0 ? $binding['charge'] : ($watts < 0 ? $binding['discharge'] : ($holdMode ?? $binding['idle']));
-    }
-
-    public static function apply(array $binding, int $watts, ?int $holdMode = null): void
+    public static function release(array $binding): void
     {
         if (!self::available($binding)) {
             throw new \RuntimeException('Speicher-Stellvariablen fehlen oder sind ungültig.');
         }
-        $next = self::authority($binding, $watts, $holdMode);
-        if ($binding['signed']) {
-            self::request($binding['power'], $next);
-            return;
-        }
-
-        $mode = self::current($binding);
-        // Go back to the normal operating mode before reversing charge direction.
-        if ($mode !== (float) $binding['idle'] && $mode !== (float) $next) {
+        if (!$binding['signed']) {
             self::request($binding['mode'], $binding['idle']);
-            $mode = (float) $binding['idle'];
         }
-        self::request($binding['power'], abs($watts));
-        if ($mode !== (float) $next) {
-            self::request($binding['mode'], $next);
-        }
+        self::request($binding['power'], 0);
     }
 
     private static function request(int $id, int $value): void

@@ -100,12 +100,6 @@
     .chart-notes { display: grid; gap: 3px; margin-top: 5px; }
     .chart-notes p { margin: 0; }
     .chart-notes:not(:has(> :not([hidden]))) { display: none; }
-    .price-context { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
-    .price-edit { margin-top: 7px; }
-    .price-edit summary { cursor: pointer; width: fit-content; }
-    .price-edit input { width: 7rem; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
-    .price-edit form { margin-top: 4px; }
-    #gridBreakEven { margin: 6px 0 0; }
     .ev-overview { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; margin: 10px 0; }
     .soc-meter { width: 100%; height: 8px; display: block; margin: 7px 0 9px; accent-color: var(--solar); }
     .soc-meter::-webkit-progress-bar { background: var(--line); border-radius: 8px; }
@@ -144,10 +138,8 @@
     .journal-context dt { font-size: 12px; color: var(--muted); }
     .journal-context dd { margin: 2px 0 0; overflow-wrap: anywhere; }
     .journal-context > div:first-child { flex: 0 0 100%; }
-    #storageProfit { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #houseBatteryCanvas { height: clamp(124px, 16vh, 158px); }
     #houseBatteryEmpty { margin: 5px 0 0; }
-    #batteryHistoryGoal::before { content: ''; display: inline-block; width: 14px; margin-right: 5px; border-top: 2px dashed var(--forecast); vertical-align: middle; }
     #gridHistoryDirection { margin: 4px 0 0; }
     @media (max-width: 600px) {
         main { padding: 8px; overflow-wrap: anywhere; }
@@ -191,13 +183,6 @@
                 <div id="controlHint" class="switch-hint" role="tooltip">Begrenzt die eingebundenen PV-Anlagen bei negativer Vergütung und verbleibender Netzeinspeisung. Bei Aus stellt das Modul die vorherigen Gerätewerte wieder her.</div>
             </div>
             <span id="controlFeedback" class="detail" role="status"></span>
-            <div class="switch-with-hint">
-                <button id="batteryArbitrageSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="batteryArbitrageLabel" aria-describedby="batteryArbitrageHint" disabled>
-                    <span id="batteryArbitrageLabel">Automatische Batterieregelung</span> · <strong id="batteryArbitrageValue" aria-hidden="true">—</strong>
-                </button>
-                <div id="batteryArbitrageHint" class="switch-hint" role="tooltip">Plant Laden und Entladen des Hausakkus nach Bezugspreis und Einspeisevergütung. Bei Aus übernimmt der Normalbetrieb des Speichers.</div>
-            </div>
-            <span id="batteryArbitrageFeedback" class="detail" role="status"></span>
             <div class="switch-with-hint">
                 <button id="wallboxSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="wallboxLabel" aria-describedby="wallboxHint wallboxStatus" disabled>
                     <span id="wallboxLabel">Automatische Wallboxregelung</span> · <strong id="wallboxValue" aria-hidden="true">—</strong>
@@ -285,29 +270,12 @@
                     <output id="compensation" aria-labelledby="compensationLabel">—</output>
                     <div class="detail" id="market">—</div>
                 </div>
-                <div class="chart-notes price-context detail">
-                    <p id="peakHint" hidden></p>
-                    <p id="priceThreshold" hidden></p>
-                </div>
                 <div class="price-plot">
                     <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
                     <div id="priceMarkers" class="event-pins" aria-label="Eingriffe im angezeigten Zeitraum"></div>
                 </div>
                 <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
                 <p id="marketError" class="detail" hidden></p>
-                <details class="price-edit">
-                    <summary>Hochpreis einstellen</summary>
-                    <form id="highPriceForm">
-                        <label for="highPriceDifference" class="detail">Mindestmarge über der Kostendeckung</label>
-                        <div class="control">
-                            <input id="highPriceDifference" type="number" min="0" step="any" required aria-describedby="highPriceUnit">
-                            <span id="highPriceUnit" class="detail"></span>
-                            <button id="highPriceSave" type="submit" disabled>Speichern</button>
-                            <span id="highPriceFeedback" class="detail" role="status"></span>
-                        </div>
-                    </form>
-                </details>
-                <p id="gridBreakEven" class="detail" hidden></p>
             </section>
             <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
                 <h2 id="integrationTitle">Netzanschluss</h2>
@@ -369,14 +337,7 @@
                 <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Hausakkus in Prozent, letzte sechs Stunden"></canvas>
                 <p id="houseBatteryEmpty" class="detail" hidden>Für den Verlauf fehlen Archivmesswerte zum Ladezustand.</p>
                 <div class="chart-notes detail">
-                    <p id="batteryHistoryGoal" hidden></p>
                     <p id="batteryHistoryStatus" hidden></p>
-                    <p id="storageProfitItem" hidden>Möglicher Mehrerlös über die Preisvorschau · <output id="storageProfit">—</output></p>
-                    <dl id="storageProfitSources" class="battery-prices" hidden>
-                        <div><dt>Solarüberschuss</dt><dd id="storageSolarProfit">—</dd></div>
-                        <div><dt>Netzladung</dt><dd id="storageGridProfit">—</dd></div>
-                    </dl>
-                    <p id="storageProjectionDetail" hidden></p>
                 </div>
             </section>
         </div>
@@ -391,8 +352,6 @@
     let priceInterval;
     let gridMinutes = 360;
     let vehicleGraphSoc = false;
-    let pendingDifference = null;
-    let differenceTimer;
     let journalDay;
     let journalCategory = 'all';
     let journalPage = 0;
@@ -421,7 +380,6 @@
     const plantColor = index => plantColors[index % plantColors.length];
     const switches = [
         {id: 'control', key: 'automaticControl', action: 'SetAutomaticControl', requested: null},
-        {id: 'batteryArbitrage', key: 'batteryArbitrage', action: 'SetBatteryArbitrage', requested: null},
         {id: 'wallbox', key: 'wallboxControl', action: 'SetWallboxControl', requested: null},
     ];
 
@@ -442,22 +400,6 @@
             }
             updateSwitch(control);
         }
-        const peak = state.peakHint;
-        const hasPeak = Number.isFinite(peak?.start) && Number.isFinite(peak?.end) && Number.isFinite(peak?.value);
-        get('peakHint').hidden = !hasPeak;
-        get('peakHint').textContent = hasPeak
-            ? (peak.planned ? 'Geplantes Einspeisefenster' : 'Hochpreisfenster in der Vorschau') + ' · '
-                + intervalLabel(peak) + ' · Basisvergütung bis ' + displayPrice(peak.value)
-            : '';
-        get('priceThreshold').hidden = !Number.isFinite(state.priceThreshold);
-        get('priceThreshold').textContent = Number.isFinite(state.priceThreshold)
-            ? 'Netzladeschwelle ab ' + number(state.priceThreshold * priceScale(), state.currency === 'CHF' ? 2 : 4).replace('.', ',')
-                + ' ' + priceUnit() + ' Basisvergütung' : '';
-        const breakEven = get('gridBreakEven');
-        breakEven.hidden = !Number.isFinite(state.gridBreakEven);
-        breakEven.textContent = breakEven.hidden ? '' : 'Netzladen kostendeckend ab ' + displayPrice(state.gridBreakEven) + ' Basisvergütung';
-        breakEven.title = 'Bezugspreis geteilt durch Speicherwirkungsgrad. Der Ökostrom-Zuschlag gilt für Solarstrom.';
-        renderHighPriceForm();
         renderWallbox();
         const integration = state.integration;
         get('integrationPanel').hidden = !integration;
@@ -478,27 +420,6 @@
                 return row;
             }));
         }
-        get('storageProfitItem').hidden = !Number.isFinite(state.projectedStorageProfit);
-        const storageCurrency = state.currency || 'EUR';
-        get('storageProfit').textContent = display(state.projectedStorageProfit, storageCurrency, 2);
-        const storageProjection = state.storageProjection;
-        get('storageProfitSources').hidden = !storageProjection;
-        const projectionDetail = get('storageProjectionDetail');
-        projectionDetail.hidden = !storageProjection;
-        if (storageProjection) {
-            const sourceSummary = (profit, energy) => display(profit, storageCurrency, 2) + ' · ' + display(energy, 'kWh', 2) + ' laden';
-            get('storageSolarProfit').textContent = storageProjection.solarForecastAvailable
-                ? sourceSummary(storageProjection.solarProfit, storageProjection.solarCharge) : 'Stundenprognose oder Hausverbrauch fehlt';
-            get('storageGridProfit').textContent = sourceSummary(storageProjection.gridProfit, storageProjection.gridCharge);
-            const parts = [display(storageProjection.capacity, 'kWh', 1) + ' nutzbar'];
-            if (storageProjection.feedIn > 0) {
-                parts.push('zusätzliche Einspeisung ' + display(storageProjection.feedIn, 'kWh', 2));
-            }
-            if (Number.isFinite(storageProjection.until)) {
-                parts.push('bis ' + date(storageProjection.until) + ' ' + hour(storageProjection.until));
-            }
-            projectionDetail.textContent = parts.join(' · ');
-        }
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
         const batteryPower = batteryHistory?.power;
@@ -507,8 +428,6 @@
         get('houseBatteryPowerLabel').textContent = batteryWatts === null || batteryWatts === 0 ? 'Leistung' : batteryWatts > 0 ? 'Lädt' : 'Entlädt';
         get('houseBatteryPower').textContent = display(batteryWatts === null ? null : Math.abs(batteryWatts) / 1000, 'kW');
         setSocMeter('houseSocMeter', batteryHistory?.level);
-        get('batteryHistoryGoal').hidden = !Number.isFinite(batteryHistory?.goal);
-        get('batteryHistoryGoal').textContent = Number.isFinite(batteryHistory?.goal) ? 'Ladeziel ' + display(batteryHistory.goal, '%', 1) : '';
         get('batteryHistoryStatus').hidden = !batteryHistory?.status;
         get('batteryHistoryStatus').textContent = batteryHistory?.status || '';
         get('power').textContent = display(state.power, 'kW');
@@ -575,15 +494,8 @@
         const active = state[control.key];
         const known = typeof active === 'boolean';
         const button = get(control.id + 'Switch');
-        const needsBattery = control.key === 'batteryArbitrage' && active === false && state.batteryArbitrageReady !== true;
         button.setAttribute('aria-checked', String(active === true));
-        button.disabled = !known || needsBattery || control.requested !== null || typeof requestAction !== 'function';
-        if (control.key === 'batteryArbitrage') {
-            const feedback = get('batteryArbitrageFeedback');
-            const hint = needsBattery ? state.batteryArbitrageIssue || 'Ein steuerbarer Speicher fehlt.' : '';
-            if (hint || feedback.textContent === control.hint) feedback.textContent = hint;
-            control.hint = hint;
-        }
+        button.disabled = !known || control.requested !== null || typeof requestAction !== 'function';
         get(control.id + 'Value').textContent = !known ? '—' : active ? 'Ein' : 'Aus';
     }
 
@@ -606,23 +518,6 @@
         const meter = get(id);
         meter.hidden = !Number.isFinite(level);
         if (!meter.hidden) meter.value = level;
-    }
-
-    function renderHighPriceForm() {
-        const input = get('highPriceDifference');
-        const value = state.highPriceDifference;
-        if (pendingDifference !== null && value === pendingDifference) {
-            pendingDifference = null;
-            clearTimeout(differenceTimer);
-            get('highPriceFeedback').textContent = 'Gespeichert';
-            delete input.dataset.edited;
-        }
-        if (!input.dataset?.edited && Number.isFinite(value)) {
-            input.value = String(Number((value * priceScale()).toFixed(5)));
-        }
-        input.max = String(1000 * priceScale());
-        get('highPriceUnit').textContent = priceUnit();
-        get('highPriceSave').disabled = !Number.isFinite(value) || pendingDifference !== null || typeof requestAction !== 'function';
     }
 
     function renderWallbox() {
@@ -1202,10 +1097,6 @@
             get('houseSocMeter').hidden = points.length > 0 || !Number.isFinite(battery.level);
             if (history) {
                 const chart = frame(history, [100], from, now, '%', hour);
-                if (Number.isFinite(battery.goal) && battery.goal >= 0 && battery.goal <= 100) {
-                    measured(history.ctx, [{time: from, value: battery.goal}, {time: now, value: battery.goal}],
-                        chart, 'forecast', now - from, [4, 4]);
-                }
                 measured(history.ctx, points, chart, 'solar', 600);
             }
         }
@@ -1230,20 +1121,6 @@
             const barsInDisplayUnit = rows.map(row => ({...row, value: row.value * factor}));
             const chart = frame(price, barsInDisplayUnit.map(row => row.value), from, to, priceUnit(), tickLabel, ticks);
             bars(price, barsInDisplayUnit, chart, from, to, 'price', now);
-            if (Number.isFinite(state.priceThreshold)) {
-                const y = chart.y((state.priceThreshold + (state.hknSurcharge ?? 0)) * factor);
-                if (price.top <= y && y <= price.bottom) {
-                    const {ctx, left, right} = price;
-                    ctx.save();
-                    ctx.strokeStyle = palette('solar');
-                    ctx.setLineDash([4, 4]);
-                    ctx.beginPath();
-                    ctx.moveTo(left, y);
-                    ctx.lineTo(right, y);
-                    ctx.stroke();
-                    ctx.restore();
-                }
-            }
             if (from <= now && now < to) marker(price.ctx, chart.x(now), price.top, price.bottom);
             priceReadout(price, rows, from, to, now);
             drawJournalMarkers(chart, from, to);
@@ -1283,25 +1160,6 @@
             draw();
         });
     }
-    get('highPriceDifference').addEventListener('input', event => {
-        event.target.dataset.edited = '1';
-        get('highPriceFeedback').textContent = '';
-    });
-    get('highPriceForm').addEventListener('submit', event => {
-        event.preventDefault();
-        if (get('highPriceSave').disabled) return;
-        const value = Number((get('highPriceDifference').valueAsNumber / priceScale()).toFixed(5));
-        if (!Number.isFinite(value) || value < 0 || value > 1000) return;
-        pendingDifference = value;
-        get('highPriceFeedback').textContent = 'Wird gespeichert …';
-        get('highPriceSave').disabled = true;
-        differenceTimer = setTimeout(() => {
-            pendingDifference = null;
-            get('highPriceFeedback').textContent = 'Keine Rückmeldung von Symcon.';
-            renderHighPriceForm();
-        }, 16000);
-        requestAction('SetHighPriceDifference', value);
-    });
     get('journalDate').addEventListener('change', event => {
         journalDay = event.target.value || undefined;
         journalPage = 0;

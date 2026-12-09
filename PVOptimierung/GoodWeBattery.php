@@ -6,8 +6,6 @@ namespace PVOptimization;
 
 final class GoodWeBattery
 {
-    public const SOLAR_CHARGE = 2;
-
     public static function binding(int $instance): ?array
     {
         return PlantBindings::isGoodWe($instance) ? [
@@ -16,7 +14,6 @@ final class GoodWeBattery
             'power' => EnergyManager::ident($instance, 'Addr47512'),
             'signed' => false,
             'idle' => 1, 'charge' => 11, 'discharge' => 12,
-            'invert' => false,
         ] : null;
     }
 }

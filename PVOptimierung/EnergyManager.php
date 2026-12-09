@@ -130,7 +130,6 @@ final class EnergyManager
             'loads' => $loads,
             'wallboxes' => $wallboxes,
             'configuredWallboxes' => count($wallboxRows),
-            'configuredBatteries' => count($batteryRows),
             'plannedLoad' => self::number($plannedLoadVariable),
             'plannedLoadVariable' => $plannedLoadVariable,
             'loadHysteresis' => max(0.0, (float) ($settings['Hysteresis'] ?? 0)),
