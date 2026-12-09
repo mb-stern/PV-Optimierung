@@ -106,7 +106,7 @@
     .price-edit input { width: 7rem; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
     .price-edit form { margin-top: 4px; }
     #gridBreakEven { margin: 6px 0 0; }
-    .ev-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 10px 0; }
+    .ev-overview { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; margin: 10px 0; }
     .soc-meter { width: 100%; height: 8px; display: block; margin: 7px 0 9px; accent-color: var(--solar); }
     .soc-meter::-webkit-progress-bar { background: var(--line); border-radius: 8px; }
     .soc-meter::-webkit-progress-value { background: var(--solar); border-radius: 8px; }
@@ -309,9 +309,9 @@
                 <div class="ev-overview">
                     <div><div class="detail">Ladestand</div><output id="vehicleSoc">—</output></div>
                     <div><div class="detail">Ladeleistung</div><output id="vehiclePower">—</output></div>
-                    <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded">—</output><div id="vehicleEstimateConfidence" class="detail" hidden>Vorläufige Schätzung</div></div>
+                    <div id="vehicleRemaining" hidden><div class="detail">Bis 100 % geschätzt</div><output id="vehicleEnergyNeeded">—</output></div>
                 </div>
-                <p id="vehicleFullCharge" class="detail" title="Hochgerechnet aus der gemessenen Ladeenergie für 0–100 %, inklusive Ladeverlusten." hidden>Geschätzte Akkukapazität · <strong id="vehicleFullChargeEnergy"></strong></p>
+                <p id="vehicleFullCharge" class="detail" title="Hochgerechnet aus der gemessenen Ladeenergie für 0–100 %, inklusive Ladeverlusten." hidden>Geschätzte Akkukapazität · <strong id="vehicleFullChargeEnergy"></strong><span id="vehicleEstimateConfidence" hidden> · vorläufig</span></p>
                 <p id="vehicleLearning" class="detail" hidden></p>
                 <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
                 <div class="charging-plan">
@@ -630,11 +630,11 @@
         get('vehiclePower').textContent = display(Number.isFinite(wallbox.power) ? wallbox.power / 1000 : null, 'kW');
         get('vehicleRemaining').hidden = !Number.isFinite(wallbox.energyToFull);
         get('vehicleEnergyNeeded').textContent = display(wallbox.energyToFull, 'kWh', 1);
-        get('vehicleEstimateConfidence').hidden = !wallbox.estimateProvisional;
         setSocMeter('vehicleSocMeter', wallbox.soc);
         const estimates = wallbox.estimates ?? [];
         get('vehicleFullCharge').hidden = !Number.isFinite(wallbox.estimatedCapacity);
         get('vehicleFullChargeEnergy').textContent = display(wallbox.estimatedCapacity, 'kWh', 1);
+        get('vehicleEstimateConfidence').hidden = !wallbox.estimateProvisional;
 
         const windows = wallbox.windows ?? [];
         get('vehicleWindows').replaceChildren(...windows.slice(0, 3).map(window => {
