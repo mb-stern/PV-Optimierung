@@ -90,7 +90,7 @@ Die Kachel nutzt je nach Breite eine, zwei oder drei Spalten. Auf breiten Bildsc
 
 ### Hausakku und Bezugstarif
 
-Der **Hausakku** in der Kachel zeigt den Ladezustand, die aktuelle Lade- oder Entladeleistung und den Verlauf aus dem Symcon-Archiv. Einen einzelnen Speicher übernimmt das Modul automatisch aus dem Energie Manager. Bei mehreren Speichern unter **Hausakku → Speicher für die Anzeige** den gewünschten Eintrag wählen. Für die Wallbox-Ladepause berücksichtigt die Überschussrechnung alle im Energie Manager zugeordneten Speicher.
+Der **Hausakku** in der Kachel übernimmt Ladestand und Lade- oder Entladeleistung automatisch aus dem Energie Manager. Der Verlauf stammt aus dem Symcon-Archiv. Bei mehreren Speichern zeigt die Kachel die gesamte Lade- oder Entladeleistung und den nach Kapazität gewichteten Ladestand. Fehlt ein Messwert oder eine Kapazität für die Berechnung, erscheint beim betroffenen Gesamtwert ein Strich. Für die Wallbox-Ladepause berücksichtigt die Überschussrechnung alle im Energie Manager zugeordneten Speicher.
 
 Die Speicherautomatik liegt beim Energie Manager oder Wechselrichter. Beim Update gibt der PV-Optimierer einen noch aktiven alten Speicherbefehl zurück, soweit er ihn weiterhin als eigenen Stellbefehl erkennt. Die frühere Mehrerlösvariable wird ausgeblendet und ihre Archivaufzeichnung bleibt erhalten.
 

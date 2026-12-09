@@ -422,6 +422,7 @@
         }
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
+        get('batteryHistoryTitle').textContent = batteryHistory?.count > 1 ? 'Hausakkus gesamt' : 'Hausakku';
         const batteryPower = batteryHistory?.power;
         const batteryWatts = Number.isFinite(batteryPower) ? Math.round(batteryPower) : null;
         get('batteryLevel').textContent = display(batteryHistory?.level, '%', 1);

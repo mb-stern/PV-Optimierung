@@ -71,7 +71,6 @@ class PVOptimierung extends IPSModule
         $this->RegisterPropertyInteger('ControlVariable', 0);
         $this->RegisterPropertyInteger('EnergyManagerInstance', 0);
         $this->RegisterPropertyInteger('WallboxSelection', 0);
-        $this->RegisterPropertyInteger('BatterySelection', 0);
         $this->RegisterPropertyString('PurchaseTariffType', 'fixed');
         $this->RegisterPropertyString('PurchaseTariffInput', 'total');
         foreach (self::PURCHASE_PRICE_FIELDS as $field) {
@@ -204,7 +203,7 @@ class PVOptimierung extends IPSModule
             $config['PeakPushVisualizations'] = json_encode([['Instance' => $legacy, 'Enabled' => true]], JSON_THROW_ON_ERROR);
         }
         $removedSettings = [
-            'PeakPushVisualization', 'PeakPushEnabled', 'PeakPushHours', 'BatteryArbitrage', 'Batteries', 'MinimumSalePrice',
+            'PeakPushVisualization', 'PeakPushEnabled', 'PeakPushHours', 'BatteryArbitrage', 'BatterySelection', 'Batteries', 'MinimumSalePrice',
             'MinimumBatteryMargin', 'HighPriceDifference', 'HighPriceDifferenceRappen', 'BatteryControlMode',
             'BatteryPowerAction', 'BatteryPowerInvert', 'BatteryModeAction', 'BatteryIdleMode', 'BatteryChargeMode',
             'BatteryDischargeMode', 'BatteryChargeLimitVariable', 'BatteryDischargeLimitVariable', 'BatteryChargeMaximum',
@@ -278,9 +277,6 @@ class PVOptimierung extends IPSModule
                     $this->dynamicPurchaseTariff()
                 );
                 $element['items'] = $this->tariffFormItems($element['items'], $visibility, $currency);
-            } elseif (($element['name'] ?? '') === 'BatterySelection') {
-                $element['options'] = $this->batteryChoices($energy);
-                $element['visible'] = count($energy['batteries']) > 1 || $this->ReadPropertyInteger('BatterySelection') !== 0;
             } elseif (($element['name'] ?? '') === 'PriceHknRappen') {
                 $element['visible'] = $currency === 'CHF';
             } elseif (($element['name'] ?? '') === 'CompensationSettings' && $currency !== 'EUR') {
@@ -1404,34 +1400,43 @@ class PVOptimierung extends IPSModule
 
     private function energy(): array
     {
-        $energy = EnergyManager::read($this->ReadPropertyInteger('EnergyManagerInstance'));
-        $key = $this->ReadPropertyInteger('BatterySelection');
-        $soleBattery = count($energy['batteries']) === 1 ? array_key_first($energy['batteries']) : 0;
-        if ($key === 0) {
-            $key = $soleBattery;
-        }
-        $energy['battery'] = $energy['batteries'][$key] ?? null;
-        return $energy;
+        return EnergyManager::read($this->ReadPropertyInteger('EnergyManagerInstance'));
     }
 
-    private function batteryChoices(array $energy): array
+    private function batteryHistory(array $batteries, array $series): ?array
     {
-        $options = [['value' => 0, 'caption' => 'Automatisch bei genau einem Speicher']];
-        foreach ($energy['batteries'] as $key => $battery) {
-            $options[] = ['value' => $key, 'caption' => $this->batteryLabel($battery)];
+        if ($batteries === []) {
+            return null;
         }
-        $source = $this->ReadPropertyInteger('BatterySelection');
-        if ($source !== 0 && !isset($energy['batteries'][$source])) {
-            $options[] = ['value' => $source, 'caption' => 'Zuordnung fehlt im Energie Manager (#' . abs($source) . ')'];
+        $count = count($batteries);
+        $powerReadings = array_column($batteries, 'power', 'powerVariable');
+        $history = [
+            'count' => $count,
+            'power' => in_array(null, $powerReadings, true) ? null : array_sum($powerReadings),
+            'level' => null,
+            'samples' => [],
+        ];
+        $weights = $levels = $validSeries = [];
+        foreach ($batteries as $battery) {
+            $id = $battery['levelVariable'];
+            $capacity = $count === 1 ? 1.0 : $battery['capacity'];
+            if ($id <= 0 || !is_finite($capacity) || $capacity <= 0) {
+                return $history;
+            }
+            $weights[$id] = ($weights[$id] ?? 0.0) + $capacity;
+            $levels[$id] = $battery['soc'];
+            $validSeries[$id] = array_filter($series[$id] ?? [], static fn(float $value): bool => $value >= 0 && $value <= 100);
         }
-        return $options;
-    }
-
-    private function batteryLabel(array $battery): string
-    {
-        $instance = $battery['instance'];
-        return $instance > 0 ? IPS_GetLocation($instance) . ' (#' . $instance . ')'
-            : $battery['name'] . ' · Ladezustand #' . abs($battery['key']);
+        $capacity = array_sum($weights);
+        foreach ($weights as &$weight) {
+            $weight /= $capacity;
+        }
+        unset($weight);
+        if (!in_array(null, $levels, true)) {
+            $history['level'] = array_sum(array_map(static fn(int $id): float => $levels[$id] * $weights[$id], array_keys($levels)));
+        }
+        $history['samples'] = ArchiveHistory::points($weights, $validSeries);
+        return $history;
     }
 
     private function forecastRows(): array
@@ -1710,11 +1715,12 @@ class PVOptimierung extends IPSModule
         $power = $this->measure($plants);
         $manual = $this->manualControls($now);
         $manualPV = $manual['pv'] ?? null;
-        $battery = $energy['battery'];
         $wallbox = $this->selectedWallbox($energy);
         $plugVariable = $wallbox['plugVariable'] ?? 0;
-        $levelVariable = $battery['levelVariable'] ?? 0;
-        $historyIds = [...array_keys($energy['gridMeters']), $levelVariable, $wallbox['powerVariable'] ?? 0, $wallbox['socVariable'] ?? 0, $plugVariable];
+        $historyIds = [
+            ...array_keys($energy['gridMeters']), ...array_column($energy['batteries'], 'levelVariable'),
+            $wallbox['powerVariable'] ?? 0, $wallbox['socVariable'] ?? 0, $plugVariable,
+        ];
         $archiveID = ArchiveHistory::instance();
         $archiveCache = json_decode($this->GetBuffer('ArchiveCharts'), true) ?? [];
         $archive = $archiveCache['history'] ?? [];
@@ -1728,12 +1734,7 @@ class PVOptimierung extends IPSModule
             $this->SetBuffer('ArchiveCharts', json_encode($newCache, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
         }
         unset($state['samples'], $state['plantSamples'], $state['measurement'], $state['batteryHistory'], $state['gridHistory']);
-        $batterySeries = array_filter($series[$levelVariable] ?? [], static fn(float $value): bool => $value >= 0 && $value <= 100);
-        $batteryHistory = $levelVariable > 0 ? [
-            'level' => $battery['soc'],
-            'power' => $battery['power'],
-            'samples' => ArchiveHistory::points([$levelVariable => 1.0], [$levelVariable => $batterySeries]),
-        ] : null;
+        $batteryHistory = $this->batteryHistory($energy['batteries'], $series);
         $gridSamples = ArchiveHistory::points($energy['gridMeters'], $series);
         $storedJournal = $this->ReadAttributeString('ControlJournal');
         $journal = new ControlJournal(json_decode($storedJournal, true) ?? [], $now);
@@ -2155,6 +2156,7 @@ class PVOptimierung extends IPSModule
             array_column($energy['loads'], 'powerVariable'),
             array_column($energy['loads'], 'commandVariable'),
             array_column($energy['batteries'], 'powerVariable'),
+            array_column($energy['batteries'], 'levelVariable'),
             array_column($energy['wallboxes'], 'socVariable'),
             $plants === [] ? [$this->ReadPropertyInteger('PowerVariable')] : array_column($plants, 'power'),
             [$energy['plannedLoadVariable'] ?? 0]

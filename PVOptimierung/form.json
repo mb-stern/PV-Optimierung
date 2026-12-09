@@ -236,15 +236,6 @@
         },
         {
             "type": "ExpansionPanel",
-            "name": "StorageSection",
-            "caption": "Hausakku",
-            "items": [
-                {"type": "Label", "caption": "Die Kachel zeigt Ladezustand und Leistung aus dem Energie Manager. Die Speichersteuerung erfolgt über den Energie Manager oder den Wechselrichter."},
-                {"type": "Select", "name": "BatterySelection", "caption": "Speicher für die Anzeige", "options": [{"value": 0, "caption": "Automatisch bei genau einem Speicher"}]}
-            ]
-        },
-        {
-            "type": "ExpansionPanel",
             "name": "PurchaseTariffSettings",
             "caption": "Bezugstarif",
             "items": [
