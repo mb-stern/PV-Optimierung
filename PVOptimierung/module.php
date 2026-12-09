@@ -465,7 +465,8 @@ class PVOptimierung extends IPSModule
 
     private function configurationIssues(array $energy, array $exchange): array
     {
-        $batteryPricing = $this->batteryArbitrageEnabled();
+        $batteryPricing = $energy['available'] && $this->batteryArbitrageEnabled()
+            && ($energy['configuredBatteries'] > 0 || $this->ReadPropertyInteger('BatterySelection') !== 0 || $this->batterySettings() !== []);
         $peakPush = $this->ReadPropertyBoolean('PeakPushEnabled');
         $issues = [];
         if (!$energy['available']) {
@@ -511,8 +512,9 @@ class PVOptimierung extends IPSModule
                 if ($battery['direct']) {
                     $issues[] = 'Der Energie Manager steuert den Speicher direkt. Für die Preisregelung der PV-Optimierung den Speicher dort indirekt zuordnen.';
                 }
-                if (!is_finite($battery['capacity']) || $battery['capacity'] <= 0 || $battery['soc'] === null || $battery['power'] === null) {
-                    $issues[] = 'Für den Speicher im Energie Manager Kapazität, Ladezustand und aktuelle Batterieleistung hinterlegen.';
+                $missing = $this->batteryMeterIssues($battery);
+                if ($missing !== []) {
+                    $issues[] = 'Batterieregelung · Im Energie Manager für ' . $battery['name'] . ' prüfen: ' . implode(', ', $missing) . '.';
                 }
                 if ($battery['configurationCount'] > 1 || ($battery['configurationCount'] === 0 && $battery['nativeBinding'] === null)) {
                     $issues[] = 'Für den ausgewählten Speicher genau eine Zeile in der Tabelle Batteriespeicher zuordnen.';
@@ -538,28 +540,29 @@ class PVOptimierung extends IPSModule
                 }
             }
         }
-        array_push($issues, ...$this->plantConfigurationIssues($energy), ...$this->forecastConfigurationIssues());
+        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
+        array_push($issues, ...$this->plantConfigurationIssues($energy, $plants), ...$this->wallboxConfigurationIssues($energy, $plants),
+            ...$this->forecastConfigurationIssues());
         return $issues;
     }
 
-    private function plantConfigurationIssues(array $energy): array
+    private function plantConfigurationIssues(array $energy, array $plants): array
     {
-        $plants = PlantBindings::resolve(json_encode($this->plantSettings($energy), JSON_THROW_ON_ERROR), $this->InstanceID);
         $issues = [];
         foreach ($plants as $plant) {
             if (EnergyManager::number($plant['power']) === null) {
                 $issues[] = 'Für ' . $plant['name'] . ' eine gültige PV-Leistungsvariable zuordnen.';
             }
         }
-        if ($plants === [] && ($energy['available'] || $this->ReadPropertyInteger('PowerVariable') > 0)
-            && EnergyManager::number($this->ReadPropertyInteger('PowerVariable')) === null) {
-            $issues[] = 'Für die PV-Anzeige die Leistung der Anlagen im Energie Manager oder unter PV-Anlagen zuordnen.';
+        $legacyPower = $this->ReadPropertyInteger('PowerVariable');
+        if ($plants === [] && $legacyPower > 0 && EnergyManager::number($legacyPower) === null) {
+            $issues[] = 'PV-Anzeige · Die zugeordnete PV-Leistungsvariable prüfen.';
         }
-        if (!$this->automaticControlEnabled()) {
+        if (!$this->automaticControlEnabled() || ($plants === [] && $legacyPower === 0 && $this->ReadPropertyInteger('ControlVariable') === 0)) {
             return $issues;
         }
-        if ($energy['export'] === null) {
-            $issues[] = 'Für die PV-Abregelung muss der Energie Manager die aktuelle Netzeinspeisung liefern.';
+        if ($energy['available'] && $energy['export'] === null) {
+            $issues[] = 'PV-Abregelung · Im Energie Manager unter Zähler die Netzeinspeisung in Watt zuordnen.';
         }
         if ($plants !== [] && array_unique(array_column($plants, 'mode')) === ['monitor']) {
             $issues[] = 'Für die aktive PV-Regelung mindestens eine Anlage mit Stellbefehl und Abregelungsgrenze einrichten.';
@@ -573,6 +576,78 @@ class PVOptimierung extends IPSModule
         foreach ($perPlant as $index => $result) {
             if ($plants[$index]['mode'] !== 'monitor' && !str_ends_with($result, ' würde angefordert')) {
                 $issues[] = $plants[$index]['name'] . ' · ' . $result . '.';
+            }
+        }
+        return $issues;
+    }
+
+    private function batteryMeterIssues(array $battery, bool $capacityRequired = true): array
+    {
+        return array_keys(array_filter([
+            'Kapazität (kWh)' => $capacityRequired && (!is_finite($battery['capacity']) || $battery['capacity'] <= 0),
+            'Ladestand (%)' => $battery['soc'] === null,
+            'aktuelle Batterieleistung (W)' => $battery['power'] === null,
+        ]));
+    }
+
+    private function wallboxConfigurationIssues(array $energy, array $plants): array
+    {
+        if (!$energy['available'] || !$this->ReadAttributeBoolean('WallboxControl')
+            || ($energy['configuredWallboxes'] === 0 && $this->ReadPropertyInteger('WallboxSelection') === 0)) {
+            return [];
+        }
+        $wallbox = $this->selectedWallbox($energy);
+        if ($wallbox === null) {
+            return ['Wallboxregelung · Die Wallbox im Energie Manager prüfen und unter Energie Manager und Netzanschluss auswählen.'];
+        }
+
+        $issues = [];
+        $manager = $this->ReadPropertyInteger('EnergyManagerInstance');
+        if ($energy['import'] === null || $energy['export'] === null) {
+            $issues[] = 'Wallboxregelung · Im Energie Manager unter Zähler Netzbezug und Netzeinspeisung in Watt zuordnen.';
+        }
+        if ($wallbox['power'] === null) {
+            $issues[] = 'Wallboxregelung · Im Energie Manager bei der Wallbox Aktueller Verbrauch (W) zuordnen.';
+        }
+        if ($wallbox['mode'] === null) {
+            $issues[] = 'Wallboxregelung · Die Modusvariable der Wallbox im Energie Manager prüfen.';
+        }
+        if (!EnergyManager::loadActionAvailable($wallbox['enable'], $manager, [0])
+            || !EnergyManager::loadActionAvailable($wallbox['price'], $manager, [2])) {
+            $issues[] = 'Wallboxregelung · Im Energie Manager die schaltbaren Werte für Günstiges Laden prüfen.';
+        }
+        if (!is_finite($wallbox['maximumPower']) || $wallbox['maximumPower'] <= 0) {
+            $issues[] = 'Wallboxregelung · Im Energie Manager Phasen und maximalen Ladestrom der Wallbox prüfen.';
+        }
+
+        $pause = EnergyManager::ident($this->InstanceID, 'WallboxChargePause');
+        if ($pause <= 1 || EnergyManager::wallboxConditionsWithoutPause($energy['loads'], $wallbox['modeVariable'], $pause) === null) {
+            return $issues;
+        }
+        if (!is_finite($wallbox['minimumPower']) || $wallbox['minimumPower'] <= 0 || $wallbox['minimumPower'] > $wallbox['maximumPower']) {
+            $issues[] = 'Wallbox-Ladepause · Im Energie Manager den minimalen Ladestrom der Wallbox prüfen.';
+        }
+        if ($wallbox['socVariable'] <= 1 || !IPS_VariableExists($wallbox['socVariable'])
+            || !in_array(IPS_GetVariable($wallbox['socVariable'])['VariableType'], [1, 2], true)) {
+            $issues[] = 'Wallbox-Ladepause · Im Energie Manager den Fahrzeug-Ladestand (%) zuordnen.';
+        }
+        if ($wallbox['plugVariable'] <= 1 || !IPS_VariableExists($wallbox['plugVariable']) || !is_bool($wallbox['plugged'])) {
+            $issues[] = 'Wallbox-Ladepause · Die Wallbox-Zuordnung im Energie Manager und den erkannten Steckerstatus prüfen.';
+        }
+        if ($this->measure($plants) === null) {
+            $issues[] = 'Wallbox-Ladepause · PV-Leistung im Energie Manager oder unter PV-Anlagen zuordnen.';
+        }
+        $sources = $this->forecastSources(new DateTimeZone(date_default_timezone_get()));
+        if (!array_filter($sources, static fn(array $source): bool => $source['hourly'] || $source['provider'] === 'solcast')) {
+            $issues[] = 'Wallbox-Ladepause · Eine stündliche Solarprognose einrichten.';
+        }
+        if (ArchiveHistory::instance() <= 0) {
+            $issues[] = 'Wallbox-Ladepause · Das Symcon-Archiv für das Lernen der Fahrzeug-Ladeenergie einrichten.';
+        }
+        foreach ($energy['batteries'] as $battery) {
+            $missing = $this->batteryMeterIssues($battery, ($battery['soc'] ?? 0) < 100);
+            if ($missing !== []) {
+                $issues[] = 'Wallbox-Ladepause · Im Energie Manager für ' . $battery['name'] . ' prüfen: ' . implode(', ', $missing) . '.';
             }
         }
         return $issues;

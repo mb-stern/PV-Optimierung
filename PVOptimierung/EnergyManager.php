@@ -41,8 +41,9 @@ final class EnergyManager
             }
         }
 
+        $batteryRows = self::rows($settings, 'Batteries');
         $batteries = [];
-        foreach (self::rows($settings, 'Batteries') as $row) {
+        foreach ($batteryRows as $row) {
             $id = (int) ($row['InstanceID'] ?? 0);
             $device = $id > 1 && IPS_InstanceExists($id) ? $id : 0;
             $level = (int) ($row['LevelVariableID'] ?? 0);
@@ -67,9 +68,10 @@ final class EnergyManager
             ];
         }
 
+        $wallboxRows = self::rows($settings, 'EVs');
         $loads = $wallboxes = [];
-        foreach (['Consumers', 'EVs'] as $group) {
-            foreach (self::rows($settings, $group) as $row) {
+        foreach (['Consumers' => self::rows($settings, 'Consumers'), 'EVs' => $wallboxRows] as $group => $rows) {
+            foreach ($rows as $row) {
                 $id = (int) ($row['VariableID'] ?? 0);
                 $meter = (int) ($row['CurrentUsageVariableID'] ?? 0);
                 $mode = $id > 1 ? self::ident($instance, 'Mode' . $id) : 0;
@@ -127,6 +129,8 @@ final class EnergyManager
             'batteries' => $batteries,
             'loads' => $loads,
             'wallboxes' => $wallboxes,
+            'configuredWallboxes' => count($wallboxRows),
+            'configuredBatteries' => count($batteryRows),
             'plannedLoad' => self::number($plannedLoadVariable),
             'plannedLoadVariable' => $plannedLoadVariable,
             'loadHysteresis' => max(0.0, (float) ($settings['Hysteresis'] ?? 0)),

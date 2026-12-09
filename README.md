@@ -14,7 +14,9 @@ Die PV-Optimierung ergänzt den Symcon Energie Manager um einspeiseorientierte F
 
 ### Daten aus dem Energie Manager
 
-Der Energie Manager liefert die zugeordneten PV-Leistungen, Netzwerte im relativen Modus, Marktdaten, Verbraucher und die Messwerte des GoodWe-Speichers. Hinweise im Formular nennen bei Bedarf den Ort der fehlenden Einstellung, etwa **Energiepreise** im Energie Manager, den Wechselkurs im PV-Modul oder eine fehlende Stellvariable am Wechselrichter.
+Der Energie Manager liefert Marktdaten, Netzwerte im relativen Modus, Verbraucher und Wallboxdaten. Bei zugeordneten PV-Anlagen und Speichern nutzt das Modul die vorhandenen Gerätevariablen für Messung und Steuerung. Im Energie Manager zugeordnete PV-Messwerte dienen als Grundlage, bis eigene PV-Anlagen im Modul ausgewählt sind.
+
+**Konfiguration prüfen** nennt fehlende Daten bei der betroffenen Funktion. Für die PV-Abregelung wird die Netzeinspeisung geprüft. Für die Batterieregelung werden Bezugs- und Einspeisepreis sowie Mess- und Stellwerte des ausgewählten Speichers geprüft. Für die Wallboxregelung werden Netzleistung, Ladeleistung und Freigaben im Energie Manager geprüft. Für eine verknüpfte Ladepause kommen der Fahrzeug-Ladestand, der erkannte Steckerstatus, das Archiv und die Stundenprognose hinzu. Hinweise zu einer Regelung erscheinen für eingerichtete Geräte, wenn deren Automatik eingeschaltet ist.
 
 **PV-Anlagen aus dem Energie Manager übernehmen** übernimmt die Messwerte in die bearbeitbare Anlagenliste und lässt bestehende Zuordnungen bestehen. Neue Zeilen liefern zunächst Messwerte. Unter **PV-Anlagen** lassen sich GoodWe- und Hoymiles-OpenDTU-Instanzen auch manuell auswählen. Die zugehörige Leistung wird automatisch gefunden. Eine explizit gewählte numerische Leistungsvariable mit Einheit **W** oder **kW** hat Vorrang.
 
