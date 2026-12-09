@@ -187,7 +187,7 @@
                 <button id="wallboxSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="wallboxLabel" aria-describedby="wallboxHint wallboxStatus" disabled>
                     <span id="wallboxLabel">Automatische Wallboxregelung</span> · <strong id="wallboxValue" aria-hidden="true">—</strong>
                 </button>
-                <div id="wallboxHint" class="switch-hint" role="tooltip">Bevorzugt das Laden im Minuspreisfenster. Bei passender Prognose kann die Wallbox vorher pausieren. Bei Aus übernimmt der Energie Manager.</div>
+                <div id="wallboxHint" class="switch-hint" role="tooltip">Plant bei ausreichendem Solarüberschuss eine Ladepause bis zum Minuspreisfenster. Ab Fensterbeginn regelt der Energie Manager wieder wie gewohnt.</div>
             </div>
             <span id="wallboxFeedback" class="detail" role="status"></span>
             <details id="journalPanel" class="journal">
@@ -464,8 +464,8 @@
         renderDailyForecast('tomorrow', 'tomorrowForecastDetail', state.tomorrow, 1);
         get('status').textContent = state.status ?? 'Daten werden vorbereitet';
         get('status').hidden = state.status === '';
-        get('wallboxStatus').textContent = state.wallboxStatus || '';
-        get('wallboxStatus').hidden = !state.wallboxStatus || Boolean(state.wallbox);
+        get('wallboxStatus').textContent = state.wallboxNotice || state.wallboxStatus || '';
+        get('wallboxStatus').hidden = Boolean(state.wallbox) || !get('wallboxStatus').textContent;
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
         const nextForecast = get('nextForecast');
         nextForecast.hidden = !Number.isFinite(state.nextForecast);
@@ -558,20 +558,19 @@
             return row;
         }));
         let plan = state.wallboxStatus || (wallbox.pricesAvailable ? 'Energie Manager übernimmt' : 'Einspeisevorschau fehlt');
-        let details = state.wallboxPauseStatus || '';
+        let details = '';
         if (full) {
             plan = 'Ladeziel erreicht';
-            details = '';
         } else if (pause) {
             plan = 'Ladepause bis ' + date(pause.start) + ' ' + hour(pause.start) + ' Uhr';
             details = display(pause.available, 'kWh', 1) + ' PV-Überschuss erwartet';
         } else if (wallbox.plugged === false) {
             plan = 'Kein Fahrzeug angeschlossen';
-        } else if (state.wallboxPriceRelease) {
-            plan = 'Ladefreigabe im Minuspreisfenster';
         } else if (wallbox.power > 50) {
+            details = state.wallboxStatus || '';
             plan = 'Lädt über Energie Manager';
         }
+        details = [details, state.wallboxNotice].filter(Boolean).join(' · ');
         get('vehiclePlan').textContent = plan;
         get('vehiclePlanDetails').textContent = details;
         get('vehiclePlanDetails').hidden = details === '';

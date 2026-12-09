@@ -95,7 +95,6 @@ final class EnergyManager
                         $openWB = ($row['Template'] ?? '') === 'openwb###series2' ? (int) ($row['InstanceID'] ?? 0) : 0;
                         $wallboxes[$mode] = $loads[$mode] + [
                             'enable' => self::ident($instance, 'CheapChargeActive' . $id),
-                            'price' => self::ident($instance, 'CheapChargeValue' . $id),
                             'overnight' => self::ident($instance, 'OvernightChargeActive' . $id),
                             'lockedUntil' => ($row['ForceCondition'] ?? false) ? 0 : (int) self::number(self::ident($instance, 'LockedUntil' . $id)),
                             'socVariable' => (int) ($row['SoC'] ?? 0),
@@ -346,7 +345,7 @@ final class EnergyManager
             $end = (int) $slot['end'];
             $price = ((float) $slot['price'] - $base) * 10 / $factor;
             if ($start > 0 && $end > $start && $end - $start <= 3600 && is_finite($price)) {
-                $rows[$start] = ['start' => $start, 'end' => $end, 'value' => $price, 'sourcePrice' => (float) $slot['price']];
+                $rows[$start] = ['start' => $start, 'end' => $end, 'value' => $price];
             }
         }
         if ($rows === []) {
