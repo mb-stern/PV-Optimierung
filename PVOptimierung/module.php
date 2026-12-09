@@ -2925,21 +2925,21 @@ class PVOptimierung extends IPSModule
         }
         $exportLimit = max(50.0, $goodWeLimit ?? 0);
         $excess = $energy['export'] > $exportLimit;
+        if (!$excess && $stage === []) {
+            unset($state['pvSurplusWait']);
+            return [null, false, 'Netzeinspeisung innerhalb der Abregelungsgrenze'];
+        }
         // A limit can hide the surplus the next consumer needs to see.
         $offeredSurplus = max($energy['export'], $stage['offeredSurplus'] ?? 0);
-        $consumer = $excess || $stage !== [] ? EnergyManager::availableSurplusConsumer($energy, $offeredSurplus, 50.0) : null;
-        if ($consumer !== null) {
-            unset($state['pvCurtailment'], $state['pvSurplusWait']);
-            return [null, false, 'PV-Abregelung wartet · ' . $consumer . ' kann Überschuss nutzen'];
+        $released = array_filter($energy['loads'], static fn(array $load): bool =>
+            $load['mode'] === EnergyManager::LOAD_AUTOMATIC && EnergyManager::conditionPassing($load['condition']));
+        $consumers = EnergyManager::availableSurplusConsumers($energy, $released, $offeredSurplus, 50.0);
+        $settled = $this->consumersSettled($state, $energy, array_keys($released), $consumers, $now);
+        if (!$settled && $consumers !== []) {
+            unset($state['pvCurtailment']);
+            return [null, false, 'PV-Abregelung wartet auf ' . implode(', ', $consumers)];
         }
-        if (!$excess) {
-            unset($state['pvSurplusWait']);
-        }
-        if ($stage === []) {
-            if (!$excess) {
-                return [null, false, 'Netzeinspeisung innerhalb der Abregelungsgrenze'];
-            }
-        } elseif ($energy['import'] !== null && $energy['import'] > 50 && $energy['export'] <= 50) {
+        if ($stage !== [] && $energy['import'] !== null && $energy['import'] > 50 && $energy['export'] <= 50) {
             $stage['importSince'] ??= $now;
             if ($now - $stage['importSince'] >= 45) {
                 unset($state['pvCurtailment']);
@@ -2948,7 +2948,7 @@ class PVOptimierung extends IPSModule
         } else {
             unset($stage['importSince']);
         }
-        if ($excess && !($stage['all'] ?? false) && !$this->consumersSettled($state, $energy, $now)) {
+        if ($excess && !($stage['all'] ?? false) && !$settled) {
             if ($stage !== []) {
                 $state['pvCurtailment'] = $stage;
             }
@@ -2963,7 +2963,7 @@ class PVOptimierung extends IPSModule
         return [false, !$stage['all'], ''];
     }
 
-    private function consumersSettled(array &$state, array $energy, int $now): bool
+    private function consumersSettled(array &$state, array $energy, array $released, array $consumers, int $now): bool
     {
         if ($energy['loads'] === []) {
             unset($state['pvSurplusWait']);
@@ -2971,8 +2971,15 @@ class PVOptimierung extends IPSModule
         }
         $measurements = ['planned' => $energy['plannedLoad'] ?? null]
             + array_map(static fn(array $load): ?float => $load['power'], $energy['loads']);
-        $previous = $state['pvSurplusWait']['measurements'] ?? [];
-        $changed = count($measurements) !== count($previous);
+        $controls = array_map(static function (array $load): array {
+            $command = $load['command'] ?? null;
+            return [$load['mode'], is_numeric($command) ? (string) $command : $command];
+        }, $energy['loads']);
+        $wait = $state['pvSurplusWait'] ?? [];
+        $previous = $wait['measurements'] ?? [];
+        $changed = count($measurements) !== count($previous) || $controls !== ($wait['controls'] ?? [])
+            || $released !== ($wait['released'] ?? [])
+            || array_diff_key($consumers, $wait['consumers'] ?? []) !== [];
         foreach ($measurements as $id => $watts) {
             $last = $previous[$id] ?? null;
             if (!array_key_exists($id, $previous) || ($watts === null) !== ($last === null)
@@ -2982,9 +2989,12 @@ class PVOptimierung extends IPSModule
             }
         }
         if ($changed) {
-            $state['pvSurplusWait'] = ['since' => $now, 'measurements' => $measurements];
+            $state['pvSurplusWait'] = [
+                'since' => $now, 'measurements' => $measurements, 'controls' => $controls, 'released' => $released, 'consumers' => $consumers,
+            ];
         }
-        return $now - $state['pvSurplusWait']['since'] >= max(45, $energy['updateInterval'] ?? 0);
+        $interval = $energy['updateInterval'] ?? 0;
+        return $now - $state['pvSurplusWait']['since'] >= ($interval > 0 ? 2 * $interval : 60);
     }
 
     private function automaticControlEnabled(): bool

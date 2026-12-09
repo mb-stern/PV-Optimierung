@@ -197,23 +197,23 @@ final class EnergyManager
         return $variables;
     }
 
-    public static function availableSurplusConsumer(array $energy, float $surplus, float $tolerance): ?string
+    public static function availableSurplusConsumers(array $energy, array $releasedLoads, float $surplus, float $tolerance): array
     {
         $hysteresis = $energy['loadHysteresis'] ?? 0.0;
         if ($surplus <= $tolerance || $surplus < $hysteresis) {
-            return null;
+            return [];
         }
-        foreach ($energy['loads'] as $id => $load) {
+        $consumers = [];
+        foreach ($releasedLoads as $id => $load) {
             $command = $load['command'] ?? null;
             $maximum = $load['surplusMaximum'] ?? 0;
-            if ($load['mode'] !== self::LOAD_AUTOMATIC || !is_finite($maximum)
-                || $maximum <= $tolerance || !self::conditionPassing($load['condition'])) {
+            if (!is_finite($maximum) || $maximum <= $tolerance) {
                 continue;
             }
             $power = max(0.0, $load['power'] ?? 0.0);
             if (is_bool($command)) {
                 if (!$command && $maximum - $power > $tolerance && $surplus >= $maximum - $power) {
-                    return $load['name'];
+                    $consumers[$id] = $load['name'];
                 }
                 continue;
             }
@@ -234,10 +234,10 @@ final class EnergyManager
                 continue;
             }
             if ($maximum - $power > $tolerance && $surplus >= max($tolerance, $minimum - $power)) {
-                return $load['name'];
+                $consumers[$id] = $load['name'];
             }
         }
-        return null;
+        return $consumers;
     }
 
     public static function wallboxConditionsWithoutPause(array $loads, int $mode, int $pause): ?array
