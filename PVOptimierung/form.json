@@ -7,7 +7,9 @@
             "items": [
                 {"type": "SelectInstance", "name": "EnergyManagerInstance", "caption": "Energie Manager als gemeinsame Datenquelle", "validModules": ["{2E863560-5434-7166-C3F6-111D5D471A43}"]},
                 {"type": "Button", "caption": "Energie Manager finden", "onClick": "echo PVOPT_FindEnergyManager($id);", "link": false},
-                {"type": "Select", "name": "WallboxSelection", "caption": "Wallbox für Anzeige und Regelung", "visible": false, "options": []}
+                {"type": "Select", "name": "WallboxSelection", "caption": "Wallbox für Anzeige und Regelung", "visible": false, "options": []},
+                {"type": "Label", "name": "WallboxPauseSetupStatus", "caption": "", "visible": false},
+                {"type": "Button", "name": "WallboxPauseSetupButton", "caption": "Ladepause im Energie Manager einrichten", "onClick": "echo PVOPT_InstallWallboxPauseCondition($id, (int) $EnergyManagerInstance, (int) ($WallboxSelection ?? 0));", "link": false, "visible": false}
             ]
         },
         {

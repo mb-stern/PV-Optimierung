@@ -263,6 +263,51 @@ final class EnergyManager
         return $result;
     }
 
+    public static function withWallboxPauseCondition(array $loads, int $mode, int $pause): ?array
+    {
+        foreach ($loads as $load) {
+            if (in_array($pause, self::conditionVariables($load['condition']), true)) {
+                return null;
+            }
+        }
+        $condition = $loads[$mode]['condition'] ?? [];
+        $groups = $condition === '' ? [] : (is_string($condition) ? json_decode($condition, true) : $condition);
+        if (!is_array($groups) || !array_is_list($groups)) {
+            return null;
+        }
+        $root = ['id' => 0, 'parentID' => 0, 'operation' => 0, 'rules' => ['variable' => [], 'date' => [], 'time' => [], 'dayOfTheWeek' => []]];
+        $groupIds = array_column($groups, 'id');
+        $rootIndex = array_search(0, $groupIds, true);
+        if ($groups === []) {
+            $groups[] = $root;
+            $rootIndex = 0;
+        } elseif ($rootIndex === false || count($groupIds) !== count($groups) || count(array_unique($groupIds)) !== count($groups)
+            || ($groups[$rootIndex]['parentID'] ?? null) !== 0 || !in_array($groups[$rootIndex]['operation'] ?? null, [0, 1], true)) {
+            return null;
+        } elseif ($groups[$rootIndex]['operation'] === 1) {
+            // Keep the original OR expression together under a new AND root.
+            $nextId = max($groupIds) + 1;
+            foreach ($groups as &$group) {
+                if ($group['id'] === 0) {
+                    $group['id'] = $nextId;
+                } elseif (($group['parentID'] ?? null) === 0) {
+                    $group['parentID'] = $nextId;
+                }
+            }
+            unset($group);
+            array_unshift($groups, $root);
+            $rootIndex = 0;
+        }
+        $rules = &$groups[$rootIndex]['rules']['variable'];
+        $rules ??= [];
+        if (!is_array($rules)) {
+            return null;
+        }
+        $id = max([-1, ...array_column($rules, 'id')]) + 1;
+        $rules[] = ['id' => $id, 'variableID' => $pause, 'comparison' => 0, 'value' => false, 'type' => 0];
+        return $groups;
+    }
+
     public static function prices(int $variable): array
     {
         if ($variable <= 0 || !IPS_VariableExists($variable)) {

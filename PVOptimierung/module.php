@@ -34,6 +34,7 @@ class PVOptimierung extends IPSModule
     private const INPUT_UPDATE_DELAY = 250;
     private const POWER_UPDATE_DELAY = 2000;
     private const WALLBOX_SURPLUS_RESERVE = 200.0;
+    private const WALLBOX_PRICE_RELEASED = 'Wallbox vorübergehend für das negative Preisfenster freigegeben';
     private const MANUAL_TEST_SECONDS = 300;
     private const PV_TEST_RESPONSE_SECONDS = 2.5;
     private const GOODWE_PV_TEST_RESPONSE_SECONDS = 15;
@@ -295,6 +296,7 @@ class PVOptimierung extends IPSModule
         $state = json_decode($this->ReadAttributeString('State'), true) ?? [];
         $exchange = $state['exchange'] ?? [];
         $currency = $this->ReadPropertyString('Currency');
+        $wallboxPauseSetup = $this->wallboxPauseSetup($energy);
         foreach ($this->formFields($form['elements']) as &$element) {
             if (($element['name'] ?? '') === 'WallboxSelection') {
                 $element['visible'] = count($energy['wallboxes']) > 1 || $this->ReadPropertyInteger('WallboxSelection') !== 0;
@@ -302,6 +304,11 @@ class PVOptimierung extends IPSModule
                 foreach ($energy['wallboxes'] as $id => $wallbox) {
                     $element['options'][] = ['value' => $id, 'caption' => $wallbox['name']];
                 }
+            } elseif (($element['name'] ?? '') === 'WallboxPauseSetupStatus') {
+                $element['caption'] = $wallboxPauseSetup['message'];
+                $element['visible'] = $wallboxPauseSetup['message'] !== '';
+            } elseif (($element['name'] ?? '') === 'WallboxPauseSetupButton') {
+                $element['visible'] = $wallboxPauseSetup['condition'] !== null;
             } elseif (($element['name'] ?? '') === 'Plants') {
                 $plants = json_decode($this->ReadPropertyString('Plants'), true);
                 $element['values'] = $this->plantFormRows(is_array($plants) ? array_values(array_filter($plants, 'is_array')) : []);
@@ -963,6 +970,7 @@ class PVOptimierung extends IPSModule
             $tile['wallboxControl'] = $enabled;
             $tile['wallboxStatus'] = $enabled ? 'Wallboxregelung wird geprüft' : 'Wallbox wird an den Energie Manager zurückgegeben';
             $tile['wallboxPause'] = null;
+            $tile['wallboxPriceRelease'] = false;
             $this->updateTile($tile);
             $this->SetTimerInterval('Update', 250);
         } finally {
@@ -2408,6 +2416,7 @@ class PVOptimierung extends IPSModule
             'automaticControl' => $this->automaticControlEnabled(),
             'wallboxControl' => $this->ReadAttributeBoolean('WallboxControl'),
             'wallboxStatus' => $wallboxStatus,
+            'wallboxPriceRelease' => $wallboxStatus === self::WALLBOX_PRICE_RELEASED,
             'wallbox' => $wallboxView,
             'wallboxPause' => $wallboxPause,
             'wallboxPauseStatus' => $wallboxPauseStatus,
@@ -3280,6 +3289,66 @@ class PVOptimierung extends IPSModule
         }
     }
 
+    private function wallboxPauseSetup(array $energy): array
+    {
+        $wallbox = $this->selectedWallbox($energy);
+        if ($wallbox === null) {
+            return ['message' => $energy['wallboxes'] === [] ? '' : 'Wallbox für die Ladepause auswählen und übernehmen.', 'condition' => null];
+        }
+        $pause = EnergyManager::ident($this->InstanceID, 'WallboxChargePause');
+        if ($pause <= 1 || !IPS_VariableExists($pause)) {
+            return ['message' => 'Die Variable «Wallbox-Ladepause» fehlt.', 'condition' => null];
+        }
+        $mode = $wallbox['modeVariable'];
+        if (EnergyManager::wallboxConditionsWithoutPause($energy['loads'], $mode, $pause) !== null) {
+            return ['message' => $wallbox['name'] . ' · Ladepause im Energie Manager eingerichtet.', 'condition' => null];
+        }
+        $condition = EnergyManager::withWallboxPauseCondition($energy['loads'], $mode, $pause);
+        $message = $condition === null ? 'Verknüpfung für die Wallbox-Ladepause im Energie Manager prüfen.'
+            : 'Für ' . $wallbox['name'] . ' fehlt im Energie Manager die Bedingung «Wallbox-Ladepause ist Aus».';
+        return ['message' => $message, 'condition' => $condition];
+    }
+
+    public function InstallWallboxPauseCondition(int $manager, int $selection): string
+    {
+        if ($manager !== $this->ReadPropertyInteger('EnergyManagerInstance') || $selection !== $this->ReadPropertyInteger('WallboxSelection')) {
+            return 'Zuerst die Auswahl von Energie Manager und Wallbox übernehmen.';
+        }
+        $lock = 'PVOptimierung.WallboxSetup.' . $manager;
+        if (!IPS_SemaphoreEnter($lock, 1000)) {
+            return 'Die Wallbox-Zuordnung wird bereits bearbeitet.';
+        }
+        try {
+            $energy = EnergyManager::read($manager);
+            $setup = $this->wallboxPauseSetup($energy);
+            if ($setup['condition'] === null) {
+                return $setup['message'] ?: 'Zuerst eine Wallbox im Energie Manager einrichten.';
+            }
+            if (IPS_HasChanges($manager)) {
+                return 'Zuerst die offenen Änderungen im Energie Manager übernehmen.';
+            }
+            $wallbox = $this->selectedWallbox($energy);
+            $rows = json_decode(IPS_GetProperty($manager, 'EVs'), true, 512, JSON_THROW_ON_ERROR);
+            $matches = array_keys(array_filter($rows, static fn(array $row): bool => (int) ($row['VariableID'] ?? 0) === $wallbox['commandVariable']));
+            if (count($matches) !== 1) {
+                return 'Die Wallbox muss im Energie Manager eindeutig zugeordnet sein.';
+            }
+            $rows[$matches[0]]['Condition'] = json_encode($setup['condition'], JSON_THROW_ON_ERROR);
+            if (!IPS_SetProperty($manager, 'EVs', json_encode($rows, JSON_THROW_ON_ERROR)) || !IPS_ApplyChanges($manager)) {
+                return 'Symcon konnte die Wallbox-Bedingung nicht übernehmen.';
+            }
+            $result = $this->wallboxPauseSetup(EnergyManager::read($manager));
+            $this->UpdateFormField('WallboxPauseSetupStatus', 'caption', $result['message']);
+            $this->UpdateFormField('WallboxPauseSetupButton', 'visible', $result['condition'] !== null);
+            return $result['message'];
+        } catch (Throwable $error) {
+            $this->SendDebug('Wallbox-Ladepause', $error->getMessage(), 0);
+            return 'Die Wallbox-Bedingung konnte im Energie Manager nicht gespeichert werden.';
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+    }
+
     private function selectedWallbox(array $energy): ?array
     {
         $wallboxes = $energy['wallboxes'];
@@ -3557,7 +3626,7 @@ class PVOptimierung extends IPSModule
         if (!($owned['confirmed'] ?? false)) {
             $this->saveWallboxCommand($owned + ['confirmed' => true]);
         }
-        return 'Wallbox vorübergehend für das negative Preisfenster freigegeben';
+        return self::WALLBOX_PRICE_RELEASED;
     }
 
     private function restoreWallboxCharging(array $owned, ControlJournal $journal, array $context): bool

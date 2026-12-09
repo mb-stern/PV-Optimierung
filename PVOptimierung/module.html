@@ -60,7 +60,7 @@
     .detail { font-size: 12px; }
     .dashboard { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }
     .dashboard { align-items: start; margin-top: 9px; }
-    .charging-panels { display: contents; }
+    .dashboard-column { display: contents; }
     #dailyPanel { container-type: inline-size; }
     .solar-measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
     .forecast-annotation { grid-column: 1 / -1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
@@ -110,12 +110,13 @@
     .soc-meter { width: 100%; height: 8px; display: block; margin: 7px 0 9px; accent-color: var(--solar); }
     .soc-meter::-webkit-progress-bar { background: var(--line); border-radius: 8px; }
     .soc-meter::-webkit-progress-value { background: var(--solar); border-radius: 8px; }
-    .charging-plan { padding: 9px 11px; border: 1px solid var(--line); border-inline-start: 3px solid var(--solar); border-radius: 8px; margin: 9px 0; }
-    .charging-plan p { margin: 4px 0 0; }
+    .charging-plan { padding: 6px 9px; border: 1px solid var(--line); border-inline-start: 3px solid var(--solar); border-radius: 8px; margin: 9px 0; }
+    .charging-plan .heading { gap: 3px 12px; }
+    .charging-plan p, .charging-plan details { margin: 4px 0 0; }
     .charging-windows { list-style: none; margin: 3px 0 0; padding: 0; }
     .charging-windows li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 5px 0; }
     .vehicle-estimates { margin-top: 8px; }
-    .vehicle-estimates summary { cursor: pointer; }
+    .vehicle-estimates summary, .charging-plan summary { cursor: pointer; }
     .price-plot { position: relative; }
     .event-pins { position: absolute; inset: 0; pointer-events: none; }
     .event-pin { position: absolute; top: 4px; transform: translateX(-50%); display: grid; place-items: center; width: 21px; height: 21px; padding: 0; border: 1px solid var(--price); border-radius: 50%; background: var(--surface); color: var(--ink); font: 600 11px system-ui; pointer-events: auto; cursor: pointer; }
@@ -170,9 +171,11 @@
         #dailyCanvas { height: clamp(140px, 18vh, 200px); }
     }
     @media (min-width: 1240px) {
-        .dashboard { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 1fr); }
-        #pvPowerPanel { grid-column: 1; grid-row: 2; }
-        .charging-panels:has(> .panel:not([hidden])) { display: grid; gap: 8px; min-width: 0; grid-column: 3; grid-row: 1 / span 2; }
+        .dashboard { display: flex; align-items: flex-start; }
+        .dashboard-column { display: grid; gap: 8px; flex: 1 1 0; min-width: 0; }
+        .dashboard-column:first-child { flex-grow: 1.25; }
+        .dashboard-column:nth-child(2) { flex-grow: 1.1; }
+        .dashboard-column:not(:has(> .panel:not([hidden]))) { display: none; }
     }
     [hidden] { display: none !important; }
 </style>
@@ -235,75 +238,95 @@
         <p id="wallboxStatus" class="detail" aria-live="polite" hidden></p>
     </header>
     <div class="dashboard">
-        <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
-            <div class="heading"><h2 id="dailyTitle">Solarproduktion</h2><span class="detail">kWh je Intervall</span></div>
-            <div class="solar-measurements">
-                <div><div id="todayYieldLabel" class="detail">Solarertrag heute</div><output id="todayYield" aria-labelledby="todayYieldLabel">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
-                <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output><div id="todayForecastDetail" class="detail" hidden></div></div>
-                <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output><div id="tomorrowForecastDetail" class="detail" hidden></div></div>
-                <div class="forecast-annotation detail">
-                    <span id="source">—</span><span id="nextForecast" hidden></span>
-                </div>
-            </div>
-            <div class="solar-chart-tools">
-                <div class="control" role="group" aria-label="Ansicht des Solarertrags">
-                    <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
-                    <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
-                </div>
-                <div class="solar-legend detail"><span>Ist · gemessen</span><span>Soll · Prognose</span></div>
-            </div>
-            <div id="forecastHourlyRanges" class="control" role="group" aria-label="Tage in der Stundenansicht auswählen" hidden>
-                <button id="forecastHoursBoth" type="button" aria-pressed="true">Heute und morgen</button>
-                <button id="forecastHoursToday" type="button" aria-pressed="false">Heute</button>
-                <button id="forecastHoursTomorrow" type="button" aria-pressed="false">Morgen</button>
-            </div>
-            <p id="forecastError" class="detail" hidden></p>
-            <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
-            <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
-            <p id="dailyEmpty" class="empty" hidden>Keine Solarwerte verfügbar.</p>
-        </section>
-        <section id="pvPowerPanel" class="panel" aria-labelledby="pvPowerTitle" hidden>
-            <div class="heading"><h2 id="pvPowerTitle">PV-Leistung</h2><span class="detail">Heute</span></div>
-            <div class="metric-line"><div id="powerLabel" class="detail">Aktuell</div><output id="power" aria-labelledby="pvPowerTitle powerLabel">—</output>
-                <div class="detail" id="powerDetail">Aktueller Messwert</div>
-            </div>
-            <canvas id="pvPowerCanvas" tabindex="0" role="img" aria-describedby="pvPowerReadout" aria-label="PV-Leistung heute in Kilowatt. Mit den Pfeiltasten durch die Messwerte wechseln."></canvas>
-            <p id="pvPowerReadout" class="detail readout" aria-live="polite"></p>
-            <p id="pvPowerEmpty" class="empty" hidden>Für den Leistungsverlauf fehlen vollständige Archivmesswerte.</p>
-            <ul id="plants" class="plants"></ul>
-        </section>
-        <section class="panel" aria-labelledby="priceTitle">
-            <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
-            <div class="price-current">
-                <div id="compensationLabel" class="detail">Aktuelle Einspeisevergütung</div>
-                <output id="compensation" aria-labelledby="compensationLabel">—</output>
-                <div class="detail" id="market">—</div>
-            </div>
-            <div class="chart-notes price-context detail">
-                <p id="peakHint" hidden></p>
-                <p id="priceThreshold" hidden></p>
-            </div>
-            <div class="price-plot">
-                <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
-                <div id="priceMarkers" class="event-pins" aria-label="Eingriffe im angezeigten Zeitraum"></div>
-            </div>
-            <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
-            <p id="marketError" class="detail" hidden></p>
-            <details class="price-edit">
-                <summary>Hochpreis einstellen</summary>
-                <form id="highPriceForm">
-                    <label for="highPriceDifference" class="detail">Mindestmarge über der Kostendeckung</label>
-                    <div class="control">
-                        <input id="highPriceDifference" type="number" min="0" step="any" required aria-describedby="highPriceUnit">
-                        <span id="highPriceUnit" class="detail"></span>
-                        <button id="highPriceSave" type="submit" disabled>Speichern</button>
-                        <span id="highPriceFeedback" class="detail" role="status"></span>
+        <div class="dashboard-column">
+            <section id="dailyPanel" class="panel" aria-labelledby="dailyTitle" hidden>
+                <div class="heading"><h2 id="dailyTitle">Solarproduktion</h2><span class="detail">kWh je Intervall</span></div>
+                <div class="solar-measurements">
+                    <div><div id="todayYieldLabel" class="detail">Solarertrag heute</div><output id="todayYield" aria-labelledby="todayYieldLabel">—</output><div class="detail" id="todayYieldDetail">Messwerte aus dem Symcon-Archiv</div></div>
+                    <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output><div id="todayForecastDetail" class="detail" hidden></div></div>
+                    <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output><div id="tomorrowForecastDetail" class="detail" hidden></div></div>
+                    <div class="forecast-annotation detail">
+                        <span id="source">—</span><span id="nextForecast" hidden></span>
                     </div>
-                </form>
-            </details>
-            <p id="gridBreakEven" class="detail" hidden></p>
-        </section>
-        <div class="charging-panels">
+                </div>
+                <div class="solar-chart-tools">
+                    <div class="control" role="group" aria-label="Ansicht des Solarertrags">
+                        <button id="forecastDayView" type="button" aria-pressed="true">Tagesansicht</button>
+                        <button id="forecastHourView" type="button" aria-pressed="false">Stundenansicht</button>
+                    </div>
+                    <div class="solar-legend detail"><span>Ist · gemessen</span><span>Soll · Prognose</span></div>
+                </div>
+                <div id="forecastHourlyRanges" class="control" role="group" aria-label="Tage in der Stundenansicht auswählen" hidden>
+                    <button id="forecastHoursBoth" type="button" aria-pressed="true">Heute und morgen</button>
+                    <button id="forecastHoursToday" type="button" aria-pressed="false">Heute</button>
+                    <button id="forecastHoursTomorrow" type="button" aria-pressed="false">Morgen</button>
+                </div>
+                <p id="forecastError" class="detail" hidden></p>
+                <canvas id="dailyCanvas" tabindex="0" role="img" aria-describedby="dailyReadout" aria-label="Solarertrag je Tag. Mit den Pfeiltasten zwischen Tagen wechseln."></canvas>
+                <p id="dailyReadout" class="detail readout" aria-live="polite"></p>
+                <p id="dailyEmpty" class="empty" hidden>Keine Solarwerte verfügbar.</p>
+            </section>
+            <section id="pvPowerPanel" class="panel" aria-labelledby="pvPowerTitle" hidden>
+                <div class="heading"><h2 id="pvPowerTitle">PV-Leistung</h2><span class="detail">Heute</span></div>
+                <div class="metric-line"><div id="powerLabel" class="detail">Aktuell</div><output id="power" aria-labelledby="pvPowerTitle powerLabel">—</output>
+                    <div class="detail" id="powerDetail">Aktueller Messwert</div>
+                </div>
+                <canvas id="pvPowerCanvas" tabindex="0" role="img" aria-describedby="pvPowerReadout" aria-label="PV-Leistung heute in Kilowatt. Mit den Pfeiltasten durch die Messwerte wechseln."></canvas>
+                <p id="pvPowerReadout" class="detail readout" aria-live="polite"></p>
+                <p id="pvPowerEmpty" class="empty" hidden>Für den Leistungsverlauf fehlen vollständige Archivmesswerte.</p>
+                <ul id="plants" class="plants"></ul>
+            </section>
+        </div>
+        <div class="dashboard-column">
+            <section class="panel" aria-labelledby="priceTitle">
+                <div class="heading"><h2 id="priceTitle">Preisübersicht</h2><span class="detail readout" id="priceReadout"></span></div>
+                <div class="price-current">
+                    <div id="compensationLabel" class="detail">Aktuelle Einspeisevergütung</div>
+                    <output id="compensation" aria-labelledby="compensationLabel">—</output>
+                    <div class="detail" id="market">—</div>
+                </div>
+                <div class="chart-notes price-context detail">
+                    <p id="peakHint" hidden></p>
+                    <p id="priceThreshold" hidden></p>
+                </div>
+                <div class="price-plot">
+                    <canvas id="priceCanvas" tabindex="0" role="img" aria-describedby="priceReadout" aria-label="Einspeisevergütung pro Handelsintervall. Mit den Pfeiltasten zwischen Intervallen wechseln."></canvas>
+                    <div id="priceMarkers" class="event-pins" aria-label="Eingriffe im angezeigten Zeitraum"></div>
+                </div>
+                <p id="priceEmpty" class="empty" hidden>Keine Einspeisevergütung verfügbar.</p>
+                <p id="marketError" class="detail" hidden></p>
+                <details class="price-edit">
+                    <summary>Hochpreis einstellen</summary>
+                    <form id="highPriceForm">
+                        <label for="highPriceDifference" class="detail">Mindestmarge über der Kostendeckung</label>
+                        <div class="control">
+                            <input id="highPriceDifference" type="number" min="0" step="any" required aria-describedby="highPriceUnit">
+                            <span id="highPriceUnit" class="detail"></span>
+                            <button id="highPriceSave" type="submit" disabled>Speichern</button>
+                            <span id="highPriceFeedback" class="detail" role="status"></span>
+                        </div>
+                    </form>
+                </details>
+                <p id="gridBreakEven" class="detail" hidden></p>
+            </section>
+            <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
+                <h2 id="integrationTitle">Netzanschluss</h2>
+                <dl class="battery-prices grid-metrics">
+                    <div><dt id="gridPowerLabel">Netzleistung</dt><dd id="gridPower">—</dd></div>
+                    <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
+                </dl>
+                <p id="buyBreakdown" class="detail" hidden></p>
+                <ul id="integrationStatus" class="energy-status"></ul>
+                <div class="control" role="group" aria-label="Zeitraum des Netzverlaufs">
+                    <button id="gridHistory30" type="button" aria-pressed="false">30 Min.</button>
+                    <button id="gridHistory360" type="button" aria-pressed="true">6 Std.</button>
+                </div>
+                <canvas id="gridHistoryCanvas" role="img" aria-label="Netzverlauf in Kilowatt. Negative Werte zeigen Netzbezug, positive Werte Einspeisung."></canvas>
+                <p id="gridHistoryEmpty" class="empty" hidden>Für den Verlauf die Netzleistungsvariablen im Symcon-Archiv aufzeichnen.</p>
+                <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
+            </section>
+        </div>
+        <div class="dashboard-column">
             <section id="wallboxPanel" class="panel" aria-labelledby="wallboxTitle" hidden>
                 <div class="heading"><h2 id="wallboxTitle">Wallbox</h2><span id="vehicleState" class="detail"></span></div>
                 <div class="ev-overview">
@@ -315,9 +338,12 @@
                 <p id="vehicleLearning" class="detail" hidden></p>
                 <progress id="vehicleSocMeter" class="soc-meter" max="100" aria-label="Ladestand Fahrzeug" hidden></progress>
                 <div class="charging-plan">
-                    <strong>Ladevorschau</strong>
-                    <ul id="vehicleWindows" class="charging-windows"></ul>
-                    <p id="vehiclePlan" class="detail"></p>
+                    <div class="heading"><h3>Ladevorschau</h3><span id="vehiclePlan" class="detail"></span></div>
+                    <p id="vehiclePlanDetails" class="detail" hidden></p>
+                    <details id="vehicleWindowsPanel" class="detail" hidden>
+                        <summary>Minuspreisfenster</summary>
+                        <ul id="vehicleWindows" class="charging-windows"></ul>
+                    </details>
                 </div>
                 <div class="heading">
                     <h3>Ladeverlauf</h3><span class="detail">Letzte 6 Stunden</span>
@@ -354,22 +380,6 @@
                 </div>
             </section>
         </div>
-        <section id="integrationPanel" class="panel" aria-labelledby="integrationTitle" hidden>
-            <h2 id="integrationTitle">Netzanschluss</h2>
-            <dl class="battery-prices grid-metrics">
-                <div><dt id="gridPowerLabel">Netzleistung</dt><dd id="gridPower">—</dd></div>
-                <div id="buyTariffItem" hidden><dt id="buyTariffLabel">Bezugstarif</dt><dd id="buyTariff">—</dd></div>
-            </dl>
-            <p id="buyBreakdown" class="detail" hidden></p>
-            <ul id="integrationStatus" class="energy-status"></ul>
-            <div class="control" role="group" aria-label="Zeitraum des Netzverlaufs">
-                <button id="gridHistory30" type="button" aria-pressed="false">30 Min.</button>
-                <button id="gridHistory360" type="button" aria-pressed="true">6 Std.</button>
-            </div>
-            <canvas id="gridHistoryCanvas" role="img" aria-label="Netzverlauf in Kilowatt. Negative Werte zeigen Netzbezug, positive Werte Einspeisung."></canvas>
-            <p id="gridHistoryEmpty" class="empty" hidden>Für den Verlauf die Netzleistungsvariablen im Symcon-Archiv aufzeichnen.</p>
-            <p id="gridHistoryDirection" class="detail" hidden>Bezug − · Einspeisung +</p>
-        </section>
     </div>
 </main>
 <script>
@@ -636,7 +646,10 @@
         get('vehicleFullChargeEnergy').textContent = display(wallbox.estimatedCapacity, 'kWh', 1);
         get('vehicleEstimateConfidence').hidden = !wallbox.estimateProvisional;
 
-        const windows = wallbox.windows ?? [];
+        const pause = state.wallboxPause;
+        const full = wallbox.soc >= 100;
+        const windows = full || pause ? [] : (wallbox.windows ?? []);
+        get('vehicleWindowsPanel').hidden = windows.length === 0;
         get('vehicleWindows').replaceChildren(...windows.slice(0, 3).map(window => {
             const row = document.createElement('li');
             const when = document.createElement('strong');
@@ -648,15 +661,24 @@
             row.append(when, cost);
             return row;
         }));
-        const plan = windows.length > 0
-            ? 'Zusätzliche Ladefreigabe bei negativer Vergütung und genügend PV-Überschuss.'
-            : wallbox.pricesAvailable ? 'Kein negatives Einspeisefenster in der Preisvorschau.' : 'Einspeisevorschau fehlt.';
-        const pause = state.wallboxPause;
-        const operating = state.wallboxStatus || (state.wallboxControl === false ? 'Wallboxregelung aus · Energie Manager übernimmt' : '');
-        get('vehiclePlan').textContent = pause
-            ? 'Ladepause bis ' + date(pause.start) + ' ' + hour(pause.start) + ' · '
-                + display(pause.available, 'kWh', 1) + ' PV-Überschuss erwartet · ' + display(pause.required, 'kWh', 1) + ' Ladebedarf.'
-            : [plan, operating, state.wallboxPauseStatus].filter(Boolean).join(' ');
+        let plan = state.wallboxStatus || (wallbox.pricesAvailable ? 'Energie Manager übernimmt' : 'Einspeisevorschau fehlt');
+        let details = state.wallboxPauseStatus || '';
+        if (full) {
+            plan = 'Ladeziel erreicht';
+            details = '';
+        } else if (pause) {
+            plan = 'Ladepause bis ' + date(pause.start) + ' ' + hour(pause.start) + ' Uhr';
+            details = display(pause.available, 'kWh', 1) + ' PV-Überschuss erwartet';
+        } else if (wallbox.plugged === false) {
+            plan = 'Kein Fahrzeug angeschlossen';
+        } else if (state.wallboxPriceRelease) {
+            plan = 'Ladefreigabe im Minuspreisfenster';
+        } else if (wallbox.power > 50) {
+            plan = 'Lädt über Energie Manager';
+        }
+        get('vehiclePlan').textContent = plan;
+        get('vehiclePlanDetails').textContent = details;
+        get('vehiclePlanDetails').hidden = details === '';
 
         get('vehicleEstimates').hidden = estimates.length === 0;
         get('vehicleEstimateRows').replaceChildren(...estimates.map(estimate => {
