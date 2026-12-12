@@ -685,6 +685,7 @@ class PVOptimierung extends IPSModule
     public function GetVisualizationTile(): string
     {
         $tile = json_decode($this->ReadAttributeString('Tile'), true) ?? [];
+        $tile['instanceId'] = $this->InstanceID;
         $tile['automaticControl'] = $this->automaticControlEnabled();
         $tile['wallboxControl'] = $this->ReadAttributeBoolean('WallboxControl');
         $payload = json_encode($tile, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);

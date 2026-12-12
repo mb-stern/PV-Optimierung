@@ -34,13 +34,16 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--card-color, transparent); color: var(--ink); }
-    main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); }
+    main { width: 100%; margin: 0 auto; padding: clamp(8px, 1.3vw, 20px); padding-block-end: 8px; }
     header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
     h2 { font-size: 15px; margin: 0; }
     h3 { font-size: 13px; margin: 0; }
     header p, .detail, .empty, footer { color: var(--muted); }
     header p { margin: 0; }
-    .header-status { display: grid; gap: 3px; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
+    .header-status {
+        display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 16px;
+        max-width: 100%; margin-inline-start: auto; overflow-wrap: anywhere;
+    }
     .header-status:not(:has(> :not([hidden]))) { display: none; }
     .control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 7px; }
     header > .control { margin: 0; min-width: 0; }
@@ -122,6 +125,10 @@
     .journal > summary { display: flex; align-items: center; justify-content: space-between; gap: 9px; list-style: none; }
     .journal > summary::-webkit-details-marker { display: none; }
     .journal > summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-2px) rotate(45deg); }
+    .journal-unread {
+        flex: 0 0 auto; min-width: 17px; padding: 0 4px; border-radius: 10px;
+        background: var(--solar); color: var(--card-color, Canvas); font: 700 11px/16px system-ui; text-align: center;
+    }
     .journal[open] > summary { border-color: var(--solar); }
     .journal[open] > summary::after { transform: translateY(1px) rotate(225deg); }
     .journal-dropdown {
@@ -149,7 +156,7 @@
         header > .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
         header .switch-with-hint button { width: 100%; text-align: left; }
         header > .control span[role="status"]:empty { display: none; }
-        .header-status { margin-inline-start: 0; text-align: start; }
+        .header-status { justify-content: flex-start; margin-inline-start: 0; }
         .journal > summary { min-height: 44px; }
         .journal-dropdown { position: static; margin-top: 5px; width: 100%; max-height: 55vh; box-shadow: none; }
         .journal-filters input, .journal-filters select { min-height: 44px; }
@@ -195,7 +202,7 @@
             </div>
             <span id="wallboxFeedback" class="detail" role="status"></span>
             <details id="journalPanel" class="journal">
-                <summary id="journalSummary">Regelungsverlauf</summary>
+                <summary id="journalSummary"><span>Protokoll</span><span id="journalUnread" class="journal-unread" aria-hidden="true" hidden></span></summary>
                 <div class="panel journal-dropdown">
                     <details class="journal-filter-options">
                         <summary id="journalFilterSummary" class="detail">Filter</summary>
@@ -215,7 +222,7 @@
                     </details>
                     <p id="journalEmpty" class="empty" hidden>Für diese Auswahl gibt es keine Einträge.</p>
                     <ol id="journalEntries" class="journal-list" aria-label="Regelentscheide und Stellbefehle"></ol>
-                    <nav id="journalPagination" class="control journal-pages" aria-label="Seiten des Regelungsverlaufs" hidden>
+                    <nav id="journalPagination" class="control journal-pages" aria-label="Seiten des Protokolls" hidden>
                         <button id="journalNewer" type="button" aria-controls="journalEntries">‹ Neuere</button>
                         <span id="journalPageStatus" class="detail" aria-live="polite"></span>
                         <button id="journalOlder" type="button" aria-controls="journalEntries">Ältere ›</button>
@@ -351,6 +358,7 @@
     </div>
 </main>
 <script>
+    const initialState = __PV_INITIAL_DATA__;
     let state = {};
     let showForecastHours = false;
     let forecastHourDay = -1;
@@ -367,6 +375,9 @@
     let journalMarkerKey;
     let journalZone;
     let journalDayFormat;
+    let journalSeen;
+    let journalSeenSaved;
+    const journalStorageKey = Number.isInteger(initialState.instanceId) ? 'PVOptimierung.journalSeen.' + initialState.instanceId : null;
     const journalPageSize = 10;
     const forecastHourButtons = ['forecastHoursBoth', 'forecastHoursToday', 'forecastHoursTomorrow'];
     const get = id => document.getElementById(id);
@@ -515,15 +526,16 @@
         const pv = get('status');
         const pvUntil = state.pvCurtailmentUntil;
         const pvLimited = state.automaticControl === true && Number.isFinite(pvUntil) && pvUntil > state.now;
-        pv.textContent = pvLimited ? 'PV-Abregelung voraussichtlich bis ' + untilLabel(pvUntil)
-            : state.status || (state.automaticControl === false ? 'PV · Wechselrichter regelt' : '');
-        pv.hidden = pv.textContent === '';
+        pv.textContent = pvLimited ? 'PV · Abregelung bis ' + untilLabel(pvUntil)
+            : state.manual?.pv ? 'PV · Manueller Test' : 'PV · Kein Eingriff';
+        pv.hidden = typeof state.automaticControl !== 'boolean' && !state.status;
+        pv.title = state.status || '';
 
         const wallbox = get('wallboxStatus');
-        const wallboxText = pause ? 'Ladepause bis ' + untilLabel(pause.start)
-            : state.wallboxNotice || state.wallboxStatus || (state.wallbox ? 'Energie Manager regelt' : '');
-        wallbox.textContent = wallboxText === '' ? '' : 'Wallbox · ' + wallboxText;
-        wallbox.hidden = wallboxText === '';
+        wallbox.textContent = pause ? 'Wallbox · Ladepause bis ' + untilLabel(pause.start)
+            : state.wallboxNotice ? 'Wallbox · Rückgabe läuft' : 'Wallbox · Kein Eingriff';
+        wallbox.hidden = !state.wallbox && !state.wallboxStatus && !state.wallboxNotice;
+        wallbox.title = [state.wallboxStatus, state.wallboxNotice].filter(Boolean).join(' · ');
     }
 
     function updateSwitch(control) {
@@ -865,6 +877,36 @@
             .sort((a, b) => b.start - a.start || b.id - a.id);
     }
 
+    function renderJournalUnread(visible) {
+        if (!Array.isArray(state.controlJournal)) return;
+        const entryKey = event => event.id + ':' + event.start;
+        const keys = state.controlJournal.map(entryKey);
+        if (journalSeen === undefined) {
+            let saved;
+            try {
+                if (journalStorageKey) saved = JSON.parse(window.localStorage.getItem(journalStorageKey));
+            } catch { /* Storage may be unavailable in embedded tiles. */ }
+            journalSeen = new Set(Array.isArray(saved) ? saved : keys);
+            journalSeenSaved = Array.isArray(saved) ? JSON.stringify(saved) : undefined;
+        }
+        if (get('journalPanel').open) visible.forEach(event => journalSeen.add(entryKey(event)));
+        const seen = keys.filter(key => journalSeen.has(key));
+        const serialized = JSON.stringify(seen);
+        if (serialized !== journalSeenSaved) {
+            journalSeen = new Set(seen);
+            journalSeenSaved = serialized;
+            try {
+                if (journalStorageKey) window.localStorage.setItem(journalStorageKey, serialized);
+            } catch { /* Keep tracking in the current tile. */ }
+        }
+        const unread = keys.length - seen.length;
+        const badge = get('journalUnread');
+        badge.hidden = unread === 0;
+        badge.textContent = unread ? String(unread) : '';
+        get('journalSummary').setAttribute('aria-label', unread ? 'Protokoll · ' + unread
+            + (unread === 1 ? ' ungesehener Eintrag' : ' ungesehene Einträge') : 'Protokoll');
+    }
+
     function renderJournal() {
         const now = state.now || Date.now() / 1000;
         const today = journalDateKey(now);
@@ -880,6 +922,7 @@
         const pages = Math.max(1, Math.ceil(events.length / journalPageSize));
         journalPage = Math.min(journalPage, pages - 1);
         const visible = events.slice(journalPage * journalPageSize, (journalPage + 1) * journalPageSize);
+        renderJournalUnread(visible);
         const key = JSON.stringify([state.zone, selectedJournalEvent, journalPage, pages, visible]);
         if (key === journalRenderKey) return;
         journalRenderKey = key;
@@ -930,7 +973,7 @@
                 button.className = 'event-pin';
                 button.textContent = events.length > 1 ? String(events.length) : '•';
                 button.title = events.map(event => hour(event.start) + ' · ' + event.device + ' · ' + event.action).join('\n');
-                button.setAttribute('aria-label', 'Regelungsverlauf öffnen · ' + button.title);
+                button.setAttribute('aria-label', 'Protokoll öffnen · ' + button.title);
                 button.addEventListener('click', () => openJournal(events.at(-1)));
                 return button;
             }));
@@ -1229,12 +1272,10 @@
         }
     });
     journalPanel.addEventListener('toggle', event => {
-        if (!event.currentTarget.open) {
-            journalPage = 0;
-            renderJournal();
-        }
+        if (!event.currentTarget.open) journalPage = 0;
+        renderJournal();
     });
-    handleMessage(__PV_INITIAL_DATA__);
+    handleMessage(initialState);
     let pending;
     new ResizeObserver(() => {
         cancelAnimationFrame(pending);
