@@ -33,6 +33,8 @@ class PVOptimierung extends IPSModule
     private const UPDATE_INTERVAL = 15000;
     private const INPUT_UPDATE_DELAY = 250;
     private const POWER_UPDATE_DELAY = 2000;
+    private const CHARGING_EXPORT_WATTS = 1000;
+    private const CHARGING_EXPORT_SECONDS = 300;
     private const MANUAL_TEST_SECONDS = 300;
     private const PV_TEST_RESPONSE_SECONDS = 2.5;
     private const GOODWE_PV_TEST_RESPONSE_SECONDS = 15;
@@ -1770,7 +1772,7 @@ class PVOptimierung extends IPSModule
             $upcoming = $this->upcomingPVCheck($graphPrices, $energy, $now);
             [$pvDecision, $stageTargets, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $upcoming);
         } else {
-            unset($state['pvCurtailment'], $state['pvSurplusWait'], $state['pvCheckUntil']);
+            unset($state['pvCurtailment'], $state['pvSurplusWait'], $state['pvCheckUntil'], $state['chargingPeak']);
             $pvDecision = $manualPV['command'] === 'release';
             $stageTargets = null;
             $pvWait = '';
@@ -2861,6 +2863,9 @@ class PVOptimierung extends IPSModule
 
     private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now, ?int $upcoming = null): array
     {
+        // Keep the timer only across consecutive eligible measurements.
+        $peak = $state['chargingPeak'] ?? [];
+        unset($state['chargingPeak']);
         if ($decision === null || !$this->automaticControlEnabled() || ($decision && $upcoming === null)) {
             unset($state['pvCurtailment'], $state['pvSurplusWait'], $state['pvCheckUntil']);
             return [$decision, null, ''];
@@ -2905,7 +2910,17 @@ class PVOptimierung extends IPSModule
             unset($state['pvCurtailment'], $state['pvSurplusWait']);
             return [null, null, 'Anlagenreihenfolge geändert · Stellwerte zurückgeben'];
         }
-        $exportLimit = max(50.0, $goodWeLimit ?? 0);
+        $charging = [];
+        foreach ($energy['wallboxes'] ?? [] as $id => $wallbox) {
+            if (($wallbox['plugged'] ?? null) !== false && ($energy['loads'][$id]['power'] ?? 0) > 50) {
+                $charging[] = $id;
+            }
+        }
+        if ($stage !== [] && array_diff($charging, $stage['charging'] ?? []) !== []) {
+            unset($state['pvCurtailment'], $state['pvSurplusWait']);
+            return [null, null, 'Ladung gestartet · PV für den Energie Manager freigeben'];
+        }
+        $exportLimit = max(50.0, $goodWeLimit ?? 0, $charging !== [] ? self::CHARGING_EXPORT_WATTS : 0);
         $excess = $energy['export'] > $exportLimit;
         if (!$excess && $stage === [] && !isset($state['pvCheckUntil'])) {
             unset($state['pvSurplusWait']);
@@ -2954,6 +2969,16 @@ class PVOptimierung extends IPSModule
         }
         $previousControls = $state['pvSurplusWait']['controls'] ?? [];
         $settled = $this->consumersSettled($state, $energy, array_keys($released), $consumers, $now);
+        if ($charging !== [] && $stage === []) {
+            if (($peak['charging'] ?? []) !== $charging || $updated - $peak['last'] > 45 || $updated < $peak['last']) {
+                $peak = ['charging' => $charging, 'since' => $now];
+            }
+            $peak['last'] = $updated;
+            $state['chargingPeak'] = $peak;
+            if ($updated - $peak['since'] < self::CHARGING_EXPORT_SECONDS) {
+                return [null, null, 'Fahrzeug lädt · Einspeisespitze abwarten'];
+            }
+        }
         if ($stage !== [] && !$settled) {
             foreach ($released as $id => $load) {
                 if ((float) $load['command'] > (float) ($previousControls[$id][1] ?? 0)) {
@@ -2966,7 +2991,7 @@ class PVOptimierung extends IPSModule
         // consumer with headroom still gets priority after the settling period.
         if ($settled) {
             $consumers = array_filter($consumers, static fn($id): bool =>
-                !is_bool($released[$id]['command']) && $released[$id]['power'] > 50, ARRAY_FILTER_USE_KEY);
+                !in_array($id, $charging, true) && !is_bool($released[$id]['command']) && $released[$id]['power'] > 50, ARRAY_FILTER_USE_KEY);
         }
         if ($consumers !== []) {
             unset($state['pvCurtailment']);
@@ -2974,7 +2999,7 @@ class PVOptimierung extends IPSModule
         }
         if ($stage !== [] && $energy['import'] !== null && $energy['import'] > 50 && $energy['export'] <= 50) {
             $stage['importSince'] ??= $now;
-            if ($now - $stage['importSince'] >= 45) {
+            if ($charging !== [] || $now - $stage['importSince'] >= 45) {
                 unset($state['pvCurtailment']);
                 return [null, null, 'Netzbezug gemessen · PV-Abregelung aufgehoben'];
             }
@@ -3030,6 +3055,8 @@ class PVOptimierung extends IPSModule
             }
         }
         $stage['offeredSurplus'] = $offeredSurplus;
+        $stage['charging'] = $charging;
+        unset($state['chargingPeak']);
         $stage['potential'] = $potential;
         $state['pvCurtailment'] = $stage;
         return [false, array_slice($order, 0, $stage['count']), $wait];

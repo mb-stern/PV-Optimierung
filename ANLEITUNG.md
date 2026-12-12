@@ -86,6 +86,16 @@ Die Kachel nutzt je nach Breite eine, zwei oder drei Spalten. Auf breiten Bildsc
 - Bei vorhandenen Verbrauchern wartet der PV-Optimierer zwei eingestellte Zyklen des Energie Managers, beispielsweise 60 Sekunden bei einem Zyklus von 30 Sekunden. Ohne verfügbares Intervall wartet er 60 Sekunden. Neue Freigaben, Änderungen an Modus oder Stellwert und Änderungen am geplanten oder gemessenen Verbrauch ab 50 W starten die Wartezeit neu. Ein freigegebener, aber inaktiver Verbraucher blockiert die Abregelung nach zwei stabilen Zyklen nicht mehr. Das gilt auch für eine eingeschaltete Heizstufe, deren Thermostat keinen Strom mehr durchlässt. Eine laufende, regelbare Last hat bei nutzbarer zusätzlicher Leistung weiterhin Vorrang. Ein dauerhaft höherer Sollwert als die gemessene Aufnahme deutet auf eine geräteseitige Begrenzung hin. Bei fehlendem Modus oder fehlender Leistung eines freigegebenen skalierbaren Verbrauchers wartet die Regelung. **Aus**, gesperrte Geräte, freie Stecker und volle Fahrzeuge werden übersprungen.
 - Erhöht der Energie Manager einen Stellwert oder wird ein zusätzlicher Verbraucher verfügbar, gibt der Optimierer die PV bei Bedarf wieder frei. Das funktioniert auch beim Anstecken eines Fahrzeugs, wenn der zuletzt gemessene Überschuss zu klein zum Laden war.
 
+### PV-Abregelung während der Fahrzeugladung
+
+Sobald mindestens eine Wallbox im Energie Manager mehr als 50 W Ladeleistung meldet und der Stecker nicht als frei gemeldet ist, lässt der Optimierer kleinere Einspeisespitzen zu. Das gilt auch beim manuellen Laden. Ein eingestecktes Fahrzeug allein reicht nicht.
+
+Bei negativer Vergütung wartet der Optimierer, bis die Netzeinspeisung **fünf Minuten durchgehend über 1 kW** liegt. Eine höhere konfigurierte GoodWe-Grenze bleibt massgeblich. Die Wartezeit der Verbraucher läuft parallel. Nach der Wartezeit blockiert die theoretisch noch freie Ladeleistung der Wallbox die Abregelung nicht mehr. Die Reihenfolge und die eingestellten Gerätegrenzen bleiben erhalten.
+
+**Beispiel** – Ab 12:00 Uhr fliessen 1,4 kW ins Netz. Um 12:04 Uhr sinkt die Einspeisung auf 0,8 kW. Steigt sie um 12:05 Uhr erneut über 1 kW, ist der früheste Eingriff um 12:10 Uhr. Auch ein Ende der negativen Vergütung oder eine Messlücke von mehr als 45 Sekunden setzt die Frist zurück.
+
+Beginnt eine Ladung während einer Begrenzung, gibt der Optimierer die PV wieder frei. Dasselbe gilt während des Ladens bei zusätzlicher Leistungsanforderung oder einem Netzbezug über 50 W ohne nennenswerte Einspeisung. Nach Ladeende gelten wieder die normalen Grenzen. Die Schwelle und die fünf Minuten sind fest vorgegeben. Die vorausschauende Wallbox-Ladepause bleibt unabhängig davon.
+
 ### Verdeckten Überschuss vor jedem negativen Preisintervall prüfen
 
 Bei einer Einspeisebegrenzung kann am Netzzähler fast kein Überschuss sichtbar sein, obwohl die Sonne inzwischen mehr Leistung ermöglichen würde. Deshalb orientiert sich der Optimierer an den **Startzeiten der negativen Preisintervalle** aus der Preisübersicht. Massgeblich ist die berechnete Vergütung einschliesslich Zu- und Abschlägen.

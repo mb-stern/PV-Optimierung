@@ -12,6 +12,8 @@ Damit ergänzt der PV-Optimierer den Symcon Energie Manager um die Planung und R
 | Verdeckter Überschuss | Vor dem nächsten negativen Preisintervall eine aktive Begrenzung kurz aufheben, damit zusätzlich verfügbare Solarleistung sichtbar wird. | Erneut prüfen, ob z. B. Heizstäbe oder die Wallbox Leistung aufnehmen können. |
 | Wallbox-Ladepause | Eine laufende Ladung in Automatik pausieren, wenn der erwartete PV-Überschuss im kommenden Minuspreisfenster für die Restladung bis 100 % reicht. | Beim Ende der Pause über Ladestart, Ladeleistung und Phasenumschaltung entscheiden. |
 
+**Während ein Auto lädt**, greift die PV-Abregelung bei negativer Vergütung erst ein, wenn die Netzeinspeisung fünf Minuten lang durchgehend über 1 kW liegt. Ohne laufende Ladung gilt die normale Abregelungsgrenze. Die Ladeleistung bestimmt immer der Energie Manager.
+
 ## In fünf Schritten einrichten
 
 1. **Modul installieren.** Im IP-Symcon Modul-Store nach dem vollständigen Namen **PV-Optimierung** suchen, das Modul von **mb-stern** installieren und eine Instanz **PV-Optimierung** anlegen.
