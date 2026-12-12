@@ -204,7 +204,7 @@ final class EnergyManager
         return $variables;
     }
 
-    public static function availableSurplusConsumers(array $energy, array $releasedLoads, float $surplus, float $tolerance): array
+    public static function availableSurplusConsumers(array $energy, array $releasedLoads, float $surplus, float $tolerance, array &$missing = []): array
     {
         $hysteresis = $energy['loadHysteresis'] ?? 0.0;
         if ($surplus <= $tolerance || $surplus < $hysteresis) {
@@ -220,7 +220,7 @@ final class EnergyManager
                 continue;
             }
             if ($command !== true && (!is_finite($maximum) || $maximum <= 0)) {
-                $consumers[$id] = $load['name'] . ' (Maximalleistung fehlt)';
+                $missing[$id] = $load['name'] . ' (Maximalleistung fehlt)';
                 continue;
             }
             $power = max(0.0, $load['power'] ?? 0.0);
@@ -231,12 +231,12 @@ final class EnergyManager
                 continue;
             }
             if ((!is_float($command) && !is_int($command)) || !is_finite($command) || $load['power'] === null) {
-                $consumers[$id] = $load['name'] . ' (Stellwert oder Leistung fehlt)';
+                $missing[$id] = $load['name'] . ' (Stellwert oder Leistung fehlt)';
                 continue;
             }
             $minimum = $load['surplusMinimum'] ?? 0;
             if ($wallbox !== null && (!is_finite($minimum) || $minimum <= 0 || $minimum > $maximum)) {
-                $consumers[$id] = $load['name'] . ' (Mindestleistung prüfen)';
+                $missing[$id] = $load['name'] . ' (Mindestleistung prüfen)';
                 continue;
             }
             $requested = $load['requestedWatts'] ?? 0.0;

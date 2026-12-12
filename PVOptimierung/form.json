@@ -211,6 +211,21 @@
                         }
                     },
                     {
+                        "name": "ProductionLimit",
+                        "caption": "Art des Stellwerts",
+                        "visible": false,
+                        "add": "fixed",
+                        "save": true,
+                        "edit": {
+                            "type": "Select",
+                            "options": [
+                                {"value": "fixed", "caption": "Fester Grenzwert"},
+                                {"value": "watts", "caption": "Dynamische Erzeugungsgrenze in W"},
+                                {"value": "percent", "caption": "Dynamische Erzeugungsgrenze in %"}
+                            ]
+                        }
+                    },
+                    {
                         "name": "Restricted",
                         "caption": "Abregelungsgrenze",
                         "visible": false,

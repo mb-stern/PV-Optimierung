@@ -527,6 +527,7 @@
         const pvUntil = state.pvCurtailmentUntil;
         const pvLimited = state.automaticControl === true && Number.isFinite(pvUntil) && pvUntil > state.now;
         pv.textContent = pvLimited ? 'PV · Abregelung bis ' + untilLabel(pvUntil)
+            : state.pvCheckUntil > state.now ? 'PV · Überschussprüfung bis ' + untilLabel(state.pvCheckUntil)
             : state.manual?.pv ? 'PV · Manueller Test' : 'PV · Kein Eingriff';
         pv.hidden = typeof state.automaticControl !== 'boolean' && !state.status;
         pv.title = state.status || '';

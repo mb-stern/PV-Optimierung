@@ -785,6 +785,7 @@ class PVOptimierung extends IPSModule
             }
             $tile['status'] = $enabled ? 'PV-Abregelung wird geprüft' : '';
             $tile['pvCurtailmentUntil'] = null;
+            $tile['pvCheckUntil'] = null;
             $this->updateTile($tile);
             $this->SetTimerInterval('Update', 250);
         } finally {
@@ -893,7 +894,7 @@ class PVOptimierung extends IPSModule
         $mode = $native !== null ? 'native' : ($mode === 'native' ? 'monitor' : $mode);
         $power = $native['variables']['power']['id'] ?? 0;
         $values = ['Mode' => $mode, 'Power' => $power, 'PowerAuto' => $native !== null, 'Unit' => 'w',
-            'Target' => $native['variables']['target']['id'] ?? 0, 'Guard' => 0];
+            'Target' => $native['variables']['target']['id'] ?? 0, 'Guard' => 0, 'ProductionLimit' => 'fixed'];
         foreach ($values as $field => $value) {
             $this->UpdateFormField($field, 'value', $value);
         }
@@ -955,10 +956,11 @@ class PVOptimierung extends IPSModule
         $settings['Unit'] = ['visible' => $settings['Power']['visible']];
         $settings['Target'] = ['visible' => $manual, 'validVariableTypes' => $mode === 'binary' ? [0] : [1, 2]];
         $settings['Guard'] = ['visible' => $mode === 'limit'];
+        $settings['ProductionLimit'] = ['visible' => $mode === 'limit'];
         $settings['Restricted'] = [
             'visible' => $detected || $mode === 'limit',
-            'caption' => $detected ? ($native['goodWe'] ? 'Maximale Netzeinspeisung bei Abregelung' : 'Maximale Erzeugungsleistung bei Abregelung')
-                : 'Leistungsgrenze bei Abregelung',
+            'caption' => $detected ? ($native['goodWe'] ? 'Maximale Netzeinspeisung bei Abregelung' : 'Untergrenze des dynamischen Leistungslimits')
+                : 'Grenzwert (bei dynamischer Regelung Untergrenze)',
             'suffix' => $detected ? $native['limitUnit'] : '',
         ];
         if ($detected) {
@@ -977,6 +979,9 @@ class PVOptimierung extends IPSModule
                 ? (string) $restricted . ($mode === 'native' ? $native['limitUnit'] ?? '' : '') : '—';
             if (in_array($mode, ['binary', 'limit'], true)) {
                 $row['PlantConnection'] = 'Manuell zugeordnet';
+                if ($mode === 'limit' && in_array($row['ProductionLimit'] ?? '', ['watts', 'percent'], true) && $restricted >= 0) {
+                    $row['PlantCurtailmentLimit'] = 'Dynamisch bis ' . $restricted . ($row['ProductionLimit'] === 'watts' ? ' W' : ' %');
+                }
                 continue;
             }
             if ($native === null) {
@@ -984,6 +989,9 @@ class PVOptimierung extends IPSModule
                 continue;
             }
             $name = $native['goodWe'] ? 'GoodWe' : 'Hoymiles/OpenDTU';
+            if (!$native['goodWe'] && $mode === 'native' && $restricted >= 0) {
+                $row['PlantCurtailmentLimit'] = 'Dynamisch bis ' . $restricted . ' %';
+            }
             $target = $native['variables']['target']['id'];
             $guard = $native['variables']['guard']['id'] ?? null;
             $limits = ['restricted' => $restricted] + $native;
@@ -1759,9 +1767,10 @@ class PVOptimierung extends IPSModule
             $energy, $wallbox, $wallboxView, $hourlyForecast, $power, $compensation, $now, $journal, $journalContext
         );
         if ($manualPV === null) {
-            [$pvDecision, $stageTargets, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now);
+            $upcoming = $this->upcomingPVCheck($graphPrices, $energy, $now);
+            [$pvDecision, $stageTargets, $pvWait] = $this->stageCurtailment($state, $energy, $plants, $decision, $now, $upcoming);
         } else {
-            unset($state['pvCurtailment'], $state['pvSurplusWait']);
+            unset($state['pvCurtailment'], $state['pvSurplusWait'], $state['pvCheckUntil']);
             $pvDecision = $manualPV['command'] === 'release';
             $stageTargets = null;
             $pvWait = '';
@@ -1783,6 +1792,12 @@ class PVOptimierung extends IPSModule
         $this->updateControlJournal($state, $energy, $journal, $storedJournal);
         $plantReadings = [];
         $ownedPV = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
+        if (isset($state['pvCheckUntil']) && ($ownedPV !== [] || ($state['pvCheckPending'] ?? false))) {
+            $state['pvCheckUntil'] = max($state['pvCheckUntil'], $now + $this->consumerWaitSeconds($energy));
+            $status = $ownedPV !== [] ? 'PV-Rückgabe wartet auf Rückmeldung'
+                : 'PV-Überschuss für den Energie Manager freigeben bis ' . date('H:i:s', $state['pvCheckUntil']);
+        }
+        $state['pvCheckPending'] = isset($state['pvCheckUntil']) && $ownedPV !== [];
         $currentNegativeWindow = $negativeWindows[0] ?? null;
         $pvCurtailmentUntil = $manualPV === null && $pvDecision === false && $this->automaticControlEnabled()
             && $currentNegativeWindow !== null && $currentNegativeWindow['start'] <= $now
@@ -1826,6 +1841,7 @@ class PVOptimierung extends IPSModule
             'status' => $status,
             'automaticControl' => $this->automaticControlEnabled(),
             'pvCurtailmentUntil' => $pvCurtailmentUntil,
+            'pvCheckUntil' => $ownedPV === [] ? ($state['pvCheckUntil'] ?? null) : null,
             'wallboxControl' => $this->ReadAttributeBoolean('WallboxControl'),
             'wallboxStatus' => $wallboxStatus,
             'wallboxNotice' => $wallboxNotice,
@@ -2826,20 +2842,44 @@ class PVOptimierung extends IPSModule
         return $accepted;
     }
 
-    private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now): array
+    private function consumerWaitSeconds(array $energy): int
     {
-        if ($decision !== false || !$this->automaticControlEnabled()) {
-            unset($state['pvCurtailment'], $state['pvSurplusWait']);
+        $interval = $energy['updateInterval'] ?? 0;
+        return $interval > 0 ? 2 * $interval : 60;
+    }
+
+    private function upcomingPVCheck(array $prices, array $energy, int $now): ?int
+    {
+        $until = $now + $this->consumerWaitSeconds($energy);
+        foreach ($prices as $price) {
+            if ($price['start'] > $now && $price['start'] <= $until && $price['value'] !== null && $price['value'] < 0) {
+                return $price['start'];
+            }
+        }
+        return null;
+    }
+
+    private function stageCurtailment(array &$state, array $energy, array $plants, ?bool $decision, int $now, ?int $upcoming = null): array
+    {
+        if ($decision === null || !$this->automaticControlEnabled() || ($decision && $upcoming === null)) {
+            unset($state['pvCurtailment'], $state['pvSurplusWait'], $state['pvCheckUntil']);
             return [$decision, null, ''];
+        }
+        if ($decision) {
+            unset($state['pvCurtailment']);
+        }
+        if (($state['pvCheckUntil'] ?? 0) <= $now && !($state['pvCheckPending'] ?? false)) {
+            unset($state['pvCheckUntil']);
         }
         $updated = $energy['exportUpdated'] ?? 0;
         if ($energy['export'] === null || $now - $updated > 45) {
-            unset($state['pvCurtailment'], $state['pvSurplusWait']);
+            unset($state['pvCurtailment'], $state['pvSurplusWait'], $state['pvCheckUntil']);
             return [null, null, 'PV-Abregelung wartet auf den Netzzähler'];
         }
         $stage = $state['pvCurtailment'] ?? [];
         $counts = PlantBindings::controlVariableCounts($plants);
         $order = [];
+        $dynamic = [];
         $goodWeLimit = null;
         foreach ($plants as $plant) {
             $target = $plant['target'];
@@ -2852,18 +2892,22 @@ class PVOptimierung extends IPSModule
                 continue;
             }
             $order[] = $target;
+            if (($plant['dynamic'] ?? '') !== '') {
+                $dynamic[$target] = $plant;
+            }
             if ($plant['goodWe'] && $plant['mode'] === 'native') {
                 $goodWeLimit = min($goodWeLimit ?? $plant['restricted'], $plant['restricted']);
             }
         }
         // Hand back the old sequence before applying a changed order or migrating an older stage.
-        if ($stage !== [] && ($stage['order'] ?? null) !== $order) {
+        $bindings = array_map(static fn(array $p): array => [$p['dynamic'], $p['power'], $p['unit'] ?? 'w', $p['guard'], $p['restricted']], $dynamic);
+        if ($stage !== [] && (($stage['order'] ?? null) !== $order || ($stage['bindings'] ?? []) != $bindings)) {
             unset($state['pvCurtailment'], $state['pvSurplusWait']);
             return [null, null, 'Anlagenreihenfolge geändert · Stellwerte zurückgeben'];
         }
         $exportLimit = max(50.0, $goodWeLimit ?? 0);
         $excess = $energy['export'] > $exportLimit;
-        if (!$excess && $stage === []) {
+        if (!$excess && $stage === [] && !isset($state['pvCheckUntil'])) {
             unset($state['pvSurplusWait']);
             return [null, null, 'Netzeinspeisung innerhalb der Abregelungsgrenze'];
         }
@@ -2885,14 +2929,45 @@ class PVOptimierung extends IPSModule
             unset($state['pvCurtailment'], $state['pvSurplusWait']);
             return [null, null, 'Verbrauchermodus fehlt · ' . implode(', ', $unknown)];
         }
-        $consumers = EnergyManager::availableSurplusConsumers($energy, $released, $offeredSurplus, 50.0);
+        $missing = [];
+        $consumers = EnergyManager::availableSurplusConsumers($energy, $released, $offeredSurplus, 50.0, $missing);
+        if ($missing !== []) {
+            unset($state['pvCurtailment'], $state['pvSurplusWait']);
+            return [null, null, 'PV-Abregelung wartet auf ' . implode(', ', $missing)];
+        }
         // Newly available loads need to see the current surplus even if the old reading was too low.
         $potential = EnergyManager::availableSurplusConsumers($energy, $released, PHP_FLOAT_MAX, 50.0);
+        if ($upcoming !== null && $potential !== [] && !isset($state['pvCheckUntil'])) {
+            $state['pvCheckUntil'] = $stage === [] ? $upcoming : max($upcoming, $now + $this->consumerWaitSeconds($energy));
+            unset($state['pvCurtailment']);
+        }
+        if (isset($state['pvCheckUntil'])) {
+            $this->consumersSettled($state, $energy, array_keys($released), $consumers, $now);
+            return [null, null, 'PV-Überschuss für den Energie Manager freigeben bis ' . date('H:i:s', $state['pvCheckUntil'])];
+        }
+        if ($decision) {
+            return [true, null, ''];
+        }
         if ($stage !== [] && ($newLoads = array_diff_key($potential, $stage['potential'] ?? [])) !== []) {
             unset($state['pvCurtailment'], $state['pvSurplusWait']);
             return [null, null, 'Überschuss neu prüfen für ' . implode(', ', $newLoads)];
         }
+        $previousControls = $state['pvSurplusWait']['controls'] ?? [];
         $settled = $this->consumersSettled($state, $energy, array_keys($released), $consumers, $now);
+        if ($stage !== [] && !$settled) {
+            foreach ($released as $id => $load) {
+                if ((float) $load['command'] > (float) ($previousControls[$id][1] ?? 0)) {
+                    unset($state['pvCurtailment']);
+                    return [null, null, 'Leistung freigeben für ' . $load['name']];
+                }
+            }
+        }
+        // An idle device may have nothing to heat or charge. A running, scalable
+        // consumer with headroom still gets priority after the settling period.
+        if ($settled) {
+            $consumers = array_filter($consumers, static fn($id): bool =>
+                !is_bool($released[$id]['command']) && $released[$id]['power'] > 50, ARRAY_FILTER_USE_KEY);
+        }
         if ($consumers !== []) {
             unset($state['pvCurtailment']);
             return [null, null, 'PV-Abregelung wartet auf ' . implode(', ', $consumers)];
@@ -2913,14 +2988,23 @@ class PVOptimierung extends IPSModule
             return [null, null, 'Keine steuerbare PV-Anlage verfügbar'];
         }
         $wait = '';
+        $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
         if ($stage === []) {
-            $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
             if ($owned !== []) {
                 return [null, null, 'PV-Rückgabe wartet auf Rückmeldung'];
             }
-            $stage = ['order' => $order, 'count' => 1, 'start' => $now];
-        } elseif ($excess && $stage['count'] < count($order)) {
-            $owned = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
+            $stage = ['order' => $order, 'bindings' => $bindings, 'count' => 1, 'start' => $now];
+        }
+        $active = $order[$stage['count'] - 1] ?? 0;
+        $exhausted = true;
+        if (isset($dynamic[$active])) {
+            $exhausted = $this->adjustProductionLimit($stage, $dynamic[$active], $owned[$active] ?? [], $energy, $exportLimit, $now, $settled);
+            if ($exhausted === null) {
+                unset($state['pvCurtailment'], $state['pvSurplusWait']);
+                return [null, null, 'Dynamische Begrenzung · Messwerte oder Stellwert prüfen'];
+            }
+        }
+        if ($exhausted && $excess && $stage['count'] < count($order)) {
             $last = $owned[$order[$stage['count'] - 1]] ?? [];
             $since = max($stage['start'], $last['attempt'] ?? 0, $last['switchAttempt'] ?? 0);
             if (!$settled) {
@@ -2935,6 +3019,13 @@ class PVOptimierung extends IPSModule
                 } else {
                     $stage['count']++;
                     $stage['start'] = $now;
+                    $next = $order[$stage['count'] - 1];
+                    if (isset($dynamic[$next]) && $this->adjustProductionLimit(
+                        $stage, $dynamic[$next], [], $energy, $exportLimit, $now, true
+                    ) === null) {
+                        $stage['count']--;
+                        $wait = 'Dynamische Begrenzung · Messwerte oder Stellwert prüfen';
+                    }
                 }
             }
         }
@@ -2942,6 +3033,71 @@ class PVOptimierung extends IPSModule
         $stage['potential'] = $potential;
         $state['pvCurtailment'] = $stage;
         return [false, array_slice($order, 0, $stage['count']), $wait];
+    }
+
+    // true: no further reduction available, false: hold this stage, null: hand back.
+    private function adjustProductionLimit(array &$stage, array $plant, array $owned, array $energy, float $threshold, int $now, bool $settled): ?bool
+    {
+        $id = $plant['target'];
+        $watts = $plant['reading'] ?? null;
+        $current = EnergyManager::number($id);
+        if ($watts === null || $current === null || $current < 0 || $plant['power'] <= 0
+            || $energy['import'] === null || IPS_GetVariable($id)['VariableUpdated'] <= 0) {
+            return null;
+        }
+        $watts *= 1000;
+        $sample = IPS_GetVariable($plant['power'])['VariableUpdated'] ?? 0;
+        if ($now - $sample > 45) {
+            return null;
+        }
+        $floor = $plant['restricted'];
+        $percent = $plant['dynamic'] === 'percent';
+        $previous = $stage['limits'][$id] ?? null;
+        if ($previous === null) {
+            $disabled = $plant['guard'] !== null && GetValue($plant['guard']) === false;
+            $ceiling = $disabled ? ($percent ? 100 : ceil($watts)) : $current;
+            $scale = 1.0;
+            if ($percent) {
+                if ($current > 100) {
+                    return null;
+                }
+                // Capture W per percentage point once, before changing either reading.
+                $absoluteId = $plant['absolute'] ?? 0;
+                $absolute = EnergyManager::number($absoluteId);
+                if ($absolute !== null && abs(IPS_GetVariable($absoluteId)['VariableUpdated'] - IPS_GetVariable($id)['VariableUpdated']) > 45) {
+                    $absolute = null;
+                }
+                $scale = $current > 0 && $absolute > 0 ? $absolute / $current : null;
+            }
+            $stage['limits'][$id] = ['ceiling' => $ceiling, 'scale' => $scale, 'value' => null];
+        } else {
+            $ceiling = $previous['ceiling'];
+            $scale = $previous['scale'];
+            if ($owned !== [] && !$this->samePVSetpoint($current, $owned['requested'])) {
+                return $this->samePVSetpoint($current, $owned['observed']) ? false : null;
+            }
+            $since = max($stage['start'], $owned['attempt'] ?? 0, $owned['switchAttempt'] ?? 0);
+            if ($now - $since < 15 || $energy['exportUpdated'] <= $since || $sample <= $since
+                || ($plant['guard'] !== null && $previous['value'] !== null && !GetValue($plant['guard']))) {
+                return false;
+            }
+        }
+        $import = $energy['import'] ?? 0;
+        $reduce = $energy['export'] > $threshold && $import <= 50;
+        if ($ceiling <= $floor || ($reduce && ($watts <= 1 || ($previous !== null && $current <= $floor)))) {
+            return true;
+        }
+        if ($reduce && $settled) {
+            $base = $previous === null ? $ceiling : $current;
+            $excess = $energy['export'] - max(0, $threshold - 25);
+            $value = $scale === null ? $base - 5 : floor((min($watts, $base * $scale) - $excess) / $scale);
+        } elseif ($import > 50 && $previous !== null && $previous['value'] !== null) {
+            $value = $current + ($scale === null ? 5 : ceil($import / $scale));
+        } else {
+            return false;
+        }
+        $stage['limits'][$id]['value'] = min($ceiling, max($floor, $value));
+        return false;
     }
 
     private function consumersSettled(array &$state, array $energy, array $released, array $consumers, int $now): bool
@@ -2974,8 +3130,7 @@ class PVOptimierung extends IPSModule
                 'since' => $now, 'measurements' => $measurements, 'controls' => $controls, 'released' => $released, 'consumers' => $consumers,
             ];
         }
-        $interval = $energy['updateInterval'] ?? 0;
-        return $now - $state['pvSurplusWait']['since'] >= ($interval > 0 ? 2 * $interval : 60);
+        return $now - $state['pvSurplusWait']['since'] >= $this->consumerWaitSeconds($energy);
     }
 
     private function automaticControlEnabled(): bool
@@ -3063,6 +3218,15 @@ class PVOptimierung extends IPSModule
             } elseif ($stageTargets !== null && !in_array($target, $stageTargets, true)) {
                 $statuses[$index] = 'Keine Abregelung angefordert';
             } else {
+                if ($stageTargets !== null && ($plant['dynamic'] ?? '') !== '') {
+                    $limit = $state['pvCurtailment']['limits'][$target]['value'] ?? null;
+                    if ($limit === null) {
+                        $statuses[$index] = 'Keine dynamische Begrenzung erforderlich';
+                        continue;
+                    }
+                    $plant['restricted'] = $limit;
+                    $plant['adjusting'] = true;
+                }
                 $command = $previous[$target] ?? [];
                 $reason = $manualTargets === null ? 'Überschuss am Netzanschluss bei negativer Einspeisevergütung' : 'Manueller PV-Befehl';
                 $statuses[$index] = $this->controlPlant($plant, $command, $now, $legacy, $simulate, $journal, ['reason' => $reason] + $context);
@@ -3132,13 +3296,18 @@ class PVOptimierung extends IPSModule
         }
         $current = GetValue($target);
         $matches = $this->samePVSetpoint($current, $value);
+        $adjusting = ($plant['adjusting'] ?? false) && $control !== [];
+        if ($adjusting && !$this->samePVSetpoint($current, $control['requested'])
+            && !$this->samePVSetpoint($current, $control['observed'])) {
+            return 'Stellwert extern geändert';
+        }
         if ($matches && (($command['last'] ?? null) === $value || (!$legacy && $variable['VariableUpdated'] > 0))) {
             if ($enableLimit) {
                 return $this->enablePVLimit($plant, $current, $value, $label, $now, $journal, $context);
             }
             return $legacy ? $label . ' angefordert' : $label . ' in Symcon';
         }
-        if (!$enableLimit && !$binary && $variable['VariableUpdated'] > 0 && is_numeric($current) && (float) $current < $value) {
+        if (!$adjusting && !$enableLimit && !$binary && $variable['VariableUpdated'] > 0 && is_numeric($current) && (float) $current < $value) {
             return 'Gerätegrenze bereits tiefer als Abregelungsgrenze';
         }
         if (($command['requested'] ?? null) === $value && $now - ($command['attempt'] ?? 0) < 60) {

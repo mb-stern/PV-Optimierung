@@ -10,7 +10,7 @@ final class PlantBindings
     private const HOYMILES_OPENDTU = '{3CEA9993-1F13-9C04-E421-5A3DB44431C3}';
     private const NATIVE = [
         self::GOODWE => ['idents' => ['power' => 'Addr35301', 'target' => 'Addr47510', 'guard' => 'Addr47509'], 'maximum' => 30000, 'limitUnit' => ' W'],
-        self::HOYMILES_OPENDTU => ['idents' => ['power' => '0_power', 'target' => 'status_limit_relative'], 'maximum' => 100, 'limitUnit' => ' %'],
+        self::HOYMILES_OPENDTU => ['idents' => ['power' => '0_power', 'target' => 'status_limit_relative', 'absolute' => 'status_limit_absolute'], 'maximum' => 100, 'limitUnit' => ' %'],
     ];
 
     public static function isGoodWe(int $instance): bool
@@ -88,6 +88,7 @@ final class PlantBindings
             $guard = null;
             $maximum = null;
             $limitUnit = '';
+            $dynamic = '';
             if (($power === 0 || ($row['PowerAuto'] ?? false)) && $native !== null) {
                 $power = $native['variables']['power']['id'];
                 $unit = 'w';
@@ -98,8 +99,16 @@ final class PlantBindings
                 $guard = $native['variables']['guard']['id'] ?? null;
                 $maximum = $native['maximum'] ?? null;
                 $limitUnit = $native['limitUnit'] ?? '';
+                if ($native !== null && !$native['goodWe']) {
+                    $dynamic = 'percent';
+                }
             } elseif ($mode === 'limit') {
                 $guard = (int) ($row['Guard'] ?? 0) ?: null;
+                $dynamic = in_array($row['ProductionLimit'] ?? '', ['watts', 'percent'], true) ? $row['ProductionLimit'] : '';
+                if ($dynamic !== '') {
+                    $limitUnit = $dynamic === 'percent' ? ' %' : ' W';
+                    $maximum = $dynamic === 'percent' ? 100 : null;
+                }
             } elseif ($mode !== 'binary') {
                 $mode = 'monitor';
                 $target = 0;
@@ -121,6 +130,8 @@ final class PlantBindings
                 'guard' => $guard,
                 'maximum' => $maximum,
                 'limitUnit' => $limitUnit,
+                'dynamic' => $dynamic,
+                'absolute' => $mode === 'native' ? ($native['variables']['absolute']['id'] ?? 0) : 0,
                 'restricted' => is_numeric($row['Restricted'] ?? null) ? (float) $row['Restricted'] : -1.0,
             ];
         }
