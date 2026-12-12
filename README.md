@@ -1,6 +1,8 @@
 # PV-Optimierung für IP-Symcon
 
-**Der PV-Optimierer ergänzt den Symcon Energie Manager um die Planung und Regelung nach der Einspeisevergütung.** Ziel ist, möglichst viel Solarstrom selbst zu verbrauchen, wenn die Einspeisung Geld kostet. Der Energie Manager entscheidet weiterhin, welche Verbraucher wann und mit welcher Leistung laufen.
+**Ziel des PV-Optimierers ist es, Kosten durch negative Einspeisevergütungen möglichst zu vermeiden.** Wenn die Einspeisung ins Netz Geld kostet, soll der Solarstrom zuerst im eigenen Haus oder zum Laden des Autos genutzt werden. Erst wenn danach noch Überschuss ins Netz fliesst, begrenzt der PV-Optimierer die Wechselrichter.
+
+Damit ergänzt der PV-Optimierer den Symcon Energie Manager um die Planung und Regelung nach der Einspeisevergütung. Der Energie Manager entscheidet weiterhin, welche Verbraucher wann und mit welcher Leistung laufen.
 
 ## Was fügt der PV-Optimierer hinzu?
 
