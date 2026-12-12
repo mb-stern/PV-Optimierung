@@ -108,10 +108,11 @@
             "name": "PlantSection",
             "caption": "PV-Anlagen und Abregelung",
             "items": [
-            {"type": "Label", "caption": "Die Automatik begrenzt die PV bei aktuell negativer Einspeisevergütung, wenn nach der Regelung durch den Energie Manager zu viel Strom ins Netz fliesst."},
+            {"type": "Label", "caption": "Bei negativer Vergütung und verbleibender Einspeisung werden die Anlagen von oben nach unten begrenzt und in umgekehrter Reihenfolge freigegeben. Zum Ändern der Priorität die Zeilen verschieben und speichern."},
             {
                 "type": "List",
                 "name": "Plants",
+                "changeOrder": true,
                 "caption": "Anlagen",
                 "rowCount": 5,
                 "add": true,

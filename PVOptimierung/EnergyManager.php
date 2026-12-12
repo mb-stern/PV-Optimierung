@@ -20,9 +20,13 @@ final class EnergyManager
                 'wallboxes' => [], 'plants' => [], 'market' => 0];
         }
         $import = $export = null;
+        $exportUpdated = 0;
         $gridMeters = [];
         if (($settings['SourceMode'] ?? '') === 'relative') {
             $sourceId = (int) ($settings['SourceID'] ?? 0);
+            if ($sourceId > 0 && IPS_VariableExists($sourceId)) {
+                $exportUpdated = IPS_GetVariable($sourceId)['VariableUpdated'] ?? 0;
+            }
             $source = self::number($sourceId);
             if ($settings['IndividualDeficitVariable'] ?? false) {
                 $deficitId = (int) ($settings['DeficitID'] ?? 0);
@@ -69,7 +73,7 @@ final class EnergyManager
         }
 
         $wallboxRows = self::rows($settings, 'EVs');
-        $loads = $wallboxes = [];
+        $loads = $wallboxes = $missingLoadModes = [];
         foreach (['Consumers' => self::rows($settings, 'Consumers'), 'EVs' => $wallboxRows] as $group => $rows) {
             foreach ($rows as $row) {
                 $id = (int) ($row['VariableID'] ?? 0);
@@ -77,7 +81,9 @@ final class EnergyManager
                 $mode = $id > 1 ? self::ident($instance, 'Mode' . $id) : 0;
                 $power = self::number($meter);
                 $modeValue = self::number($mode);
-                if ($mode > 0) {
+                if ($mode <= 0 || isset($loads[$mode])) {
+                    $missingLoadModes[] = ($row['Name'] ?? '') ?: 'Verbraucher';
+                } else {
                     $command = IPS_VariableExists($id) ? GetValue($id) : null;
                     $name = trim((string) ($row['Name'] ?? ''));
                     $loads[$mode] = [
@@ -124,9 +130,11 @@ final class EnergyManager
             'available' => true,
             'import' => $import,
             'export' => $export,
+            'exportUpdated' => $exportUpdated,
             'gridMeters' => $gridMeters,
             'batteries' => $batteries,
             'loads' => $loads,
+            'missingLoadModes' => $missingLoadModes,
             'wallboxes' => $wallboxes,
             'configuredWallboxes' => count($wallboxRows),
             'plannedLoad' => self::number($plannedLoadVariable),
@@ -206,7 +214,13 @@ final class EnergyManager
         foreach ($releasedLoads as $id => $load) {
             $command = $load['command'] ?? null;
             $maximum = $load['surplusMaximum'] ?? 0;
-            if (!is_finite($maximum) || $maximum <= $tolerance) {
+            $wallbox = $energy['wallboxes'][$id] ?? null;
+            if ($wallbox !== null && ($wallbox['plugged'] === false
+                || ($wallbox['plugged'] === true && $wallbox['soc'] === 100.0))) {
+                continue;
+            }
+            if ($command !== true && (!is_finite($maximum) || $maximum <= 0)) {
+                $consumers[$id] = $load['name'] . ' (Maximalleistung fehlt)';
                 continue;
             }
             $power = max(0.0, $load['power'] ?? 0.0);
@@ -216,19 +230,17 @@ final class EnergyManager
                 }
                 continue;
             }
-            if ((!is_float($command) && !is_int($command)) || !is_finite($command)) {
+            if ((!is_float($command) && !is_int($command)) || !is_finite($command) || $load['power'] === null) {
+                $consumers[$id] = $load['name'] . ' (Stellwert oder Leistung fehlt)';
                 continue;
             }
             $minimum = $load['surplusMinimum'] ?? 0;
-            if (isset($energy['wallboxes'][$id])) {
-                $wallbox = $energy['wallboxes'][$id];
-                if (!is_finite($minimum) || $minimum <= 0 || $minimum > $maximum
-                    || $wallbox['plugged'] === false || ($wallbox['plugged'] === true && $wallbox['soc'] === 100.0)) {
-                    continue;
-                }
+            if ($wallbox !== null && (!is_finite($minimum) || $minimum <= 0 || $minimum > $maximum)) {
+                $consumers[$id] = $load['name'] . ' (Mindestleistung prüfen)';
+                continue;
             }
             $requested = $load['requestedWatts'] ?? 0.0;
-            if (($command > 0 && ($load['power'] === null || $power <= $tolerance))
+            if (($command > 0 && $power <= $tolerance)
                 || ($requested - $power > max($tolerance, $hysteresis))) {
                 continue;
             }
