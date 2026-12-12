@@ -24,4 +24,6 @@ Damit ergänzt der PV-Optimierer den Symcon Energie Manager um die Planung und R
    - **Wallbox-Ladepause** – Wallbox im Energie Manager auf **Automatisch** stellen, eine stündliche Solarprognose einrichten und bei Bedarf **Ladepause im Energie Manager einrichten** anklicken.
 5. **Prüfen und einschalten.** Mit **Übernehmen** speichern, **Konfiguration prüfen** ausführen und die gewünschten Automatiken in der Kachel einschalten. Das **Protokoll** zeigt die Eingriffe und Rückgaben.
 
+Die Wallbox-Kachel lernt auch aus Teil- und Überschussladungen. Ab fünf Prozentpunkten gibt es eine erste Schätzung, ab zehn zählt die Ladung für das [Ladeprofil](ANLEITUNG.md#wie-die-wallbox-ladeprofile-lernt).
+
 [Ausführliche Anleitung zu Einstellungen, Regelung und Fehlersuche](ANLEITUNG.md)

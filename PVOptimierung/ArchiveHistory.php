@@ -43,8 +43,26 @@ final class ArchiveHistory
         if ($archive <= 0 || $id <= 0 || !IPS_VariableExists($id) || !@AC_GetLoggingStatus($archive, $id)) {
             return [];
         }
-        $rows = @AC_GetLoggedValues($archive, $id, $from, $to, self::PAGE_SIZE);
-        return is_array($rows) ? array_reverse($rows) : [];
+        return self::rows($archive, $id, $from, $to, false);
+    }
+
+    /** Stream the high-frequency meter in bounded chunks, skipping days without SoC data. */
+    public static function chargingReadings(int $archive, int $id, int $from, int $to, array $socRows): \Generator
+    {
+        if ($archive <= 0 || $id <= 0 || !IPS_VariableExists($id) || !@AC_GetLoggingStatus($archive, $id)) {
+            return;
+        }
+        $end = $from - 1;
+        foreach ($socRows as $row) {
+            $time = (int) $row['TimeStamp'];
+            if ($time + 900 <= $end || $end >= $to) {
+                continue;
+            }
+            // Include neighbouring samples for interpolation and the power-only fallback.
+            $start = max($end + 1, $time - 3600);
+            $end = min($to, $start + 43200 - 1);
+            yield from self::rows($archive, $id, $start, $end, false);
+        }
     }
 
     public static function read(int $archive, array $ids, int $now, array &$cache): array
@@ -83,7 +101,7 @@ final class ArchiveHistory
         return $series;
     }
 
-    private static function rows(int $archive, int $id, int $from, int $to): array
+    private static function rows(int $archive, int $id, int $from, int $to, bool $carryForward = true): array
     {
         $rows = [];
         $end = $to;
@@ -95,10 +113,14 @@ final class ArchiveHistory
             foreach ($page as $row) {
                 $rows[] = $row;
             }
-            $end = ($page[array_key_last($page)]['TimeStamp'] ?? $from) - 1;
+            $next = ($page[array_key_last($page)]['TimeStamp'] ?? $from) - 1;
+            if ($next >= $end) {
+                throw new \RuntimeException('Archive pagination did not advance');
+            }
+            $end = $next;
         } while (count($page) === self::PAGE_SIZE && $from <= $end);
         $rows = array_reverse($rows);
-        if (($rows[0]['TimeStamp'] ?? null) !== $from) {
+        if ($carryForward && ($rows[0]['TimeStamp'] ?? null) !== $from) {
             $previous = @AC_GetLoggedValues($archive, $id, 0, $from - 1, 1);
             if (isset($previous[0]['Value'])) {
                 array_unshift($rows, ['TimeStamp' => $from, 'Value' => $previous[0]['Value']]);

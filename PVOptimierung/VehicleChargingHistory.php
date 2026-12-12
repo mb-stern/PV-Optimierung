@@ -45,31 +45,60 @@ final class VehicleChargingHistory
         return $windows;
     }
 
-    public static function energyFromPower(array $powerRows, int $now): array
+    public static function vehicleMeter(iterable $meter, iterable $power, int $now): \Generator
+    {
+        $count = 0;
+        foreach ($meter as $row) {
+            if (++$count === 1) {
+                $first = $row;
+                continue;
+            }
+            if ($count === 2) {
+                yield $first;
+            }
+            yield $row;
+        }
+        if ($count < 2) {
+            yield from self::energyFromPower($power, $now);
+        }
+    }
+
+    private static function energyFromPower(iterable $powerRows, int $now): \Generator
     {
         $energy = 0.0;
-        $meter = [];
-        foreach ($powerRows as $index => $row) {
+        $previous = null;
+        foreach (self::withEnd($powerRows, $now) as $next) {
+            $row = $previous;
+            $previous = $next;
+            if ($row === null) {
+                continue;
+            }
             $watts = $row['Value'];
             if (!is_numeric($watts) || !is_finite((float) $watts) || $watts <= 50) {
                 continue;
             }
             $start = (int) $row['TimeStamp'];
-            $end = min($powerRows[$index + 1]['TimeStamp'] ?? $now, $start + self::SOC_GAP);
-            $meter[] = $rowAt = ['TimeStamp' => $start, 'Value' => $energy];
-            while ($rowAt['TimeStamp'] < $end) {
-                $time = min($end, $rowAt['TimeStamp'] + 300);
-                $energy += $watts * ($time - $rowAt['TimeStamp']) / 3_600_000;
-                $meter[] = $rowAt = ['TimeStamp' => $time, 'Value' => $energy];
+            $end = min($next['TimeStamp'], $start + self::SOC_GAP);
+            yield ['TimeStamp' => $start, 'Value' => $energy];
+            while ($start < $end) {
+                $time = min($end, $start + 300);
+                $energy += $watts * ($time - $start) / 3_600_000;
+                yield ['TimeStamp' => $time, 'Value' => $energy];
+                $start = $time;
             }
         }
-        return $meter;
     }
 
-    public static function sessions(array $socRows, array $energyRows, array $plugRows): array
+    private static function withEnd(iterable $rows, int $now): \Generator
+    {
+        yield from $rows;
+        yield ['TimeStamp' => $now];
+    }
+
+    public static function sessions(array $socRows, iterable $energyRows, array $plugRows): array
     {
         $meter = self::chargingSessions($energyRows, $plugRows);
-        $index = 0;
+        $lastMeter = null;
         $previous = null;
         $totals = [];
         $plugIndex = 0;
@@ -78,7 +107,7 @@ final class VehicleChargingHistory
             $soc = $row['Value'];
             $time = (int) $row['TimeStamp'];
             self::advanceConnection($plugRows, $time, $plugIndex, $connection);
-            $reading = self::energyAt($meter, $index, $time);
+            $reading = self::energyAt($meter, $lastMeter, $time);
             if ($reading === null || $connection['plugged'] === false || $reading['plug'] !== $connection['since']
                 || ($connection['since'] !== null && $time <= $connection['since'])
                 || !is_numeric($soc) || !is_finite((float) $soc) || $soc < 0 || $soc > 100) {
@@ -96,7 +125,7 @@ final class VehicleChargingHistory
                     // A corrected start reading makes earlier gains in this charging session unreliable.
                     unset($totals[$session]);
                 } elseif ($time - $previous['time'] <= self::SOC_GAP && $kwh / $gain >= 0.025 && $kwh / $gain <= 3.0) {
-                    $totals[$session] ??= ['points' => 0.0, 'energy' => 0.0, 'start' => $previous['time']];
+                    $totals[$session] ??= ['points' => 0.0, 'energy' => 0.0, 'start' => $previous['time'], 'plug' => $reading['plug']];
                     $totals[$session]['points'] += $gain;
                     $totals[$session]['energy'] += $kwh;
                     $totals[$session]['time'] = $time;
@@ -105,8 +134,19 @@ final class VehicleChargingHistory
             }
             $previous = $reading + ['soc' => (float) $soc, 'time' => $time];
         }
+        // Never interpolate through a pause. Combine valid deltas only for the same known connection.
+        $connections = [];
+        foreach ($totals as $segment => $total) {
+            $key = $total['plug'] === null ? 'segment:' . $segment : 'plug:' . $total['plug'];
+            if (isset($connections[$key])) {
+                $total['start'] = $connections[$key]['start'];
+                $total['points'] += $connections[$key]['points'];
+                $total['energy'] += $connections[$key]['energy'];
+            }
+            $connections[$key] = $total;
+        }
         $sessions = [];
-        foreach ($totals as $total) {
+        foreach ($connections as $total) {
             if ($total['points'] >= self::MINIMUM_CURRENT_SOC_GAIN) {
                 $sessions[] = ['start' => $total['start'], 'last' => $total['time'], 'soc' => $total['soc'],
                     'points' => $total['points'], 'capacity' => 100 * $total['energy'] / $total['points']];
@@ -165,9 +205,8 @@ final class VehicleChargingHistory
         ];
     }
 
-    private static function chargingSessions(array $rows, array $plugRows): array
+    private static function chargingSessions(iterable $rows, array $plugRows): \Generator
     {
-        $meter = [];
         $session = 0;
         $previous = null;
         $plugIndex = 0;
@@ -191,9 +230,9 @@ final class VehicleChargingHistory
                 // Small backwards steps in the cumulative meter must not split a charging session.
                 $value = max($value, $previous['value']);
             }
-            $meter[] = $previous = ['session' => $session, 'time' => $time, 'value' => $value, 'plug' => $connection['since']];
+            $previous = ['session' => $session, 'time' => $time, 'value' => $value, 'plug' => $connection['since']];
+            yield $previous;
         }
-        return $meter;
     }
 
     private static function advanceConnection(array $plugRows, int $time, int &$index, array &$connection): void
@@ -207,16 +246,16 @@ final class VehicleChargingHistory
         }
     }
 
-    private static function energyAt(array $meter, int &$index, int $time): ?array
+    private static function energyAt(\Generator $meter, ?array &$row, int $time): ?array
     {
-        while (isset($meter[$index + 1]) && $meter[$index + 1]['time'] <= $time) {
-            ++$index;
+        while ($meter->valid() && $meter->current()['time'] <= $time) {
+            $row = $meter->current();
+            $meter->next();
         }
-        $row = $meter[$index] ?? null;
         if ($row === null || $time < $row['time']) {
             return null;
         }
-        $next = $meter[$index + 1] ?? null;
+        $next = $meter->current();
         if ($next === null || $next['session'] !== $row['session']) {
             return $time - $row['time'] <= self::LAST_READING_GRACE
                 ? ['session' => $row['session'], 'value' => $row['value'], 'plug' => $row['plug']] : null;

@@ -2616,7 +2616,7 @@ class PVOptimierung extends IPSModule
         if ($archive <= 0 || $soc <= 0 || ($power <= 0 && $meter <= 0)) {
             return [];
         }
-        $key = implode(':', [$archive, $soc, $power, $meter, $plug, intdiv($now, 300), $currentSoC]);
+        $key = implode(':', [$archive, $soc, $power, $meter, $plug, intdiv($now, 300), $currentSoC, $wallbox['connectedSince'] ?? 0]);
         $cache = json_decode($this->GetBuffer('VehicleLearning'), true) ?? [];
         $sameSource = ($cache['source'] ?? null) === [$archive, $soc, $power, $meter, $plug];
         if ($sameSource && ($cache['key'] ?? null) === $key && $now < ($cache['validUntil'] ?? 0)) {
@@ -2632,17 +2632,43 @@ class PVOptimierung extends IPSModule
                 $validUntil = min($validUntil, $now + 15);
             }
             if (count($socRows) >= 2) {
-                $energy = ArchiveHistory::recentReadings($archive, $meter, $from, $now);
-                if (count($energy) < 2) {
-                    $energy = VehicleChargingHistory::energyFromPower(ArchiveHistory::recentReadings($archive, $power, $from, $now), $now);
+                $plugRows = ArchiveHistory::recentReadings($archive, $plug, $from, $now);
+                $lastPlug = $plugRows[array_key_last($plugRows)]['TimeStamp'] ?? null;
+                // Reuse older connections during this charge. Rebuild once daily and on plug changes.
+                $reuse = $sameSource && $lastPlug !== null && ($cache['lastPlug'] ?? null) === $lastPlug
+                    && ($cache['day'] ?? null) === intdiv($now, 86400);
+                // Once the last SoC has had time to settle, unchanged readings need no new meter scan.
+                $socKey = hash('sha256', serialize([array_column($socRows, 'TimeStamp'), array_column($socRows, 'Value')]));
+                if ($reuse && ($cache['socKey'] ?? null) === $socKey && ($currentSoC === null || $currentSoC === (float) $latestSoC)
+                    && ($cache['readAt'] ?? 0) >= $socRows[array_key_last($socRows)]['TimeStamp'] + 900) {
+                    $cache['sessions'] = array_values(array_filter($cache['sessions'], static fn(array $s): bool => $s['start'] >= $from));
+                    $cache['key'] = $key;
+                    $cache['validUntil'] = $validUntil;
+                    $this->SetBuffer('VehicleLearning', json_encode($cache, JSON_THROW_ON_ERROR));
+                    return $cache['sessions'];
                 }
-                $sessions = VehicleChargingHistory::sessions($socRows, $energy, ArchiveHistory::recentReadings($archive, $plug, $from, $now));
+                if ($reuse) {
+                    $sessions = array_values(array_filter($cache['sessions'], static fn(array $s): bool =>
+                        $s['start'] >= $from && $s['last'] < $lastPlug));
+                    $socRows = array_values(array_filter($socRows, static fn(array $r): bool => $r['TimeStamp'] > $lastPlug));
+                    $from = $lastPlug;
+                }
+                if (count($socRows) >= 2) {
+                    $energy = VehicleChargingHistory::vehicleMeter(
+                        ArchiveHistory::chargingReadings($archive, $meter, $from, $now, $socRows),
+                        ArchiveHistory::chargingReadings($archive, $power, $from, $now, $socRows),
+                        $now
+                    );
+                    $sessions = array_merge($sessions, VehicleChargingHistory::sessions($socRows, $energy, $plugRows));
+                }
             }
         } catch (Throwable $error) {
             $this->SendDebug('Fahrzeug-Ladeenergie', $error->getMessage(), 0);
             return $sameSource ? $cache['sessions'] : [];
         }
         $this->SetBuffer('VehicleLearning', json_encode([
+            'socKey' => $socKey ?? null, 'readAt' => $now,
+            'lastPlug' => $lastPlug ?? null, 'day' => intdiv($now, 86400),
             'key' => $key, 'source' => [$archive, $soc, $power, $meter, $plug], 'sessions' => $sessions, 'validUntil' => $validUntil,
         ], JSON_THROW_ON_ERROR));
         return $sessions;
@@ -2671,8 +2697,8 @@ class PVOptimierung extends IPSModule
         $profiles = VehicleChargingHistory::profiles($current === null ? $sessions : array_slice($sessions, 0, -1));
         $estimate = $current === null ? null : VehicleChargingHistory::currentEstimate($current, $profiles);
         $match = $estimate['profile'] ?? null;
-        if ($current !== null && $soc >= 100 && $wallbox['power'] !== null && $wallbox['power'] <= 50
-            && $current['points'] >= VehicleChargingHistory::MINIMUM_PROFILE_SOC_GAIN) {
+        // Show the live session once, without letting it confirm its own planning estimate.
+        if ($current !== null && $current['points'] >= VehicleChargingHistory::MINIMUM_PROFILE_SOC_GAIN) {
             $profiles = VehicleChargingHistory::profiles($sessions, $current['start']);
         } elseif ($match !== null) {
             $profiles[$match]['active'] = true;
