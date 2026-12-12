@@ -40,6 +40,8 @@
     h3 { font-size: 13px; margin: 0; }
     header p, .detail, .empty, footer { color: var(--muted); }
     header p { margin: 0; }
+    .header-status { display: grid; gap: 3px; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
+    .header-status:not(:has(> :not([hidden]))) { display: none; }
     .control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 7px; }
     header > .control { margin: 0; min-width: 0; }
     .control button, .journal > summary { padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
@@ -64,6 +66,7 @@
     #dailyPanel { container-type: inline-size; }
     .solar-measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
     .forecast-annotation { grid-column: 1 / -1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+    .forecast-source { display: flex; flex-wrap: wrap; gap: 4px 12px; }
     .price-current { margin: 8px 0; }
     .metric-line { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin: 4px 0 0; }
     @container (max-width: 360px) {
@@ -146,6 +149,7 @@
         header > .control { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
         header .switch-with-hint button { width: 100%; text-align: left; }
         header > .control span[role="status"]:empty { display: none; }
+        .header-status { margin-inline-start: 0; text-align: start; }
         .journal > summary { min-height: 44px; }
         .journal-dropdown { position: static; margin-top: 5px; width: 100%; max-height: 55vh; box-shadow: none; }
         .journal-filters input, .journal-filters select { min-height: 44px; }
@@ -219,8 +223,10 @@
                 </div>
             </details>
         </div>
-        <p id="status" aria-live="polite"></p>
-        <p id="wallboxStatus" class="detail" aria-live="polite" hidden></p>
+        <div class="header-status detail" aria-live="polite">
+            <p id="status" hidden></p>
+            <p id="wallboxStatus" hidden></p>
+        </div>
     </header>
     <div class="dashboard">
         <div class="dashboard-column">
@@ -231,7 +237,8 @@
                     <div><div id="todayForecastLabel" class="detail">Prognose heute</div><output id="todayForecast" aria-labelledby="todayForecastLabel">—</output><div id="todayForecastDetail" class="detail" hidden></div></div>
                     <div><div id="tomorrowForecastLabel" class="detail">Prognose morgen</div><output id="tomorrow" aria-labelledby="tomorrowForecastLabel">—</output><div id="tomorrowForecastDetail" class="detail" hidden></div></div>
                     <div class="forecast-annotation detail">
-                        <span id="source">—</span><span id="nextForecast" hidden></span>
+                        <div class="forecast-source"><span id="source">—</span><span id="sharedForecastEfficiency" hidden></span></div>
+                        <span id="nextForecast" hidden></span>
                     </div>
                 </div>
                 <div class="solar-chart-tools">
@@ -328,13 +335,13 @@
                 </details>
             </section>
             <section id="batteryHistoryPanel" class="panel" aria-labelledby="batteryHistoryTitle" hidden>
-                <h2 id="batteryHistoryTitle">Hausakku</h2>
+                <h2 id="batteryHistoryTitle">Speicher</h2>
                 <dl class="battery-prices grid-metrics">
                     <div><dt>Ladestand</dt><dd id="batteryLevel">—</dd></div>
                     <div><dt id="houseBatteryPowerLabel">Leistung</dt><dd id="houseBatteryPower">—</dd></div>
                 </dl>
-                <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Hausakku" hidden></progress>
-                <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Hausakkus in Prozent, letzte sechs Stunden"></canvas>
+                <progress id="houseSocMeter" class="soc-meter" max="100" aria-label="Ladestand Speicher" hidden></progress>
+                <canvas id="houseBatteryCanvas" role="img" aria-label="Ladestand des Speichers in Prozent, letzte sechs Stunden"></canvas>
                 <p id="houseBatteryEmpty" class="detail" hidden>Für den Verlauf fehlen Archivmesswerte zum Ladezustand.</p>
                 <div class="chart-notes detail">
                     <p id="batteryHistoryStatus" hidden></p>
@@ -400,7 +407,10 @@
             }
             updateSwitch(control);
         }
-        renderWallbox();
+        const candidatePause = state.wallboxPause;
+        const pause = state.wallboxControl === true && Number.isFinite(candidatePause?.start) && candidatePause.start > state.now
+            ? candidatePause : null;
+        renderWallbox(pause);
         const integration = state.integration;
         get('integrationPanel').hidden = !integration;
         if (integration) {
@@ -422,7 +432,7 @@
         }
         const batteryHistory = state.batteryHistory;
         get('batteryHistoryPanel').hidden = !batteryHistory;
-        get('batteryHistoryTitle').textContent = batteryHistory?.count > 1 ? 'Hausakkus gesamt' : 'Hausakku';
+        get('batteryHistoryTitle').textContent = batteryHistory?.count > 1 ? 'Speicher gesamt' : 'Speicher';
         const batteryPower = batteryHistory?.power;
         const batteryWatts = Number.isFinite(batteryPower) ? Math.round(batteryPower) : null;
         get('batteryLevel').textContent = display(batteryHistory?.level, '%', 1);
@@ -460,12 +470,16 @@
         get('todayYield').textContent = display(todayYield, 'kWh', 1);
         get('todayYieldDetail').textContent = Number.isFinite(startedAt) ? 'Seit ' + hour(startedAt) + ' Uhr'
             : !Number.isFinite(todayYield) ? 'Archivdaten fehlen' : todayYield === 0 ? 'Noch keine Produktion' : '';
-        renderDailyForecast('todayForecast', 'todayForecastDetail', state.todayForecast, 0);
-        renderDailyForecast('tomorrow', 'tomorrowForecastDetail', state.tomorrow, 1);
-        get('status').textContent = state.status ?? 'Daten werden vorbereitet';
-        get('status').hidden = state.status === '';
-        get('wallboxStatus').textContent = state.wallboxNotice || state.wallboxStatus || '';
-        get('wallboxStatus').hidden = Boolean(state.wallbox) || !get('wallboxStatus').textContent;
+        const todayEfficiency = renderDailyForecast('todayForecast', 'todayForecastDetail', state.todayForecast, 0);
+        const tomorrowEfficiency = renderDailyForecast('tomorrow', 'tomorrowForecastDetail', state.tomorrow, 1);
+        const sharedEfficiency = todayEfficiency === tomorrowEfficiency ? todayEfficiency : '';
+        get('sharedForecastEfficiency').textContent = sharedEfficiency;
+        get('sharedForecastEfficiency').hidden = sharedEfficiency === '';
+        if (sharedEfficiency !== '') {
+            get('todayForecastDetail').hidden = true;
+            get('tomorrowForecastDetail').hidden = true;
+        }
+        renderHeaderStatus(pause);
         get('source').textContent = state.forecastLabel || 'Keine Prognosequelle';
         const nextForecast = get('nextForecast');
         nextForecast.hidden = !Number.isFinite(state.nextForecast);
@@ -489,6 +503,27 @@
         detail.hidden = !Number.isFinite(energy) || !Number.isFinite(value);
         const caption = hasEfficiency ? 'Wirkungsgrad ' : 'Prognosefaktor ';
         detail.textContent = detail.hidden ? '' : caption + value.toFixed(3).replace('.', ',');
+        return hasEfficiency ? detail.textContent : '';
+    }
+
+    function untilLabel(time) {
+        const prefix = Number.isFinite(state.now) && date(time) === date(state.now) ? '' : date(time) + ' ';
+        return prefix + hour(time) + ' Uhr';
+    }
+
+    function renderHeaderStatus(pause) {
+        const pv = get('status');
+        const pvUntil = state.pvCurtailmentUntil;
+        const pvLimited = state.automaticControl === true && Number.isFinite(pvUntil) && pvUntil > state.now;
+        pv.textContent = pvLimited ? 'PV-Abregelung voraussichtlich bis ' + untilLabel(pvUntil)
+            : state.status || (state.automaticControl === false ? 'PV · Wechselrichter regelt' : '');
+        pv.hidden = pv.textContent === '';
+
+        const wallbox = get('wallboxStatus');
+        const wallboxText = pause ? 'Ladepause bis ' + untilLabel(pause.start)
+            : state.wallboxNotice || state.wallboxStatus || (state.wallbox ? 'Energie Manager regelt' : '');
+        wallbox.textContent = wallboxText === '' ? '' : 'Wallbox · ' + wallboxText;
+        wallbox.hidden = wallboxText === '';
     }
 
     function updateSwitch(control) {
@@ -521,7 +556,7 @@
         if (!meter.hidden) meter.value = level;
     }
 
-    function renderWallbox() {
+    function renderWallbox(pause) {
         const wallbox = state.wallbox;
         get('wallboxPanel').hidden = !wallbox;
         if (!wallbox) return;
@@ -542,7 +577,6 @@
         get('vehicleFullChargeEnergy').textContent = display(wallbox.estimatedCapacity, 'kWh', 1);
         get('vehicleEstimateConfidence').hidden = !wallbox.estimateProvisional;
 
-        const pause = state.wallboxPause;
         const full = wallbox.soc >= 100;
         const windows = full || pause ? [] : (wallbox.windows ?? []);
         get('vehicleWindowsPanel').hidden = windows.length === 0;
@@ -562,7 +596,7 @@
         if (full) {
             plan = 'Ladeziel erreicht';
         } else if (pause) {
-            plan = 'Ladepause bis ' + date(pause.start) + ' ' + hour(pause.start) + ' Uhr';
+            plan = 'Ladepause bis ' + untilLabel(pause.start);
             details = display(pause.available, 'kWh', 1) + ' PV-Überschuss erwartet';
         } else if (wallbox.plugged === false) {
             plan = 'Kein Fahrzeug angeschlossen';

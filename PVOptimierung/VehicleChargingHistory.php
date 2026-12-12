@@ -11,7 +11,7 @@ final class VehicleChargingHistory
     private const LAST_READING_GRACE = 90;
     private const SOC_GAP = 2700;
     public const MINIMUM_CURRENT_SOC_GAIN = 5.0;
-    private const MINIMUM_PROFILE_SOC_GAIN = 10.0;
+    public const MINIMUM_PROFILE_SOC_GAIN = 10.0;
 
     public static function negativeWindows(array $prices, array $forecast, int $now): array
     {
@@ -115,7 +115,7 @@ final class VehicleChargingHistory
         return $sessions;
     }
 
-    public static function profiles(array $sessions): array
+    public static function profiles(array $sessions, ?int $activeStart = null): array
     {
         $sessions = array_values(array_filter($sessions, static fn(array $session): bool =>
             $session['points'] >= self::MINIMUM_PROFILE_SOC_GAIN));
@@ -133,7 +133,8 @@ final class VehicleChargingHistory
         foreach ($groups as $group) {
             $count = count($group);
             $median = ($group[intdiv($count - 1, 2)]['capacity'] + $group[intdiv($count, 2)]['capacity']) / 2;
-            $profiles[] = ['fullChargeKWh' => round($median, 1), 'sessions' => $count, 'active' => false];
+            $profiles[] = ['fullChargeKWh' => round($median, 1), 'sessions' => $count,
+                'active' => $activeStart !== null && in_array($activeStart, array_column($group, 'start'), true)];
         }
         return $profiles;
     }

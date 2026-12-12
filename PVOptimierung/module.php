@@ -783,6 +783,7 @@ class PVOptimierung extends IPSModule
                 $tile['manual']['pv'] = null;
             }
             $tile['status'] = $enabled ? 'PV-Abregelung wird geprüft' : '';
+            $tile['pvCurtailmentUntil'] = null;
             $this->updateTile($tile);
             $this->SetTimerInterval('Update', 250);
         } finally {
@@ -1746,8 +1747,10 @@ class PVOptimierung extends IPSModule
                 $loadStatuses[] = $load['name'] . ' · ' . number_format($load['power'] / 1000, 2, ',', '') . ' kW';
             }
         }
+        $negativeWindows = $wallbox !== null || $decision === false
+            ? VehicleChargingHistory::negativeWindows($graphPrices, $hourlyForecast, $now) : [];
         $wallboxView = $wallbox === null ? null : $this->wallboxView(
-            $wallbox, $archiveID, $series, $graphPrices, $hourlyForecast, $now
+            $wallbox, $archiveID, $series, $graphPrices, $negativeWindows, $now
         );
         $wallboxNotice = $this->restoreLegacyWallboxCharging($journal, $journalContext)
             ? '' : 'Frühere Wallbox-Einstellungen werden zurückgegeben';
@@ -1779,6 +1782,10 @@ class PVOptimierung extends IPSModule
         $this->updateControlJournal($state, $energy, $journal, $storedJournal);
         $plantReadings = [];
         $ownedPV = json_decode($this->ReadAttributeString('PVControlOwnership'), true) ?? [];
+        $currentNegativeWindow = $negativeWindows[0] ?? null;
+        $pvCurtailmentUntil = $manualPV === null && $pvDecision === false && $this->automaticControlEnabled()
+            && $currentNegativeWindow !== null && $currentNegativeWindow['start'] <= $now
+            && $this->pvCurtailmentApplied($ownedPV) ? $currentNegativeWindow['end'] : null;
         foreach ($plants as $index => $plant) {
             $plantReadings[] = [
                 'name' => $plant['name'],
@@ -1817,6 +1824,7 @@ class PVOptimierung extends IPSModule
             'tomorrow' => $tomorrow,
             'status' => $status,
             'automaticControl' => $this->automaticControlEnabled(),
+            'pvCurtailmentUntil' => $pvCurtailmentUntil,
             'wallboxControl' => $this->ReadAttributeBoolean('WallboxControl'),
             'wallboxStatus' => $wallboxStatus,
             'wallboxNotice' => $wallboxNotice,
@@ -2622,7 +2630,7 @@ class PVOptimierung extends IPSModule
     }
 
     private function wallboxView(
-        array $wallbox, int $archive, array $series, array $prices, array $forecast, int $now
+        array $wallbox, int $archive, array $series, array $prices, array $negativeWindows, int $now
     ): array {
         $plug = $wallbox['plugVariable'];
         $plugged = $wallbox['plugged'];
@@ -2644,7 +2652,10 @@ class PVOptimierung extends IPSModule
         $profiles = VehicleChargingHistory::profiles($current === null ? $sessions : array_slice($sessions, 0, -1));
         $estimate = $current === null ? null : VehicleChargingHistory::currentEstimate($current, $profiles);
         $match = $estimate['profile'] ?? null;
-        if ($match !== null) {
+        if ($current !== null && $soc >= 100 && $wallbox['power'] !== null && $wallbox['power'] <= 50
+            && $current['points'] >= VehicleChargingHistory::MINIMUM_PROFILE_SOC_GAIN) {
+            $profiles = VehicleChargingHistory::profiles($sessions, $current['start']);
+        } elseif ($match !== null) {
             $profiles[$match]['active'] = true;
         }
         $remaining = (100 - ($soc ?? 100)) / 100;
@@ -2667,7 +2678,7 @@ class PVOptimierung extends IPSModule
             'estimateProvisional' => $estimate['provisional'] ?? false,
             'socSamples' => ArchiveHistory::points([$socVariable => 1.0], [$socVariable => $levelSamples]),
             'powerSamples' => ArchiveHistory::points([$wallbox['powerVariable'] => 0.001], $series),
-            'windows' => VehicleChargingHistory::negativeWindows($prices, $forecast, $now),
+            'windows' => $negativeWindows,
             'pricesAvailable' => (bool) array_filter($prices, static fn(array $row): bool => $row['end'] > $now && $row['value'] !== null),
         ];
     }
@@ -3169,6 +3180,22 @@ class PVOptimierung extends IPSModule
     {
         return is_bool($expected) ? $actual === $expected
             : is_numeric($actual) && is_numeric($expected) && abs((float) $actual - (float) $expected) < 0.000001;
+    }
+
+    private function pvCurtailmentApplied(array $owned): bool
+    {
+        foreach ($owned as $target => $control) {
+            if (($control['deviceTest'] ?? false) || isset($control['restoreAttempt']) || isset($control['switchRestoreAttempt'])
+                || !IPS_VariableExists($target)) {
+                continue;
+            }
+            $guard = $control['guard'];
+            if (($guard === null || (IPS_VariableExists($guard) && GetValue($guard) === true))
+                && $this->samePVSetpoint(GetValue($target), $control['requested'])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function rememberPVSetpoint(int $target, ?int $guard, mixed $current, bool|int|float $value, int $now, bool $switchWasOff): void
